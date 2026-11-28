@@ -285,6 +285,7 @@ pub(crate) fn extract_one(
         Kind::Pcm => {
             let raw_header = rom.get(stored.offset..stored.offset.saturating_add(2)).unwrap_or(&[]);
             let header_rate = match asset.codec {
+                Codec::Dpcm4bitNibble => Some(ws_compress::dpcm_4bit_nibble::DEFAULT_SAMPLE_RATE),
                 Codec::Dpcm4bitSm => ws_compress::dpcm_4bit_sm::header_sample_rate(raw_header),
                 Codec::Wave4bitPacked => ws_compress::wave_4bit_packed::header_sample_rate(raw_header),
                 _ => None,
