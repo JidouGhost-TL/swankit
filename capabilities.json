@@ -530,6 +530,16 @@
     {
       "capabilities": [
         "parse",
+        "decode"
+      ],
+      "category": "compression",
+      "id": "ws-lzs2",
+      "notes": "LZS2 16-byte framed MSB 12-bit distance LZSS container decoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
         "decode",
         "reproduce",
         "edit"

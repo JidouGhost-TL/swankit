@@ -374,6 +374,13 @@ static FORMATS: &[FormatCapability] = &[
         tier: 2,
         notes: "Flag-prefixed 16-bit word RLE (literal, repeat, increment, decrement) stream decoder and deterministic encoder",
     },
+    FormatCapability {
+        id: "ws-lzs2",
+        category: "compression",
+        capabilities: &["parse", "decode"],
+        tier: 2,
+        notes: "LZS2 16-byte framed MSB 12-bit distance LZSS container decoder",
+    },
     // Graphics (ws-gfx)
     FormatCapability {
         id: "ws-tile-2bpp",

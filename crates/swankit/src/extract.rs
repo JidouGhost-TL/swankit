@@ -102,6 +102,8 @@ pub enum Codec {
     RleWord7b,
     #[serde(rename = "word-rle-flag")]
     WordRleFlag,
+    #[serde(rename = "lzs2")]
+    Lzs2,
     #[serde(skip_deserializing)]
     LzssBeUnits(TokenParameters),
 }
@@ -148,6 +150,7 @@ pub struct CodecDefinition {
     pub tree_offset: Option<usize>,
     pub tree_length: Option<usize>,
     pub planes: Option<u8>,
+    pub header_bytes: Option<usize>,
 }
 
 /// Parameters are carried by the new codec variant to preserve legacy Rust literals.
@@ -200,6 +203,8 @@ struct CodecWire {
     tree_length: Option<usize>,
     #[serde(default)]
     planes: Option<u8>,
+    #[serde(default)]
+    header_bytes: Option<usize>,
     #[serde(default)]
     unit_size: Parameter<u8>,
     #[serde(default)]
@@ -274,6 +279,7 @@ impl<'de> Deserialize<'de> for CodecDefinition {
             tree_offset: w.tree_offset,
             tree_length: w.tree_length,
             planes: w.planes,
+            header_bytes: w.header_bytes,
         })
     }
 }
@@ -556,7 +562,15 @@ impl CodecDefinition {
                 if !self.history.is_empty() {
                     return Err(bad("lzss-bandai-g has no history input"));
                 }
-                compress::lzss_bandai_g::decode(source, self.max_output)
+                match self.planes.unwrap_or(1) {
+                    1 => compress::lzss_bandai_g::decode(source, self.max_output),
+                    2 => compress::lzss_bandai_g::decode_2plane(
+                        source,
+                        self.header_bytes.unwrap_or(0),
+                        self.max_output,
+                    ),
+                    _ => Err(bad("lzss-bandai-g planes must be 1 or 2")),
+                }
             }
             Codec::Rle16Bit15 => {
                 if !self.history.is_empty() {
@@ -584,11 +598,13 @@ impl CodecDefinition {
                     &self.tree
                 } else if let Some(off) = self.tree_offset {
                     let len = self.tree_length.unwrap_or(1024);
-                    if off + 2 > bytes.len() {
+                    if off.checked_add(2).is_none_or(|min_end| min_end > bytes.len()) {
                         return Err(bad("huffman-static tree_offset out of bounds"));
                     }
                     let end = off.saturating_add(len).min(bytes.len());
-                    &bytes[off..end]
+                    bytes
+                        .get(off..end)
+                        .ok_or_else(|| bad("huffman-static tree_offset out of bounds"))?
                 } else {
                     return Err(bad("huffman-static requires tree or tree_offset"));
                 };
@@ -674,6 +690,12 @@ impl CodecDefinition {
                     return Err(bad("word-rle-flag has no history input"));
                 }
                 compress::word_rle_flag::decode(source, self.max_output)
+            }
+            Codec::Lzs2 => {
+                if !self.history.is_empty() {
+                    return Err(bad("lzs2 has no history input"));
+                }
+                compress::lzs2::decode(source, self.max_output)
             }
         }
     }
@@ -957,5 +979,67 @@ pub fn snapshot_with_line_ports(
         snapshot.with_line_ports(rows)?.render(profile)
     } else {
         snapshot.render(profile)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn huffman_static_rejects_overflowing_tree_offset() {
+        for bad_offset in [usize::MAX, 0xFFFF_FFFFusize] {
+            let def: CodecDefinition = serde_json::from_value(json!({
+                "schema": "swankit-codec-def/1",
+                "codec": "huffman-static",
+                "offset": 0,
+                "length": 4,
+                "max_output": 64,
+                "tree_offset": bad_offset
+            }))
+            .unwrap();
+            let err = def.decode(&[0u8; 8]).unwrap_err();
+            assert!(matches!(err, Error::Malformed(_)));
+        }
+    }
+
+    #[test]
+    fn lzss_bandai_g_supports_two_plane_with_header_bytes() {
+        let payload: Vec<u8> = (0..32).map(|i| (i * 3) as u8).collect();
+        let encoded_2p = compress::lzss_bandai_g::encode_2plane(&payload).unwrap();
+        let mut rom = vec![0xaa, 0xbb, 0xcc, 0xdd];
+        rom.extend_from_slice(&encoded_2p);
+
+        let def: CodecDefinition = serde_json::from_value(json!({
+            "schema": "swankit-codec-def/1",
+            "codec": "lzss-bandai-g",
+            "offset": 0,
+            "length": rom.len(),
+            "max_output": 256,
+            "planes": 2,
+            "header_bytes": 4
+        }))
+        .unwrap();
+        let out = def.decode(&rom).unwrap();
+        assert_eq!(out.bytes, payload);
+    }
+
+    #[test]
+    fn lzs2_decodes_via_codec_definition() {
+        let mut rom = vec![0u8; 16];
+        rom[..4].copy_from_slice(b"LZS2");
+        rom[4] = 5;
+        rom[8] = 4;
+        rom.extend_from_slice(&[0x40, b'A', 3, 0]);
+        let def: CodecDefinition = serde_json::from_value(json!({
+            "schema": "swankit-codec-def/1",
+            "codec": "lzs2",
+            "offset": 0,
+            "length": rom.len(),
+            "max_output": 64
+        }))
+        .unwrap();
+        let out = def.decode(&rom).unwrap();
+        assert_eq!(out.bytes, b"AAAAA");
     }
 }

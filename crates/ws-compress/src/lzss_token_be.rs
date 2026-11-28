@@ -8,7 +8,7 @@
 //!   - `1, 1`: `u16_le w` with `dist = (w & 0x0fff) + 1`, `len = (w >> 12) & 0x0f`;
 //!     if `len == 0`, `len = next_byte + 16`; copy `len + 2` bytes from `out[-dist]`.
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Reader, Result, Writer};
+use formatkit_core::{Error, Reader, Result, Writer};
 
 /// Decode a big-endian token-counted bit-flag LZSS stream.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
@@ -124,31 +124,42 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     let mut pending_lits = 0usize;
     let mut pending_start = 0usize;
 
-    let flush_lits = |enc: &mut BitEncoder, tokens: &mut u16, start: usize, mut count: usize| {
-        let mut off = start;
-        while count >= 11 {
-            let chunk = count.min(266);
-            enc.push_bit(true);
-            enc.push_bit(false);
-            enc.push_byte((chunk - 11) as u8);
-            enc.push_bytes(&src[off..off + chunk]);
-            *tokens = tokens.wrapping_add(1);
-            off += chunk;
-            count -= chunk;
-        }
-        while count > 0 {
-            enc.push_bit(false);
-            enc.push_byte(src[off]);
-            *tokens = tokens.wrapping_add(1);
-            off += 1;
-            count -= 1;
-        }
+    let inc_tokens = |tokens: &mut u16| -> Result<()> {
+        *tokens = tokens.checked_add(1).ok_or(Error::ResourceLimit {
+            resource: "lzss-token-be tokens",
+            requested: u64::from(u16::MAX) + 1,
+            limit: u64::from(u16::MAX),
+        })?;
+        Ok(())
     };
+
+    let flush_lits =
+        |enc: &mut BitEncoder, tokens: &mut u16, start: usize, mut count: usize| -> Result<()> {
+            let mut off = start;
+            while count >= 11 {
+                let chunk = count.min(266);
+                enc.push_bit(true);
+                enc.push_bit(false);
+                enc.push_byte((chunk - 11) as u8);
+                enc.push_bytes(&src[off..off + chunk]);
+                inc_tokens(tokens)?;
+                off += chunk;
+                count -= chunk;
+            }
+            while count > 0 {
+                enc.push_bit(false);
+                enc.push_byte(src[off]);
+                inc_tokens(tokens)?;
+                off += 1;
+                count -= 1;
+            }
+            Ok(())
+        };
 
     while pos < src.len() {
         if let Some((dist, len)) = find_match(src, pos) {
             if pending_lits > 0 {
-                flush_lits(&mut enc, &mut tokens, pending_start, pending_lits);
+                flush_lits(&mut enc, &mut tokens, pending_start, pending_lits)?;
                 pending_lits = 0;
             }
             enc.push_bit(true);
@@ -162,7 +173,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 enc.push_bytes(&w.to_le_bytes());
                 enc.push_byte((adj - 16) as u8);
             }
-            tokens = tokens.wrapping_add(1);
+            inc_tokens(&mut tokens)?;
             pos += len;
             pending_start = pos;
         } else {
@@ -174,7 +185,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         }
     }
     if pending_lits > 0 {
-        flush_lits(&mut enc, &mut tokens, pending_start, pending_lits);
+        flush_lits(&mut enc, &mut tokens, pending_start, pending_lits)?;
     }
 
     body.u8(0);

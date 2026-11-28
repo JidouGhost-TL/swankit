@@ -31,10 +31,10 @@ pub fn decode(
     let mut r = Reader::new(src);
     let mut out = Vec::with_capacity(decoded_length.unwrap_or(0).min(limit));
 
-    while r.remaining() > 0 && out.len() < effective_limit {
+    while r.remaining() > 0 && decoded_length.is_none_or(|n| out.len() < n) {
         let flags = r.u8()?;
         for bit in 0..8 {
-            if r.remaining() == 0 || out.len() >= effective_limit {
+            if r.remaining() == 0 || decoded_length.is_some_and(|n| out.len() >= n) {
                 break;
             }
             let b = r.u8()?;
@@ -142,5 +142,9 @@ mod tests {
         let enc = encode(b"ABCDEFABCDEF").unwrap();
         assert!(decode(&enc, Some(8), 64).is_err());
         assert!(decode(&enc, Some(99), 64).is_err());
+        assert!(matches!(
+            decode(&enc, None, 11),
+            Err(Error::ResourceLimit { .. })
+        ));
     }
 }

@@ -56,6 +56,7 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 | `ws-rle2-double-byte` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Double-byte trigger RLE (single-plane and 2-plane split-word) stream decoder and deterministic encoder |
 | `ws-rle-word-7b` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Byte-tagged 16-bit little-endian word RLE stream decoder and deterministic encoder with zero terminator |
 | `ws-word-rle-flag` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Flag-prefixed 16-bit word RLE (literal, repeat, increment, decrement) stream decoder and deterministic encoder |
+| `ws-lzs2` | `compression` | 2 | `parse`, `decode` | LZS2 16-byte framed MSB 12-bit distance LZSS container decoder |
 | `ws-tile-2bpp` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 2bpp planar 8x8 tiles (monochrome and 4-color palettes) |
 | `ws-tile-4bpp-planar` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp planar 8x8 WonderSwan Color tiles |
 | `ws-tile-4bpp-packed` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp packed 8x8 WonderSwan Color tiles |

@@ -1052,3 +1052,129 @@ pub fn parse_rgb(s: &str) -> Result<[u8; 4]> {
     let v = u32::from_str_radix(hex, 16).map_err(|_| malformed(format!("colour {s:?}")))?;
     Ok([(v >> 16) as u8, (v >> 8) as u8, v as u8, 255])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn codec_registry_matches_ws_compress_formats_and_embedded() {
+        const ALL_CODECS: &[Codec] = &[
+            Codec::Raw,
+            Codec::LzRle7f,
+            Codec::LzBits16,
+            Codec::LzU8Zero,
+            Codec::LzWord16Msb,
+            Codec::LzWordCounted,
+            Codec::Okumura,
+            Codec::LzssU16Zero,
+            Codec::Lzss12,
+            Codec::Lzs2,
+            Codec::Rle77ee,
+            Codec::RlePcm00,
+            Codec::CountedWordLz,
+            Codec::Dpcm6bit,
+            Codec::Lzss11_5,
+            Codec::Flag16Distance11,
+            Codec::PlanarRle,
+            Codec::LzssTokenBe,
+            Codec::LzssBeUnits,
+            Codec::Lzss12Ext,
+            Codec::NibbleLzssRing8,
+            Codec::ByteLzssRing8,
+            Codec::ZeroRle16,
+            Codec::LzTile7b,
+            Codec::LzCommand16Lsb,
+            Codec::LzssMsbDistance12,
+            Codec::Mask16Fill,
+            Codec::Dpcm4bitNibble,
+            Codec::LzRlePat,
+            Codec::LzssBandaiG,
+            Codec::Rle16Bit15,
+            Codec::TileXorPack,
+            Codec::Lzss11_5Direct,
+            Codec::HuffmanStatic,
+            Codec::RleLz4Cmd,
+            Codec::WordRle00,
+            Codec::Dpcm4bitSm,
+            Codec::Wave4bitPacked,
+            Codec::Tilemap2bit,
+            Codec::Lzss12_4Msb,
+            Codec::StridedRle,
+            Codec::Dict16Rle,
+            Codec::Lz44,
+            Codec::Rle2DoubleByte,
+            Codec::RleWord7b,
+            Codec::WordRleFlag,
+        ];
+        // Exhaustiveness guard: adding a new Codec variant forces updating ALL_CODECS.
+        let mut codec_ids = BTreeSet::new();
+        for &c in ALL_CODECS {
+            match c {
+                Codec::Raw => continue,
+                Codec::LzRle7f
+                | Codec::LzBits16
+                | Codec::LzU8Zero
+                | Codec::LzWord16Msb
+                | Codec::LzWordCounted
+                | Codec::Okumura
+                | Codec::LzssU16Zero
+                | Codec::Lzss12
+                | Codec::Lzs2
+                | Codec::Rle77ee
+                | Codec::RlePcm00
+                | Codec::CountedWordLz
+                | Codec::Dpcm6bit
+                | Codec::Lzss11_5
+                | Codec::Flag16Distance11
+                | Codec::PlanarRle
+                | Codec::LzssTokenBe
+                | Codec::LzssBeUnits
+                | Codec::Lzss12Ext
+                | Codec::NibbleLzssRing8
+                | Codec::ByteLzssRing8
+                | Codec::ZeroRle16
+                | Codec::LzTile7b
+                | Codec::LzCommand16Lsb
+                | Codec::LzssMsbDistance12
+                | Codec::Mask16Fill
+                | Codec::Dpcm4bitNibble
+                | Codec::LzRlePat
+                | Codec::LzssBandaiG
+                | Codec::Rle16Bit15
+                | Codec::TileXorPack
+                | Codec::Lzss11_5Direct
+                | Codec::HuffmanStatic
+                | Codec::RleLz4Cmd
+                | Codec::WordRle00
+                | Codec::Dpcm4bitSm
+                | Codec::Wave4bitPacked
+                | Codec::Tilemap2bit
+                | Codec::Lzss12_4Msb
+                | Codec::StridedRle
+                | Codec::Dict16Rle
+                | Codec::Lz44
+                | Codec::Rle2DoubleByte
+                | Codec::RleWord7b
+                | Codec::WordRleFlag => {
+                    let s = serde_json::to_value(c).unwrap();
+                    assert!(codec_ids.insert(s.as_str().unwrap().to_owned()));
+                }
+            }
+        }
+        let format_ids: BTreeSet<String> = ws_compress::catalog::FORMATS
+            .iter()
+            .map(|f| f.id.as_str().to_owned())
+            .collect();
+        let embedded_ids: BTreeSet<String> = ws_compress::catalog::EMBEDDED
+            .iter()
+            .map(|e| e.id.as_str().to_owned())
+            .collect();
+        assert_eq!(codec_ids, format_ids, "Codec enum vs ws_compress::FORMATS");
+        assert_eq!(
+            codec_ids, embedded_ids,
+            "Codec enum vs ws_compress::EMBEDDED"
+        );
+    }
+}

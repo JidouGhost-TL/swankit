@@ -409,6 +409,12 @@ pub static MODULES: &[FormatModule] = &[
         None,
         Some(&ws_compress::catalog::EMBEDDED[43]),
     ),
+    row(
+        ws_compress::catalog::LZS2_ID,
+        "ws-compress",
+        None,
+        Some(&ws_compress::catalog::EMBEDDED[44]),
+    ),
 ];
 
 pub fn compose() -> std::result::Result<ModuleCatalog, ModuleCatalogError> {

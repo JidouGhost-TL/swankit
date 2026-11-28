@@ -24,7 +24,9 @@ mod text;
 mod verify;
 
 pub use data::{decode_asset, encode_payload, stored_range, Stored};
-pub use extract::{extract, ExtractedFile, Extraction};
+pub use extract::{
+    codec_audio_sample_rate, extract, extract_audio_wav, is_audio_codec, ExtractedFile, Extraction,
+};
 pub use formatkit::{
     shannon_entropy, to_formatkit_v1, to_formatkit_v1_with_charmaps, FormatkitAssetMapV1,
     FormatkitEndian, FormatkitEntry, FormatkitFingerprint, FormatkitFreeSpace, FormatkitMapping,

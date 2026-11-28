@@ -45,6 +45,14 @@ pub const LZ44_ID: FormatId = FormatId::new("ws-lz44");
 pub const RLE2_DOUBLE_BYTE_ID: FormatId = FormatId::new("ws-rle2-double-byte");
 pub const RLE_WORD_7B_ID: FormatId = FormatId::new("ws-rle-word-7b");
 pub const WORD_RLE_FLAG_ID: FormatId = FormatId::new("ws-word-rle-flag");
+pub const LZS2_ID: FormatId = FormatId::new("ws-lzs2");
+
+/// Explicit decode-only LZS2 container; no automatic probe or encoder.
+pub const LZS2_FORMAT: FormatDescriptor = {
+    let mut format = descriptor(LZS2_ID, "ws-lzs2", Confidence::CorpusBacked);
+    format.capabilities.write = false;
+    format
+};
 
 /// Explicit decode-only grammar; no recognition probe or encoder.
 pub const LZSS_12_EXT_FORMAT: FormatDescriptor = {
@@ -218,6 +226,33 @@ pub const FORMATS: &[FormatDescriptor] = &[
     ),
     descriptor(RLE_LZ4_CMD_ID, "ws-rle-lz4-cmd", Confidence::CorpusBacked),
     descriptor(WORD_RLE_00_ID, "ws-word-rle-00", Confidence::CorpusBacked),
+    descriptor(DPCM_4BIT_SM_ID, "ws-dpcm-4bit-sm", Confidence::CorpusBacked),
+    descriptor(
+        WAVE_4BIT_PACKED_ID,
+        "ws-wave-4bit-packed",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(TILEMAP_2BIT_ID, "ws-tilemap-2bit", Confidence::CorpusBacked),
+    descriptor(
+        LZSS_12_4_MSB_ID,
+        "ws-lzss-12-4-msb",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(STRIDED_RLE_ID, "ws-strided-rle", Confidence::CorpusBacked),
+    descriptor(DICT16_RLE_ID, "ws-dict16-rle", Confidence::CorpusBacked),
+    descriptor(LZ44_ID, "ws-lz44", Confidence::CorpusBacked),
+    descriptor(
+        RLE2_DOUBLE_BYTE_ID,
+        "ws-rle2-double-byte",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(RLE_WORD_7B_ID, "ws-rle-word-7b", Confidence::CorpusBacked),
+    descriptor(
+        WORD_RLE_FLAG_ID,
+        "ws-word-rle-flag",
+        Confidence::CorpusBacked,
+    ),
+    LZS2_FORMAT,
 ];
 
 /// Decode-only external-length support, with separately scoped corpus evidence.
@@ -1227,4 +1262,38 @@ pub const EMBEDDED: &[EmbeddedFormatSupport] = &[
             sample_floor: 1,
         }),
     },
+    EmbeddedFormatSupport {
+        id: LZS2_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "lzs2",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: LZS2_FORMAT.capabilities,
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-lzs2",
+            sample_floor: 1,
+        }),
+    },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn formats_and_embedded_match_one_to_one() {
+        let format_ids: BTreeSet<&str> = FORMATS.iter().map(|f| f.id.as_str()).collect();
+        let embedded_ids: BTreeSet<&str> = EMBEDDED.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(format_ids.len(), FORMATS.len(), "duplicate id in FORMATS");
+        assert_eq!(
+            embedded_ids.len(),
+            EMBEDDED.len(),
+            "duplicate id in EMBEDDED"
+        );
+        assert_eq!(format_ids, embedded_ids, "FORMATS and EMBEDDED drifted");
+    }
+}

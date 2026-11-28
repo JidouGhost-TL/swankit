@@ -110,6 +110,7 @@ impl Toolkit {
             extract::Codec::Rle2DoubleByte => compress::catalog::RLE2_DOUBLE_BYTE_ID,
             extract::Codec::RleWord7b => compress::catalog::RLE_WORD_7B_ID,
             extract::Codec::WordRleFlag => compress::catalog::WORD_RLE_FLAG_ID,
+            extract::Codec::Lzs2 => compress::catalog::LZS2_ID,
         })?;
         definition.decode(bytes)
     }

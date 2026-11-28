@@ -33,14 +33,20 @@ fn swatch(set: &[Option<[[u8; 4]; 16]>]) -> Result<Image> {
     if rows.is_empty() {
         return Err(malformed("palette has no colours"));
     }
-    let (w, h) = (16 * 8, rows.len() * 8);
-    let mut rgba = Image::try_rgba_buffer(w as u32, h as u32, MAX_IMAGE_BYTES, "swatch")?;
+    let w: usize = 16 * 8;
+    let h = rows
+        .len()
+        .checked_mul(8)
+        .ok_or_else(|| malformed("swatch height overflow"))?;
+    let w_u32 = u32::try_from(w).map_err(|_| malformed("swatch width overflow"))?;
+    let h_u32 = u32::try_from(h).map_err(|_| malformed("swatch height overflow"))?;
+    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "swatch")?;
     for y in 0..h {
         for x in 0..w {
             rgba.extend_from_slice(&rows[y / 8][x / 8]);
         }
     }
-    Image::try_new(w as u32, h as u32, rgba)
+    Image::try_new(w_u32, h_u32, rgba)
 }
 
 pub(crate) fn font_definition(asset: &Asset) -> Result<FontDefinition> {
@@ -59,12 +65,25 @@ pub(crate) fn font_definition(asset: &Asset) -> Result<FontDefinition> {
     };
     let tiles_wide = f.tiles_wide.unwrap_or(1);
     let tiles_high = f.tiles_high.unwrap_or(1);
-    let tile_bytes = match format {
+    if tiles_wide == 0 || tiles_high == 0 {
+        return Err(malformed(format!(
+            "{}: font tiles_wide and tiles_high must be >= 1",
+            asset.id
+        )));
+    }
+    let tile_bytes: usize = match format {
         FontFormat::Bpp1 => 8,
         FontFormat::Bpp2 => 16,
         _ => 32,
     };
-    let natural = tile_bytes * (tiles_wide * tiles_high) as usize;
+    let tw = usize::try_from(tiles_wide)
+        .map_err(|_| malformed(format!("{}: font tiles_wide overflow", asset.id)))?;
+    let th = usize::try_from(tiles_high)
+        .map_err(|_| malformed(format!("{}: font tiles_high overflow", asset.id)))?;
+    let natural = tw
+        .checked_mul(th)
+        .and_then(|n| n.checked_mul(tile_bytes))
+        .ok_or_else(|| malformed(format!("{}: font stride overflow", asset.id)))?;
     Ok(FontDefinition {
         offset: 0,
         count: f
@@ -129,23 +148,46 @@ pub(crate) fn font_sheet(
     let data = decode_asset(map, charmaps, rom, &asset.id)?.decoded;
     let palette = font_palette(map, charmaps, rom, asset)?;
     let columns = asset.format.width.map_or(Ok(16), |w| w.usize())?.max(1);
-    let (gw, gh) = (def.tiles_wide as usize * 8, def.tiles_high as usize * 8);
+    let gw = usize::try_from(def.tiles_wide)
+        .ok()
+        .and_then(|n| n.checked_mul(8))
+        .ok_or_else(|| malformed(format!("{}: font glyph width overflow", asset.id)))?;
+    let gh = usize::try_from(def.tiles_high)
+        .ok()
+        .and_then(|n| n.checked_mul(8))
+        .ok_or_else(|| malformed(format!("{}: font glyph height overflow", asset.id)))?;
     let rows = def.count.div_ceil(columns);
-    let (w, h) = (columns * gw, rows * gh);
-    let mut rgba = Image::try_rgba_buffer(w as u32, h as u32, MAX_IMAGE_BYTES, "font sheet")?;
-    rgba.resize(w * h * 4, 0);
+    let w = columns
+        .checked_mul(gw)
+        .ok_or_else(|| malformed(format!("{}: font sheet width overflow", asset.id)))?;
+    let h = rows
+        .checked_mul(gh)
+        .ok_or_else(|| malformed(format!("{}: font sheet height overflow", asset.id)))?;
+    let w_u32 = u32::try_from(w)
+        .map_err(|_| malformed(format!("{}: font sheet width overflow", asset.id)))?;
+    let h_u32 = u32::try_from(h)
+        .map_err(|_| malformed(format!("{}: font sheet height overflow", asset.id)))?;
+    let gw_u32 = u32::try_from(gw)
+        .map_err(|_| malformed(format!("{}: font glyph width overflow", asset.id)))?;
+    let gh_u32 = u32::try_from(gh)
+        .map_err(|_| malformed(format!("{}: font glyph height overflow", asset.id)))?;
+    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "font sheet")?;
+    rgba.resize(Image::rgba_len(w_u32, h_u32)?, 0);
     for g in 0..def.count {
         let glyph = def.glyph(&data, g, &palette, MAX_IMAGE_BYTES)?.image;
-        let (ox, oy) = (g % columns * gw, g / columns * gh);
+        let ox = u32::try_from((g % columns) * gw)
+            .map_err(|_| malformed(format!("{}: font blit x overflow", asset.id)))?;
+        let oy = u32::try_from((g / columns) * gh)
+            .map_err(|_| malformed(format!("{}: font blit y overflow", asset.id)))?;
         formatkit_pixel::blit_rgba(
             &mut rgba,
-            w as u32,
-            h as u32,
-            ox as u32,
-            oy as u32,
+            w_u32,
+            h_u32,
+            ox,
+            oy,
             &glyph.rgba,
-            gw as u32,
-            gh as u32,
+            gw_u32,
+            gh_u32,
             false,
             false,
             1,
@@ -153,7 +195,71 @@ pub(crate) fn font_sheet(
         )
         .map_err(|e| malformed(e.to_string()))?;
     }
-    Image::try_new(w as u32, h as u32, rgba)
+    Image::try_new(w_u32, h_u32, rgba)
+}
+
+/// Whether `codec` produces PCM audio samples directly.
+pub fn is_audio_codec(codec: Codec) -> bool {
+    matches!(
+        codec,
+        Codec::RlePcm00
+            | Codec::Dpcm6bit
+            | Codec::Dpcm4bitNibble
+            | Codec::Dpcm4bitSm
+            | Codec::Wave4bitPacked
+    )
+}
+
+/// Infer a codec's playback sample rate from the raw ROM bytes at `offset`.
+///
+/// Uses a bounded slice of `rom[offset..]` (1 byte for `Wave4bitPacked`,
+/// up to 2 bytes for `Dpcm4bitSm`) so 1-byte streams at EOF still resolve.
+pub fn codec_audio_sample_rate(codec: Codec, rom: &[u8], offset: usize) -> Option<u32> {
+    let tail = rom.get(offset..)?;
+    match codec {
+        Codec::Dpcm4bitNibble => Some(ws_compress::dpcm_4bit_nibble::DEFAULT_SAMPLE_RATE),
+        Codec::Dpcm4bitSm => {
+            let header = tail.get(..tail.len().min(2))?;
+            ws_compress::dpcm_4bit_sm::header_sample_rate(header)
+        }
+        Codec::Wave4bitPacked => {
+            let byte = tail.get(..1)?;
+            ws_compress::wave_4bit_packed::header_sample_rate(byte)
+        }
+        _ => None,
+    }
+}
+
+/// Encode decoded PCM bytes for `asset` as a WAV file using resolved sample rate
+/// (`override_rate` -> `asset.format.sample_rate` -> `codec_audio_sample_rate` -> `default_rate`).
+///
+/// Returns `(resolved_sample_rate, wav_bytes)`.
+pub fn extract_audio_wav(
+    asset: &Asset,
+    rom: &[u8],
+    stored_offset: usize,
+    decoded: &[u8],
+    override_rate: Option<u32>,
+    default_rate: Option<u32>,
+) -> Result<(u32, Vec<u8>)> {
+    let header_rate = codec_audio_sample_rate(asset.codec, rom, stored_offset);
+    let rate = override_rate
+        .filter(|&r| r > 0)
+        .or(asset.format.sample_rate)
+        .or(header_rate)
+        .or(default_rate)
+        .ok_or_else(|| malformed(format!("{}: pcm sample_rate", asset.id)))?;
+    let pcm = match asset.format.sample_format.as_deref().unwrap_or("u8") {
+        "u8" => ws_sound::render::unsigned_pcm(decoded, rate, decoded.len())?,
+        "s8" => ws_sound::render::signed_pcm(decoded, rate, decoded.len())?,
+        other => {
+            return Err(malformed(format!(
+                "{}: unsupported pcm sample_format {other:?}",
+                asset.id
+            )))
+        }
+    };
+    Ok((rate, pcm.to_wav_bytes()?))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -263,7 +369,11 @@ pub(crate) fn extract_one(
                     .count
                     .map_or(Ok(stored.length / stride.max(1)), |c| c.usize())?;
                 for i in 0..count {
-                    let at = stored.offset + i * stride + inner;
+                    let at = i
+                        .checked_mul(stride)
+                        .and_then(|o| stored.offset.checked_add(o))
+                        .and_then(|o| o.checked_add(inner))
+                        .ok_or_else(|| malformed(format!("{id}: pointer table offset overflow")))?;
                     let value = read_reference(rom, at, enc)?;
                     let target = asset.relations.targets.get(i).cloned().flatten();
                     entries.push(json!({"index": i, "at": at, "value": format!("0x{value:x}"), "target": target}));
@@ -283,32 +393,9 @@ pub(crate) fn extract_one(
             );
         }
         Kind::Pcm => {
-            let raw_header = rom.get(stored.offset..stored.offset.saturating_add(2)).unwrap_or(&[]);
-            let header_rate = match asset.codec {
-                Codec::Dpcm4bitNibble => Some(ws_compress::dpcm_4bit_nibble::DEFAULT_SAMPLE_RATE),
-                Codec::Dpcm4bitSm => ws_compress::dpcm_4bit_sm::header_sample_rate(raw_header),
-                Codec::Wave4bitPacked => ws_compress::wave_4bit_packed::header_sample_rate(raw_header),
-                _ => None,
-            };
-            let rate = asset
-                .format
-                .sample_rate
-                .or(header_rate)
-                .ok_or_else(|| malformed(format!("{id}: pcm sample_rate")))?;
-            let pcm = match asset.format.sample_format.as_deref().unwrap_or("u8") {
-                "u8" => ws_sound::render::unsigned_pcm(&stored.decoded, rate, stored.decoded.len())?,
-                "s8" => ws_sound::render::signed_pcm(&stored.decoded, rate, stored.decoded.len())?,
-                other => {
-                    return Err(malformed(format!(
-                        "{id}: unsupported pcm sample_format {other:?}"
-                    )))
-                }
-            };
-            add(
-                format!("{id}.wav"),
-                ExtractedFile::Bytes(pcm.to_wav_bytes()?),
-                files,
-            );
+            let (_rate, wav) =
+                extract_audio_wav(asset, rom, stored.offset, &stored.decoded, None, None)?;
+            add(format!("{id}.wav"), ExtractedFile::Bytes(wav), files);
         }
         Kind::Music | Kind::SoundEffect | Kind::DataTable | Kind::Other => {
             add(
@@ -390,4 +477,23 @@ pub fn extract(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<Extrac
         index,
         failures,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codec_audio_sample_rate_handles_1byte_wave_at_eof_and_dpcm_nibble() {
+        let rom = [0x00, 0x21]; // 1-byte Wave4bitPacked header (12 kHz) at the final byte
+        assert_eq!(
+            codec_audio_sample_rate(Codec::Wave4bitPacked, &rom, 1),
+            Some(12_000)
+        );
+        assert_eq!(
+            codec_audio_sample_rate(Codec::Dpcm4bitNibble, &rom, 0),
+            Some(ws_compress::dpcm_4bit_nibble::DEFAULT_SAMPLE_RATE)
+        );
+        assert_eq!(codec_audio_sample_rate(Codec::Wave4bitPacked, &rom, 2), None);
+    }
 }

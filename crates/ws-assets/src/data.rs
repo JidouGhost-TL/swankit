@@ -502,15 +502,23 @@ pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -
                     let tree_slice: &[u8] = if let Some(ref tree) = asset.codec_params.tree {
                         tree.as_slice()
                     } else {
-                        let off = tree_offset.unwrap();
+                        let off = tree_offset.ok_or_else(|| {
+                            malformed(format!(
+                                "{id}: ws-huffman-static requires tree or tree_offset"
+                            ))
+                        })?;
                         let len = tree_length.unwrap_or(1024);
-                        if off + 2 > rom.len() {
+                        if off.checked_add(2).is_none_or(|min_end| min_end > rom.len()) {
                             return Err(malformed(format!(
                                 "{id}: ws-huffman-static tree_offset out of ROM bounds"
                             )));
                         }
                         let end = off.saturating_add(len).min(rom.len());
-                        &rom[off..end]
+                        rom.get(off..end).ok_or_else(|| {
+                            malformed(format!(
+                                "{id}: ws-huffman-static tree_offset out of ROM bounds"
+                            ))
+                        })?
                     };
                     huffman_static::decode(window, tree_slice, decoded_length, MAX_DECODED)?
                 }
@@ -735,7 +743,13 @@ fn strip_header(asset: &Asset, mut bytes: Vec<u8>) -> Result<Vec<u8>> {
                     asset.id, f.width, f.height
                 )));
             }
-            (4, w * h)
+            let total = w.checked_mul(h).ok_or_else(|| {
+                malformed(format!(
+                    "{}: header dimensions {w}x{h} overflow",
+                    asset.id
+                ))
+            })?;
+            (4, total)
         }
         _ => {
             return Err(malformed(format!(
@@ -744,7 +758,13 @@ fn strip_header(asset: &Asset, mut bytes: Vec<u8>) -> Result<Vec<u8>> {
             )))
         }
     };
-    if bytes.len() - size != counted * unit {
+    let expected = counted.checked_mul(unit).ok_or_else(|| {
+        malformed(format!(
+            "{}: header counts {counted} units of {unit} bytes (overflow)",
+            asset.id
+        ))
+    })?;
+    if bytes.len() - size != expected {
         return Err(malformed(format!(
             "{}: header counts {counted} units of {unit} bytes but {} payload bytes follow",
             asset.id,
@@ -781,16 +801,23 @@ fn add_header(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
                 .height
                 .ok_or_else(|| malformed(format!("{}: tilemap height", asset.id)))?
                 .usize()?;
-            if decoded.len() != w * h * unit {
-                return Err(malformed(format!(
-                    "{}: a {w}x{h} map needs {} payload bytes",
-                    asset.id,
-                    w * h * unit
-                )));
-            }
             let dim =
                 |n: usize| u16::try_from(n).map_err(|_| malformed("map dimension exceeds 16 bits"));
-            [dim(w)?.to_le_bytes(), dim(h)?.to_le_bytes()].concat()
+            let w16 = dim(w)?;
+            let h16 = dim(h)?;
+            let expected = w
+                .checked_mul(h)
+                .and_then(|n| n.checked_mul(unit))
+                .ok_or_else(|| {
+                    malformed(format!("{}: map dimensions {w}x{h} overflow", asset.id))
+                })?;
+            if decoded.len() != expected {
+                return Err(malformed(format!(
+                    "{}: a {w}x{h} map needs {expected} payload bytes",
+                    asset.id
+                )));
+            }
+            [w16.to_le_bytes(), h16.to_le_bytes()].concat()
         }
     };
     Ok([header, decoded.to_vec()].concat())
@@ -951,5 +978,34 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
         }
         Codec::RleWord7b => rle_word_7b::encode(decoded),
         Codec::WordRleFlag => word_rle_flag::encode(decoded),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sha256_hex;
+
+    #[test]
+    fn huffman_static_rejects_overflowing_tree_offset() {
+        let rom = vec![0u8; 16];
+        let sha = sha256_hex(&rom);
+        for bad_offset in [u64::MAX, 0xFFFF_FFFFu64] {
+            let doc = serde_json::json!({
+                "schema": crate::SCHEMA,
+                "rom": { "size": rom.len(), "sha256": sha },
+                "assets": [{
+                    "id": "huff",
+                    "kind": "other",
+                    "offset": 0,
+                    "length": 4,
+                    "codec": "ws-huffman-static",
+                    "codec_params": { "tree_offset": bad_offset }
+                }]
+            });
+            let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+            let err = decode_asset(&map, &Charmaps::default(), &rom, "huff").unwrap_err();
+            assert!(matches!(err, formatkit_core::Error::Malformed(_)));
+        }
     }
 }

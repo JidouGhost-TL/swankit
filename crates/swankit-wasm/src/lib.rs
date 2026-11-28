@@ -11,16 +11,15 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 use ws_assets::formatkit::format_id_for;
-use ws_assets::map::{Asset, AssetMap, Codec, Kind};
+use ws_assets::map::{Asset, AssetMap, Kind};
 use ws_assets::{
-    decode_asset, palette_colors, render_sprites, render_tilemap, replace, sha256_hex, Charmaps,
-    LoadedAssetMap, ReplaceInput, Replacement,
+    decode_asset, extract_audio_wav, is_audio_codec, palette_colors, render_sprites,
+    render_tilemap, replace, sha256_hex, Charmaps, LoadedAssetMap, ReplaceInput, Replacement,
 };
 use ws_gfx::{decode_tile, ColorPalettes, TileFormat};
 use ws_patch::{ApplyOptions, Patch};
 use ws_rom::{publisher_name, Orientation, RomFacts};
 use ws_saves::{DecodeContext, Format as SaveFormat};
-use ws_sound::render::{signed_pcm, unsigned_pcm};
 use ws_text::{FontDefinition, FontFormat, GlyphOrder};
 
 const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
@@ -210,11 +209,20 @@ fn render_tiles_preview(
             .max(1),
     };
     let rows = tiles.len().div_ceil(columns);
-    let width = columns * 8;
-    let height = rows * 8;
-    let mut rgba = Image::try_rgba_buffer(width as u32, height as u32, MAX_IMAGE_BYTES, "tiles")
+    let width = columns
+        .checked_mul(8)
+        .ok_or_else(|| format!("{}: tile preview width overflow", asset.id))?;
+    let height = rows
+        .checked_mul(8)
+        .ok_or_else(|| format!("{}: tile preview height overflow", asset.id))?;
+    let w_u32 =
+        u32::try_from(width).map_err(|_| format!("{}: tile preview width overflow", asset.id))?;
+    let h_u32 =
+        u32::try_from(height).map_err(|_| format!("{}: tile preview height overflow", asset.id))?;
+    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "tiles")
         .map_err(|e| e.to_string())?;
-    rgba.resize(width * height * 4, 0);
+    let rgba_len = Image::rgba_len(w_u32, h_u32).map_err(|e| e.to_string())?;
+    rgba.resize(rgba_len, 0);
     for (i, tile) in tiles.iter().enumerate() {
         let (tx, ty) = ((i % columns) * 8, (i / columns) * 8);
         for (p, &v) in tile.iter().enumerate() {
@@ -224,7 +232,7 @@ fn render_tiles_preview(
             rgba[at..at + 4].copy_from_slice(&palette[usize::from(v) & 0x0f]);
         }
     }
-    Image::try_new(width as u32, height as u32, rgba).map_err(|e| e.to_string())
+    Image::try_new(w_u32, h_u32, rgba).map_err(|e| e.to_string())
 }
 
 fn render_palette_swatch(set: &[Option<[[u8; 4]; 16]>]) -> Result<Image, String> {
@@ -232,15 +240,21 @@ fn render_palette_swatch(set: &[Option<[[u8; 4]; 16]>]) -> Result<Image, String>
     if rows.is_empty() {
         return Err("palette has no colours".into());
     }
-    let (w, h) = (16 * 8, rows.len() * 8);
-    let mut rgba = Image::try_rgba_buffer(w as u32, h as u32, MAX_IMAGE_BYTES, "swatch")
+    let w: usize = 16 * 8;
+    let h = rows
+        .len()
+        .checked_mul(8)
+        .ok_or_else(|| "swatch height overflow".to_owned())?;
+    let w_u32 = u32::try_from(w).map_err(|_| "swatch width overflow".to_owned())?;
+    let h_u32 = u32::try_from(h).map_err(|_| "swatch height overflow".to_owned())?;
+    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "swatch")
         .map_err(|e| e.to_string())?;
     for y in 0..h {
         for x in 0..w {
             rgba.extend_from_slice(&rows[y / 8][x / 8]);
         }
     }
-    Image::try_new(w as u32, h as u32, rgba).map_err(|e| e.to_string())
+    Image::try_new(w_u32, h_u32, rgba).map_err(|e| e.to_string())
 }
 
 fn render_font_preview(
@@ -267,12 +281,25 @@ fn render_font_preview(
     };
     let tiles_wide = f.tiles_wide.unwrap_or(1);
     let tiles_high = f.tiles_high.unwrap_or(1);
-    let tile_bytes = match format {
+    if tiles_wide == 0 || tiles_high == 0 {
+        return Err(format!(
+            "{}: font tiles_wide and tiles_high must be >= 1",
+            asset.id
+        ));
+    }
+    let tile_bytes: usize = match format {
         FontFormat::Bpp1 => 8,
         FontFormat::Bpp2 => 16,
         _ => 32,
     };
-    let natural = tile_bytes * (tiles_wide as usize) * (tiles_high as usize);
+    let tw = usize::try_from(tiles_wide)
+        .map_err(|_| format!("{}: font tiles_wide overflow", asset.id))?;
+    let th = usize::try_from(tiles_high)
+        .map_err(|_| format!("{}: font tiles_high overflow", asset.id))?;
+    let natural = tw
+        .checked_mul(th)
+        .and_then(|n| n.checked_mul(tile_bytes))
+        .ok_or_else(|| format!("{}: font stride overflow", asset.id))?;
     let count = f
         .count
         .ok_or_else(|| format!("{}: font missing count", asset.id))?
@@ -339,27 +366,51 @@ fn render_font_preview(
             .map_err(|e| e.to_string())?
             .max(1),
     };
-    let (gw, gh) = ((tiles_wide as usize) * 8, (tiles_high as usize) * 8);
+    let gw = usize::try_from(tiles_wide)
+        .ok()
+        .and_then(|n| n.checked_mul(8))
+        .ok_or_else(|| format!("{}: font glyph width overflow", asset.id))?;
+    let gh = usize::try_from(tiles_high)
+        .ok()
+        .and_then(|n| n.checked_mul(8))
+        .ok_or_else(|| format!("{}: font glyph height overflow", asset.id))?;
     let rows = def.count.div_ceil(columns);
-    let (w, h) = (columns * gw, rows * gh);
-    let mut rgba = Image::try_rgba_buffer(w as u32, h as u32, MAX_IMAGE_BYTES, "font sheet")
+    let w = columns
+        .checked_mul(gw)
+        .ok_or_else(|| format!("{}: font sheet width overflow", asset.id))?;
+    let h = rows
+        .checked_mul(gh)
+        .ok_or_else(|| format!("{}: font sheet height overflow", asset.id))?;
+    let w_u32 =
+        u32::try_from(w).map_err(|_| format!("{}: font sheet width overflow", asset.id))?;
+    let h_u32 =
+        u32::try_from(h).map_err(|_| format!("{}: font sheet height overflow", asset.id))?;
+    let gw_u32 =
+        u32::try_from(gw).map_err(|_| format!("{}: font glyph width overflow", asset.id))?;
+    let gh_u32 =
+        u32::try_from(gh).map_err(|_| format!("{}: font glyph height overflow", asset.id))?;
+    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "font sheet")
         .map_err(|e| e.to_string())?;
-    rgba.resize(w * h * 4, 0);
+    let rgba_len = Image::rgba_len(w_u32, h_u32).map_err(|e| e.to_string())?;
+    rgba.resize(rgba_len, 0);
     for g in 0..def.count {
         let glyph = def
             .glyph(decoded, g, &palette, MAX_IMAGE_BYTES)
             .map_err(|e| e.to_string())?
             .image;
-        let (ox, oy) = ((g % columns) * gw, (g / columns) * gh);
+        let ox = u32::try_from((g % columns) * gw)
+            .map_err(|_| format!("{}: font blit x overflow", asset.id))?;
+        let oy = u32::try_from((g / columns) * gh)
+            .map_err(|_| format!("{}: font blit y overflow", asset.id))?;
         formatkit_pixel::blit_rgba(
             &mut rgba,
-            w as u32,
-            h as u32,
-            ox as u32,
-            oy as u32,
+            w_u32,
+            h_u32,
+            ox,
+            oy,
             &glyph.rgba,
-            gw as u32,
-            gh as u32,
+            gw_u32,
+            gh_u32,
             false,
             false,
             1,
@@ -367,7 +418,7 @@ fn render_font_preview(
         )
         .map_err(|e| e.to_string())?;
     }
-    Image::try_new(w as u32, h as u32, rgba).map_err(|e| e.to_string())
+    Image::try_new(w_u32, h_u32, rgba).map_err(|e| e.to_string())
 }
 
 fn format_save_title(id: &str) -> String {
@@ -528,40 +579,16 @@ pub fn preview_asset_impl(
         decode_asset(&asset_map, &charmaps, rom, entry_id).map_err(|e| e.to_string())?;
     let format_id = format_id_for(asset);
 
-    if asset.kind == Kind::Pcm
-        || matches!(
-            asset.codec,
-            Codec::RlePcm00
-                | Codec::Dpcm6bit
-                | Codec::Dpcm4bitNibble
-                | Codec::Dpcm4bitSm
-                | Codec::Wave4bitPacked
+    if asset.kind == Kind::Pcm || is_audio_codec(asset.codec) {
+        let (rate, wav) = extract_audio_wav(
+            asset,
+            rom,
+            stored.offset,
+            &stored.decoded,
+            sample_rate,
+            Some(DEFAULT_PCM_SAMPLE_RATE),
         )
-    {
-        let raw_header = rom
-            .get(stored.offset..stored.offset.saturating_add(2))
-            .unwrap_or(&[]);
-        let header_rate = match asset.codec {
-            Codec::Dpcm4bitSm => ws_compress::dpcm_4bit_sm::header_sample_rate(raw_header),
-            Codec::Wave4bitPacked => ws_compress::wave_4bit_packed::header_sample_rate(raw_header),
-            _ => None,
-        };
-        let rate = sample_rate
-            .filter(|&r| r > 0)
-            .or(asset.format.sample_rate)
-            .or(header_rate)
-            .unwrap_or(DEFAULT_PCM_SAMPLE_RATE);
-        let pcm = match asset.format.sample_format.as_deref().unwrap_or("u8") {
-            "s8" => signed_pcm(&stored.decoded, rate, stored.decoded.len()),
-            "u8" => unsigned_pcm(&stored.decoded, rate, stored.decoded.len()),
-            other => {
-                return Err(format!(
-                    "{entry_id}: unsupported pcm sample_format {other:?}"
-                ))
-            }
-        }
         .map_err(|e| e.to_string())?;
-        let wav = pcm.to_wav_bytes().map_err(|e| e.to_string())?;
         return Ok(PreviewOutput::Wav {
             sample_rate: rate,
             wav,

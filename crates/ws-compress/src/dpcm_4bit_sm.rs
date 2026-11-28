@@ -127,6 +127,12 @@ pub fn encode_with_params(pcm: &[u8], rate_code: u8, scale: u8) -> Result<Vec<u8
     if pcm.is_empty() {
         return Ok(out);
     }
+    if pcm.len() & 1 == 0 {
+        return Err(Error::InvalidField {
+            what: "dpcm-4bit-sm requires an empty or odd sample count",
+            value: pcm.len() as u64,
+        });
+    }
 
     let mut acc: u8 = DEFAULT_INIT;
     let mut pick_nibble = |target: u8| -> u8 {
@@ -156,17 +162,10 @@ pub fn encode_with_params(pcm: &[u8], rate_code: u8, scale: u8) -> Result<Vec<u8
     out.push(first << 4);
 
     // Subsequent samples pack low nibble then high nibble per byte.
-    let rest = &pcm[1..];
-    let mut i = 0;
-    while i < rest.len() {
-        let lo = pick_nibble(rest[i]);
-        let hi = if i + 1 < rest.len() {
-            pick_nibble(rest[i + 1])
-        } else {
-            0
-        };
+    for pair in pcm[1..].chunks_exact(2) {
+        let lo = pick_nibble(pair[0]);
+        let hi = pick_nibble(pair[1]);
         out.push((hi << 4) | (lo & 0x0f));
-        i += 2;
     }
 
     Ok(out)
@@ -203,6 +202,22 @@ mod tests {
         assert!(decode(&[0x12], 16).is_err());
         assert!(decode(&[0x22, 0x03, 0x00], 16).is_err());
         assert_eq!(decode(&[0x12, 0x03], 16).unwrap().bytes, Vec::<u8>::new());
+
+        // Reject even non-empty sample counts (format always decodes 2*N - 1 samples)
+        assert!(matches!(
+            encode_with_params(&[128, 130], 2, 2),
+            Err(Error::InvalidField { .. })
+        ));
+        assert!(matches!(
+            encode_with_params(&[128, 130, 132, 134], 2, 2),
+            Err(Error::InvalidField { .. })
+        ));
+        assert_eq!(
+            decode(&encode_with_params(&[], 2, 2).unwrap(), 16)
+                .unwrap()
+                .bytes,
+            Vec::<u8>::new()
+        );
 
         // Round-trip odd sample count with step multiples of scale=2
         let pcm: Vec<u8> = vec![128, 130, 134, 132, 126, 128, 130];

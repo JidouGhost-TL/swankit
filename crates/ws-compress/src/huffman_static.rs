@@ -119,9 +119,19 @@ fn build_code_table(tree: &[u8]) -> Result<[Option<(u64, u8)>; 256]> {
         });
     }
     let mut table: [Option<(u64, u8)>; 256] = [None; 256];
+    let mut visited = vec![false; tree.len()];
+    let mut visits = 0usize;
+    let max_visits = tree.len().min(4096);
     let mut stack: Vec<(usize, u64, u8)> = vec![(0, 0, 0)];
 
     while let Some((node, bits, depth)) = stack.pop() {
+        visits += 1;
+        if visits > max_visits {
+            return Err(Error::InvalidField {
+                what: "huffman-static tree traversal exceeds node budget",
+                value: visits as u64,
+            });
+        }
         if depth >= MAX_CODE_BITS {
             return Err(Error::InvalidField {
                 what: "huffman-static tree depth exceeds 64 bits",
@@ -134,6 +144,13 @@ fn build_code_table(tree: &[u8]) -> Result<[Option<(u64, u8)>; 256]> {
                 value: node as u64,
             });
         }
+        if visited[node] {
+            return Err(Error::InvalidField {
+                what: "huffman-static tree reuses internal node",
+                value: node as u64,
+            });
+        }
+        visited[node] = true;
 
         // Left child (bit = 0)
         let left_b = tree[node];
@@ -267,6 +284,22 @@ mod tests {
         // OOB relative offset in tree
         assert!(matches!(
             decode(&[0, 0], &[99, 0], None, 64),
+            Err(Error::InvalidField { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_diamond_dag_tree_without_exponential_hang() {
+        // 62-level diamond DAG (124 bytes) + 2 leaf nodes (4 bytes) = 128 bytes.
+        // Without visited/budget tracking, DFS would traverse 2^62 paths.
+        let mut dag = Vec::with_capacity(128);
+        for _ in 0..62 {
+            dag.extend_from_slice(&[2, 1]);
+        }
+        dag.extend_from_slice(&[0, b'A', 0, b'B']);
+        assert_eq!(dag.len(), 128);
+        assert!(matches!(
+            encode(b"A", &dag),
             Err(Error::InvalidField { .. })
         ));
     }

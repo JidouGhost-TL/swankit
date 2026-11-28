@@ -95,7 +95,7 @@ pub fn encode_with_init(src: &[u8], init: u8) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity((src.len() / 4) * 3 + (src.len() % 4));
     let mut acc = init;
     let mut step = |target: u8| -> u8 {
-        let diff = i16::from(target) - i16::from(acc);
+        let diff = i16::from(target.wrapping_sub(acc) as i8);
         let clamped = diff.clamp(-32, 31) as i8;
         acc = acc.wrapping_add(clamped as u8);
         (clamped as u8) & 0x3f
@@ -155,5 +155,14 @@ mod tests {
 
         assert!(decode(&enc, n - 1).is_err());
         assert!(encode(&[0x80, 0x81, 0x82]).is_err());
+    }
+
+    #[test]
+    fn encodes_modular_wraparound_deltas_losslessly() {
+        // 0x05 -> 0xFA is modular delta -11 (within -32..=31); 0xFA -> 0x05 is +11.
+        let sample = vec![0x05, 0xfa, 0x05, 0xff];
+        let enc = encode_with_init(&sample, 0x00).unwrap();
+        let dec = decode_with_init(&enc, 0x00, sample.len()).unwrap();
+        assert_eq!(dec.bytes, sample);
     }
 }
