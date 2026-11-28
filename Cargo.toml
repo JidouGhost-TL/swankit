@@ -19,3 +19,10 @@ formatkit-codec = "=0.1.14"
 formatkit-corpus = "=0.1.14"
 formatkit-corpus-test = "=0.1.14"
 formatkit-patch = "=0.1.14"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

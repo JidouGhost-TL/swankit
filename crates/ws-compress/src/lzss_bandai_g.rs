@@ -12,6 +12,7 @@
 //! reads `u16_le plane_len`, and either copies `2 * (plane_len & 0x7fff)` raw
 //! bytes (`bit 15 == 1`) or runs two sequential single-plane LZSS passes
 //! interleaved into even (`2 * i`) and odd (`2 * i + 1`) output bytes.
+use crate::match_finder::HashChain;
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_core::{Error, Reader, Result};
 
@@ -145,6 +146,7 @@ pub fn decode_2plane(src: &[u8], header_skip: usize, max_output: usize) -> Resul
 
 fn encode_plane(data: &[u8], out: &mut Vec<u8>) {
     let n = data.len();
+    let mut chain = HashChain::new(2047);
     let mut pos = 0usize;
     while pos < n {
         let flag_pos = out.len();
@@ -154,37 +156,19 @@ fn encode_plane(data: &[u8], out: &mut Vec<u8>) {
             if pos >= n {
                 break;
             }
-            let max_l = (n - pos).min(33);
-            let mut best_len = 1usize;
-            let mut best_dist = 0usize;
-            if max_l >= 2 && pos > 0 {
-                let start = pos.saturating_sub(2047);
-                for cand in (start..pos).rev() {
-                    if data[cand] != data[pos] || data[cand + 1] != data[pos + 1] {
-                        continue;
-                    }
-                    let mut l = 2usize;
-                    while l < max_l && data[cand + l] == data[pos + l] {
-                        l += 1;
-                    }
-                    if l > best_len {
-                        best_len = l;
-                        best_dist = pos - cand;
-                        if best_len == max_l {
-                            break;
-                        }
-                    }
-                }
-            }
-            if best_len >= 2 {
+            if let Some((best_dist, best_len)) =
+                chain.find_best(data, pos, 2, 33, pos.min(2047))
+            {
                 let b0 = (((best_len - 2) as u8) << 3) | (((best_dist >> 8) & 0x07) as u8);
                 let b1 = (best_dist & 0xff) as u8;
                 out.push(b0);
                 out.push(b1);
+                chain.insert_range2(data, pos, best_len);
                 pos += best_len;
             } else {
                 flags |= 1 << bit;
                 out.push(data[pos]);
+                chain.insert2(data, pos);
                 pos += 1;
             }
         }

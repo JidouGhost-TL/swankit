@@ -8,6 +8,7 @@
 //!   - `0`: `u16_le` back-reference word `w` with
 //!     `length = ((w >> 8) & 0x1f) + 3` (`3..=34`) and
 //!     direct negative distance `dist = ((w >> 13) << 8) | (w & 0xff)` (`1..=2047`).
+use crate::match_finder::HashChain;
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_core::{Error, Reader, Result, Writer};
 
@@ -84,48 +85,38 @@ pub fn encode_with_tag(src: &[u8], tag: u16) -> Result<Vec<u8>> {
         return Ok(w.into_vec());
     }
 
+    let mut chain = HashChain::new(MAX_DIST);
     let mut pos = 0usize;
     while pos < src.len() {
         let mut flags = 0u8;
-        let mut group = Vec::with_capacity(16);
+        let mut group = [0u8; 16];
+        let mut group_len = 0usize;
         for bit in 0..8 {
             if pos >= src.len() {
                 break;
             }
-            let max_len = (src.len() - pos).min(MAX_MATCH);
-            let max_dist = pos.min(MAX_DIST);
-            let mut best_len = 0usize;
-            let mut best_dist = 0usize;
-            if max_len >= MIN_MATCH && max_dist >= 1 {
-                for dist in 1..=max_dist {
-                    let mut l = 0usize;
-                    while l < max_len && src[pos - dist + l] == src[pos + l] {
-                        l += 1;
-                    }
-                    if l >= MIN_MATCH && l > best_len {
-                        best_len = l;
-                        best_dist = dist;
-                        if best_len == max_len {
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if best_len >= MIN_MATCH {
+            if let Some((best_dist, best_len)) =
+                chain.find_best(src, pos, MIN_MATCH, MAX_MATCH, pos.min(MAX_DIST))
+            {
                 let word = (((best_dist >> 8) as u16) << 13)
                     | ((((best_len - MIN_MATCH) & 0x1f) as u16) << 8)
                     | ((best_dist & 0xff) as u16);
-                group.extend_from_slice(&word.to_le_bytes());
+                let bytes = word.to_le_bytes();
+                group[group_len] = bytes[0];
+                group[group_len + 1] = bytes[1];
+                group_len += 2;
+                chain.insert_range3(src, pos, best_len);
                 pos += best_len;
             } else {
                 flags |= 1 << bit;
-                group.push(src[pos]);
+                group[group_len] = src[pos];
+                group_len += 1;
+                chain.insert3(src, pos);
                 pos += 1;
             }
         }
         w.u8(flags);
-        w.bytes(&group);
+        w.bytes(&group[..group_len]);
     }
 
     Ok(w.into_vec())

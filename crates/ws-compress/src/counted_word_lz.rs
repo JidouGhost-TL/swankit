@@ -8,6 +8,7 @@
 //!   `((cmd >> 10) & 0x0f) * 2` literal bytes, then copy
 //!   `(((cmd >> 8) & 0x03) + 2) * 2` bytes from `dist = (cmd & 0x00ff) * 2`.
 //! - Otherwise: literal run of `cmd * 2` bytes.
+use crate::match_finder::HashChain;
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_core::{Error, Reader, Result, Writer};
 
@@ -24,7 +25,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let data_start = header.pos();
     let mut data = Reader::new(&src[data_start..]);
     let mut cmd_reader = Reader::new(cmds);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(src.len().min(limit));
 
     for _ in 0..cmd_count {
         let cmd = cmd_reader.u16_le()?;
@@ -68,34 +69,6 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     })
 }
 
-fn find_word_match(src: &[u8], pos: usize) -> Option<(usize, usize)> {
-    let max_dist_words = (pos / 2).min(0x03ff);
-    let max_len_words = ((src.len() - pos) / 2).min(33);
-    if max_dist_words == 0 || max_len_words < 2 {
-        return None;
-    }
-    let mut best_len = 0usize;
-    let mut best_dist = 0usize;
-    for d_words in 1..=max_dist_words {
-        let d_bytes = d_words * 2;
-        let mut l_words = 0usize;
-        while l_words < max_len_words
-            && src[pos + l_words * 2] == src[pos + l_words * 2 - d_bytes]
-            && src[pos + l_words * 2 + 1] == src[pos + l_words * 2 + 1 - d_bytes]
-        {
-            l_words += 1;
-        }
-        if l_words >= 2 && l_words > best_len {
-            best_len = l_words;
-            best_dist = d_words;
-            if best_len == max_len_words {
-                break;
-            }
-        }
-    }
-    (best_len >= 2).then_some((best_dist, best_len))
-}
-
 /// Deterministic encoder for even-length counted-command word-aligned LZ streams.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     input_size(src)?;
@@ -105,8 +78,9 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             value: src.len() as u64,
         });
     }
-    let mut cmds: Vec<u16> = Vec::new();
-    let mut lits: Vec<u8> = Vec::new();
+    let mut cmds: Vec<u16> = Vec::with_capacity(src.len() / 8 + 1);
+    let mut lits: Vec<u8> = Vec::with_capacity(src.len());
+    let mut chain = HashChain::new(0x03ff);
     let mut pending_start = 0usize;
     let mut pending_words = 0usize;
     let mut pos = 0usize;
@@ -124,7 +98,8 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         };
 
     while pos < src.len() {
-        if let Some((dist_w, len_w)) = find_word_match(src, pos) {
+        let wpos = pos / 2;
+        if let Some((dist_w, len_w)) = chain.find_best_word(src, wpos, 33, wpos.min(0x03ff)) {
             if pending_words <= 0x0f && dist_w <= 0xff && len_w <= 5 {
                 let cmd = 0x4000u16
                     | ((pending_words as u16) << 10)
@@ -133,6 +108,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 cmds.push(cmd);
                 lits.extend_from_slice(&src[pending_start..pending_start + pending_words * 2]);
                 pending_words = 0;
+                chain.insert_word_range2(src, wpos, len_w);
                 pos += len_w * 2;
                 pending_start = pos;
                 continue;
@@ -143,6 +119,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             }
             let cmd = 0x8000u16 | (((len_w - 2) as u16) << 10) | (dist_w as u16);
             cmds.push(cmd);
+            chain.insert_word_range2(src, wpos, len_w);
             pos += len_w * 2;
             pending_start = pos;
         } else {
@@ -150,6 +127,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 pending_start = pos;
             }
             pending_words += 1;
+            chain.insert_word2(src, wpos);
             pos += 2;
         }
     }

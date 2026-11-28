@@ -10,6 +10,7 @@
 //!   - `rpos != 0`: read 4-bit length `len_raw`, `count = len_raw + 2` (`2..=17`);
 //!     copy `count` bytes sequentially from `ring[rpos]`, updating `ring[bp]` and
 //!     advancing both `rpos` and `bp` modulo 4096.
+use crate::match_finder::HashChain;
 use crate::{grow, DecodeOutcome, MAX_DECODED};
 use formatkit_core::{Reader, Result};
 
@@ -61,9 +62,9 @@ struct MsbBitWriter {
 }
 
 impl MsbBitWriter {
-    fn new() -> Self {
+    fn with_capacity(cap: usize) -> Self {
         Self {
-            out: Vec::new(),
+            out: Vec::with_capacity(cap),
             cur: 0,
             bits_used: 0,
         }
@@ -95,7 +96,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let mut br = MsbBitReader::new(src);
     let mut ring = [0u8; 4096];
     let mut bp = 1usize;
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(src.len().min(limit));
 
     loop {
         if br.read_bit()? == 1 {
@@ -130,59 +131,29 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 /// Deterministic greedy encoder for the 12-bit/4-bit MSB-first ring LZSS format.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     grow(&[], src.len(), MAX_DECODED)?;
-    let mut bw = MsbBitWriter::new();
-    let mut ring = [0u8; 4096];
+    let mut bw = MsbBitWriter::with_capacity(src.len());
+    let mut chain = HashChain::new(4095);
     let mut bp = 1usize;
     let mut i = 0usize;
 
     while i < src.len() {
-        let mut best_len = 0usize;
-        let mut best_pos = 0usize;
-        let max_len = (src.len() - i).min(17);
-        if max_len >= 2 {
-            // Search non-zero ring positions; simulate sequential ring read/write for overlap.
-            let search_back = i.min(4095);
-            for dist in 1..=search_back {
-                let rpos = (bp + 4096 - dist) & 0x0fff;
-                if rpos == 0 {
-                    continue;
-                }
-                let mut matched = 0usize;
-                while matched < max_len {
-                    let expected = if matched < dist {
-                        ring[(rpos + matched) & 0x0fff]
-                    } else {
-                        src[i + matched - dist]
-                    };
-                    if expected != src[i + matched] {
-                        break;
-                    }
-                    matched += 1;
-                }
-                if matched > best_len {
-                    best_len = matched;
-                    best_pos = rpos;
-                    if best_len == max_len {
-                        break;
-                    }
-                }
-            }
-        }
+        let matched = chain.find_best_filtered(src, i, 2, 17, i.min(4095), |dist| {
+            ((bp + 4096 - dist) & 0x0fff) != 0
+        });
 
-        if best_len >= 2 {
+        if let Some((best_dist, best_len)) = matched {
+            let best_pos = (bp + 4096 - best_dist) & 0x0fff;
             bw.write_bits(0, 1);
             bw.write_bits(best_pos as u16, 12);
             bw.write_bits((best_len - 2) as u16, 4);
-            for k in 0..best_len {
-                ring[bp] = src[i + k];
-                bp = (bp + 1) & 0x0fff;
-            }
+            chain.insert_range2(src, i, best_len);
+            bp = (bp + best_len) & 0x0fff;
             i += best_len;
         } else {
             let b = src[i];
             bw.write_bits(1, 1);
             bw.write_bits(u16::from(b), 8);
-            ring[bp] = b;
+            chain.insert2(src, i);
             bp = (bp + 1) & 0x0fff;
             i += 1;
         }

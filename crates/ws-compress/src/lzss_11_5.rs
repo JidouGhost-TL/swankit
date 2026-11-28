@@ -6,6 +6,7 @@
 //!   with `length = (hi & 0x1f) + 3` (`3..=34`) and `pos = ((hi >> 5) << 8) | lo`
 //!   (`0..=2047`).
 //! - 2048-byte zero-initialized ring buffer starting at cursor `0x7de` (`2014`).
+use crate::match_finder::HashChain;
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_core::{Error, Reader, Result, Writer};
 
@@ -79,13 +80,14 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         return Ok(w.into_vec());
     }
 
-    let mut ring = [0u8; RING_SIZE];
+    let mut chain = HashChain::new(RING_SIZE - 34);
     let mut cursor = RING_INIT;
     let mut pos = 0usize;
 
     while pos < src.len() {
         let mut flags = 0u8;
-        let mut group = Vec::with_capacity(16);
+        let mut group = [0u8; 16];
+        let mut group_len = 0usize;
         for bit in 0..8 {
             if pos >= src.len() {
                 break;
@@ -94,26 +96,23 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             let mut best_len = 0usize;
             let mut best_pos = 0usize;
             if max_len >= 3 {
-                // Search ring positions (distance 1..=RING_SIZE-34 to avoid self-clobbering past cursor).
-                for dist in 1..=(RING_SIZE - 34) {
-                    let start = cursor.wrapping_sub(dist) & RING_MASK;
-                    let mut l = 0usize;
-                    while l < max_len {
-                        let ring_byte = if l < dist {
-                            ring[(start + l) & RING_MASK]
-                        } else {
-                            src[pos + l - dist]
-                        };
-                        if ring_byte != src[pos + l] {
-                            break;
-                        }
-                        l += 1;
+                // Check zero pre-history in ring[pos..RING_INIT] before wrap overwrites it.
+                if pos + 3 <= RING_INIT && src[pos] == 0 && src[pos + 1] == 0 && src[pos + 2] == 0 {
+                    let zero_cap = max_len.min(RING_INIT - pos);
+                    let mut z = 3usize;
+                    while z < zero_cap && src[pos + z] == 0 {
+                        z += 1;
                     }
-                    if l >= 3 && l > best_len {
-                        best_len = l;
-                        best_pos = start;
-                        if best_len == max_len {
-                            break;
+                    best_len = z;
+                    best_pos = (cursor + 34) & RING_MASK;
+                }
+                if best_len < max_len {
+                    if let Some((dist, len)) =
+                        chain.find_best(src, pos, 3, max_len, pos.min(RING_SIZE - 34))
+                    {
+                        if len > best_len {
+                            best_len = len;
+                            best_pos = cursor.wrapping_sub(dist) & RING_MASK;
                         }
                     }
                 }
@@ -121,24 +120,23 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             if best_len >= 3 {
                 let lo = (best_pos & 0xff) as u8;
                 let hi = (((best_pos >> 8) as u8) << 5) | ((best_len - 3) as u8);
-                group.push(lo);
-                group.push(hi);
-                for _ in 0..best_len {
-                    ring[cursor] = src[pos];
-                    cursor = (cursor + 1) & RING_MASK;
-                    pos += 1;
-                }
+                group[group_len] = lo;
+                group[group_len + 1] = hi;
+                group_len += 2;
+                chain.insert_range3(src, pos, best_len);
+                cursor = (cursor + best_len) & RING_MASK;
+                pos += best_len;
             } else {
                 flags |= 1 << bit;
-                let b = src[pos];
-                group.push(b);
-                ring[cursor] = b;
+                group[group_len] = src[pos];
+                group_len += 1;
+                chain.insert3(src, pos);
                 cursor = (cursor + 1) & RING_MASK;
                 pos += 1;
             }
         }
         w.u8(flags);
-        w.bytes(&group);
+        w.bytes(&group[..group_len]);
     }
 
     Ok(w.into_vec())

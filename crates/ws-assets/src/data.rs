@@ -637,28 +637,15 @@ pub(crate) fn allocation_capacity(
     Ok(capacity)
 }
 
-/// Additional reserved bytes cannot share ownership, even when stored aliases
-/// are explicitly allowed to overlap. Old maps retain their existing policy.
-pub(crate) fn validate_reservations(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<()> {
-    if !map.assets.iter().any(|a| a.reserved_capacity.is_some()) {
-        return Ok(());
-    }
-    let mut ranges = Vec::new();
-    for asset in &map.assets {
-        let stored = decode_asset(map, charmaps, rom, &asset.id)?;
-        let capacity = allocation_capacity(asset, stored.offset, stored.length, rom.len())?;
-        ranges.push((
-            asset,
-            stored.offset,
-            stored.offset + stored.length,
-            stored.offset + capacity,
-        ));
-    }
-    for (asset, start, stored_end, end) in &ranges {
+fn validate_reservation_ranges(
+    map: &AssetMap,
+    ranges: &[(&Asset, usize, usize, usize)],
+) -> Result<()> {
+    for (asset, start, stored_end, end) in ranges {
         if asset.reserved_capacity.is_none() {
             continue;
         }
-        for (other, other_start, _, other_end) in &ranges {
+        for (other, other_start, _, other_end) in ranges {
             if stored_end < end
                 && asset.id != other.id
                 && stored_end < other_end
@@ -684,6 +671,52 @@ pub(crate) fn validate_reservations(map: &AssetMap, charmaps: &Charmaps, rom: &[
         }
     }
     Ok(())
+}
+
+/// Additional reserved bytes cannot share ownership, even when stored aliases
+/// are explicitly allowed to overlap. Old maps retain their existing policy.
+pub(crate) fn validate_reservations(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<()> {
+    if !map.assets.iter().any(|a| a.reserved_capacity.is_some()) {
+        return Ok(());
+    }
+    let mut ranges = Vec::with_capacity(map.assets.len());
+    for asset in &map.assets {
+        let stored = decode_asset(map, charmaps, rom, &asset.id)?;
+        let capacity = allocation_capacity(asset, stored.offset, stored.length, rom.len())?;
+        ranges.push((
+            asset,
+            stored.offset,
+            stored.offset + stored.length,
+            stored.offset + capacity,
+        ));
+    }
+    validate_reservation_ranges(map, &ranges)
+}
+
+/// Validate reservations using already-decoded asset results, avoiding redundant decodes.
+pub(crate) fn validate_reservations_with_decoded(
+    map: &AssetMap,
+    decoded: &[Result<Stored>],
+    rom_len: usize,
+) -> Result<()> {
+    if !map.assets.iter().any(|a| a.reserved_capacity.is_some()) {
+        return Ok(());
+    }
+    let mut ranges = Vec::with_capacity(map.assets.len());
+    for (asset, res) in map.assets.iter().zip(decoded) {
+        let stored = match res {
+            Ok(s) => s,
+            Err(e) => return Err(malformed(e.to_string())),
+        };
+        let capacity = allocation_capacity(asset, stored.offset, stored.length, rom_len)?;
+        ranges.push((
+            asset,
+            stored.offset,
+            stored.offset + stored.length,
+            stored.offset + capacity,
+        ));
+    }
+    validate_reservation_ranges(map, &ranges)
 }
 
 /// Stored range without keeping the payload.

@@ -10,6 +10,7 @@
 //!   at distance `(((b & 0x03) << 8) | next_byte) + 1`.
 //! - `0xc0..=0xff`: RLE byte fill of `((b & 0x1f) | (ext << 5)) + 2` copies of
 //!   `fill_byte`, reading `ext` first when `b & 0x20 != 0`.
+use crate::match_finder::HashChain;
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_core::{Reader, Result};
 
@@ -78,7 +79,8 @@ pub fn decode(src: &[u8], decoded_size: usize, max_output: usize) -> Result<Deco
 /// Deterministic encoder producing RLE fills, 10-bit LZ77 matches, and literal runs.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     input_size(src)?;
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(src.len());
+    let mut chain = HashChain::new(1024);
     let mut pos = 0usize;
     let mut lit_start = 0usize;
 
@@ -105,29 +107,10 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             rle_len += 1;
         }
 
-        // Check best 10-bit LZ match (len 2..=17, dist 1..=1024)
-        let mut best_len = 0usize;
-        let mut best_dist = 0usize;
-        let max_match = (src.len() - pos).min(17);
-        if max_match >= 3 && pos > 0 {
-            let win_start = pos.saturating_sub(1024);
-            for cand in (win_start..pos).rev() {
-                if src[cand] != src[pos] || src[cand + 1] != src[pos + 1] {
-                    continue;
-                }
-                let mut l = 2usize;
-                while l < max_match && src[cand + l] == src[pos + l] {
-                    l += 1;
-                }
-                if l > best_len {
-                    best_len = l;
-                    best_dist = pos - cand;
-                    if best_len == max_match {
-                        break;
-                    }
-                }
-            }
-        }
+        // Check best 10-bit LZ match (len 3..=17, dist 1..=1024)
+        let (best_dist, best_len) = chain
+            .find_best(src, pos, 3, 17, pos.min(1024))
+            .unwrap_or((0, 0));
 
         if rle_len >= 3 && rle_len >= best_len {
             flush_literals(&mut out, src, lit_start, pos);
@@ -139,6 +122,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 out.push((n >> 5) as u8);
             }
             out.push(src[pos]);
+            chain.insert_range3(src, pos, rle_len);
             pos += rle_len;
             lit_start = pos;
         } else if best_len >= 3 {
@@ -148,9 +132,11 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             let b1 = (d & 0xff) as u8;
             out.push(b0);
             out.push(b1);
+            chain.insert_range3(src, pos, best_len);
             pos += best_len;
             lit_start = pos;
         } else {
+            chain.insert3(src, pos);
             pos += 1;
         }
     }

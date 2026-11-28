@@ -95,6 +95,40 @@ impl Field {
         }
     }
 }
+/// Compact build-time summary of a declared save medium.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaSummary {
+    pub kind: &'static str,
+    pub sizes: &'static [u64],
+}
+
+/// Compact build-time metadata for a bundled save definition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FormatSummary {
+    pub id: &'static str,
+    pub media: &'static [MediaSummary],
+    pub field_count: usize,
+}
+
+impl FormatSummary {
+    pub fn accepts_size(&self, length: usize) -> bool {
+        let len = length as u64;
+        self.media.iter().any(|m| m.sizes.contains(&len))
+    }
+
+    pub fn accepts_primary_size(&self, length: usize) -> bool {
+        let len = length as u64;
+        let cartridge = self
+            .media
+            .iter()
+            .any(|m| matches!(m.kind, "cartridge-sram" | "cartridge-eeprom"));
+        self.media
+            .iter()
+            .filter(|m| !cartridge || m.kind != "internal-eeprom")
+            .any(|m| m.sizes.contains(&len))
+    }
+}
+
 /// Game identity and its generated grammar.
 #[derive(Debug)]
 pub struct Format {
@@ -103,8 +137,6 @@ pub struct Format {
     pub records: Vec<(String, usize)>,
     constraints: Vec<Option<Constraint>>,
     copy_groups: Vec<CopyGroup>,
-    entry: Json,
-    program: Json,
     definition: Json,
 }
 #[derive(Debug, Clone)]
@@ -113,23 +145,48 @@ pub struct CopyGroup {
     pub fields: Vec<usize>,
 }
 include!(concat!(env!("OUT_DIR"), "/definitions.rs"));
+
+fn decode_bundled_blob(index: usize) -> Result<Format> {
+    let raw = miniz_oxide::inflate::decompress_to_vec(DEFINITION_BLOBS[index])
+        .map_err(|_| bad("bundled save definition inflate error"))?;
+    let json =
+        std::str::from_utf8(&raw).map_err(|_| bad("bundled save definition utf-8 error"))?;
+    Format::from_json(json)
+}
+
+fn load_slot(index: usize) -> Result<&'static Format> {
+    static SLOTS: [OnceLock<Result<Format>>; DEFINITION_COUNT] =
+        [const { OnceLock::new() }; DEFINITION_COUNT];
+    SLOTS[index]
+        .get_or_init(|| decode_bundled_blob(index))
+        .as_ref()
+        .map_err(|e| bad(e.to_string()))
+}
+
 fn models() -> &'static Result<Vec<Format>> {
     static MODELS: OnceLock<Result<Vec<Format>>> = OnceLock::new();
     MODELS.get_or_init(|| {
-        DEFINITIONS
-            .iter()
-            .map(|json| Format::from_json(json))
+        (0..DEFINITION_COUNT)
+            .map(decode_bundled_blob)
             .collect()
     })
 }
+
+/// Lightweight metadata for all bundled save definitions without decompressing or parsing JSON.
+pub fn format_summaries() -> &'static [FormatSummary] {
+    DEFINITION_SUMMARIES
+}
+
 pub fn formats() -> Result<&'static [Format]> {
     models().as_deref().map_err(|e| bad(e.to_string()))
 }
+
 pub fn format(id: &str) -> Result<&'static Format> {
-    formats()?
+    let index = DEFINITION_SUMMARIES
         .iter()
-        .find(|f| f.id == id)
-        .ok_or_else(|| bad("unknown save format"))
+        .position(|s| s.id == id)
+        .ok_or_else(|| bad("unknown save format"))?;
+    load_slot(index)
 }
 
 /// External semantic tables, such as ROM-derived password-hash lookup data.
@@ -224,12 +281,16 @@ impl Format {
                 .filter(|n| *n <= value::MAX_ITEMS)
                 .ok_or_else(|| bad("definition extent"))
         };
-        let array = |v: &Json| v.as_array().cloned().ok_or_else(|| bad("definition array"));
+        fn array(v: &Json) -> Result<&[Json]> {
+            v.as_array()
+                .map(Vec::as_slice)
+                .ok_or_else(|| bad("definition array"))
+        }
         let media = array(&definition["media"])?;
         if media.is_empty() {
             return Err(bad("definition has no media"));
         }
-        for m in &media {
+        for m in media {
             if !matches!(
                 m["kind"].as_str(),
                 Some("cartridge-sram" | "cartridge-eeprom" | "internal-eeprom")
@@ -240,7 +301,7 @@ impl Format {
             if sizes.is_empty() {
                 return Err(bad("medium has no sizes"));
             }
-            for size in &sizes {
+            for size in sizes {
                 if extent(size)? == 0 {
                     return Err(bad("empty medium"));
                 }
@@ -463,8 +524,6 @@ impl Format {
             records,
             constraints,
             copy_groups,
-            entry: definition["entry"].clone(),
-            program: definition["program"].clone(),
             definition,
         })
     }
@@ -652,13 +711,14 @@ impl Format {
         context: &DecodeContext,
     ) -> Result<Json> {
         let mut engine = self.engine(bytes, name, context)?;
-        let scope = engine.initialize(&self.program)?;
+        let scope = engine.initialize(&self.definition["program"])?;
         let argv = Value::list(vec![Value::Text("save".into()), Value::Text(name.into())]);
         Environment::set(&scope, "sys_argv", argv.clone())?;
-        let result = if self.entry["mode"] == "direct" {
+        let entry = &self.definition["entry"];
+        let result = if entry["mode"] == "direct" {
             let fun = Environment::get(
                 &scope,
-                self.entry["decode"]
+                entry["decode"]
                     .as_str()
                     .ok_or_else(|| bad("direct decode name"))?,
             )
@@ -674,7 +734,7 @@ impl Format {
         } else {
             let main =
                 Environment::get(&scope, "main").ok_or_else(|| bad("save program lacks entry"))?;
-            let args = match self.entry["mode"].as_str() {
+            let args = match entry["mode"].as_str() {
                 Some("sys-argv") => vec![],
                 Some("arguments") => vec![Value::list(vec![Value::Text(name.into())])],
                 _ => vec![argv],
@@ -710,7 +770,7 @@ impl Format {
         context: &DecodeContext,
     ) -> Result<()> {
         let mut engine = self.engine(bytes, name, context)?;
-        let scope = engine.initialize(&self.program)?;
+        let scope = engine.initialize(&self.definition["program"])?;
         let argv = Value::list(vec![
             Value::Text("save".into()),
             Value::Text("--fix".into()),
@@ -718,10 +778,11 @@ impl Format {
             Value::Text("repaired".into()),
         ]);
         Environment::set(&scope, "sys_argv", argv.clone())?;
-        if self.entry["mode"] == "direct" {
+        let entry = &self.definition["entry"];
+        if entry["mode"] == "direct" {
             let fun = Environment::get(
                 &scope,
-                self.entry["fix"]
+                entry["fix"]
                     .as_str()
                     .ok_or_else(|| bad("direct repair name"))?,
             )
@@ -733,7 +794,7 @@ impl Format {
         } else {
             let main =
                 Environment::get(&scope, "main").ok_or_else(|| bad("save program lacks entry"))?;
-            let args = match self.entry["mode"].as_str() {
+            let args = match entry["mode"].as_str() {
                 Some("sys-argv") => vec![],
                 Some("arguments") => vec![Value::list(vec![
                     Value::Text("--fix".into()),

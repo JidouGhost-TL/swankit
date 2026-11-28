@@ -78,7 +78,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
         Ok(b)
     };
 
-    let read_masked = |si: &mut usize| -> Result<Vec<u8>> {
+    let read_masked = |si: &mut usize, buf: &mut [u8]| -> Result<()> {
         if *si + mask_bytes > src.len() {
             return Err(Error::Truncated {
                 offset: *si,
@@ -88,14 +88,16 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
         }
         let mask = &src[*si..*si + mask_bytes];
         *si += mask_bytes;
-        let mut buf = vec![0u8; tile_sz];
+        buf.fill(0);
         for (i, slot) in buf.iter_mut().enumerate() {
             if (mask[i >> 3] >> (i & 7)) & 1 != 0 {
                 *slot = read_byte(si)?;
             }
         }
-        Ok(buf)
+        Ok(())
     };
+
+    let mut tile_buf = [0u8; 64];
 
     for _ in 0..count {
         let cmd = if m3 == 0 {
@@ -130,14 +132,15 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
             v
         };
 
+        let buf = &mut tile_buf[..tile_sz];
         match cmd {
             0 => out.resize(out.len() + tile_sz, 0),
             1 => {
-                let buf = read_masked(&mut si)?;
-                out.extend_from_slice(&buf);
+                read_masked(&mut si, buf)?;
+                out.extend_from_slice(buf);
             }
             2 => {
-                let mut buf = read_masked(&mut si)?;
+                read_masked(&mut si, buf)?;
                 for di in (0..14).step_by(2) {
                     for p in 0..n_planes {
                         let bp = p * 16;
@@ -145,15 +148,15 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
                         buf[bp + di + 3] ^= buf[bp + di + 1];
                     }
                 }
-                out.extend_from_slice(&buf);
+                out.extend_from_slice(buf);
             }
             3 => {
                 if mode >= 0x10 {
-                    let mut buf = read_masked(&mut si)?;
+                    read_masked(&mut si, buf)?;
                     for i in 0..(tile_sz - 1) {
                         buf[i + 1] ^= buf[i];
                     }
-                    out.extend_from_slice(&buf);
+                    out.extend_from_slice(buf);
                 } else {
                     if si + tile_sz > src.len() {
                         return Err(Error::Truncated {
@@ -183,17 +186,17 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     })
 }
 
-fn pack_masked(tile: &[u8], mask_bytes: usize) -> Vec<u8> {
-    let mut mask = vec![0u8; mask_bytes];
-    let mut vals = Vec::new();
+fn pack_masked(tile: &[u8], mask_bytes: usize) -> ([u8; 72], usize) {
+    let mut out = [0u8; 72];
+    let mut len = mask_bytes;
     for (i, &b) in tile.iter().enumerate() {
         if b != 0 {
-            mask[i >> 3] |= 1 << (i & 7);
-            vals.push(b);
+            out[i >> 3] |= 1 << (i & 7);
+            out[len] = b;
+            len += 1;
         }
     }
-    mask.extend_from_slice(&vals);
-    mask
+    (out, len)
 }
 
 /// Deterministic encoder selecting mode `0x01` (32 B tiles) or `0x00` (16 B tiles).
@@ -225,23 +228,24 @@ pub fn encode_with_mode(src: &[u8], mode: u8) -> Result<Vec<u8>> {
     })?;
 
     let m3 = mode & 3;
-    let mut payload = Vec::new();
+    let mut payload = Vec::with_capacity(src.len());
     let mut cmds = Vec::with_capacity(count);
     for tile in src.chunks_exact(tile_sz) {
         if m3 == 0 {
             // 1-bit flag mode: bit 1 => cmd 1 (masked literal)
             cmds.push(1u8);
-            payload.extend_from_slice(&pack_masked(tile, mask_bytes));
+            let (masked, len) = pack_masked(tile, mask_bytes);
+            payload.extend_from_slice(&masked[..len]);
         } else if tile.iter().all(|&b| b == 0) {
             cmds.push(0u8);
         } else {
-            let masked = pack_masked(tile, mask_bytes);
-            if mode < 0x10 && masked.len() >= tile_sz {
+            let (masked, len) = pack_masked(tile, mask_bytes);
+            if mode < 0x10 && len >= tile_sz {
                 cmds.push(3u8);
                 payload.extend_from_slice(tile);
             } else {
                 cmds.push(1u8);
-                payload.extend_from_slice(&masked);
+                payload.extend_from_slice(&masked[..len]);
             }
         }
     }

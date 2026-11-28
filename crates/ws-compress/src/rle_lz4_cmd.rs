@@ -8,8 +8,9 @@
 //! - `0xc1..=0xff`: LZ back-reference of `count` bytes with 2-byte LE distance `u16_le + 1` (`1..=65536`).
 //!
 //! Stream extent is supplied by the enclosing carrier.
+use crate::match_finder::HashChain;
 use crate::{copy_match, grow, DecodeOutcome, MAX_STREAM_DECODED};
-use formatkit_core::{Error, Reader, Result, Writer};
+use formatkit_core::{Error, Reader, Result};
 
 const MAX_CMD_COUNT: usize = 63;
 
@@ -17,7 +18,7 @@ const MAX_CMD_COUNT: usize = 63;
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let limit = max_output.min(MAX_STREAM_DECODED);
     let mut r = Reader::new(src);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(src.len().min(limit));
 
     while r.remaining() > 0 {
         let cmd = r.u8()?;
@@ -60,16 +61,17 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 /// Deterministic encoder for 4-mode byte-command RLE/LZ streams.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     grow(&[], src.len(), MAX_STREAM_DECODED)?;
-    let mut w = Writer::new();
+    let mut out = Vec::with_capacity(src.len());
+    let mut chain = HashChain::new(4096);
     let mut pos = 0usize;
     let mut lit_start = 0usize;
 
-    let flush_literals = |w: &mut Writer, src: &[u8], start: usize, end: usize| {
+    let flush_literals = |out: &mut Vec<u8>, src: &[u8], start: usize, end: usize| {
         let mut p = start;
         while p < end {
             let chunk = (end - p).min(MAX_CMD_COUNT);
-            w.u8(chunk as u8);
-            w.bytes(&src[p..p + chunk]);
+            out.push(chunk as u8);
+            out.extend_from_slice(&src[p..p + chunk]);
             p += chunk;
         }
     };
@@ -81,70 +83,72 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             rle += 1;
         }
 
-        // 2. Check LZ back-reference (prefer 1-byte dist if tied)
+        // 2. Check LZ back-reference (prefer 1-byte dist if tied; far must beat near by >= 2)
         let max_len = (src.len() - pos).min(MAX_CMD_COUNT);
-        let max_dist = pos.min(65536);
-        let mut best_len = 0usize;
-        let mut best_dist = 0usize;
+        let max_dist = pos.min(4096);
+        let mut best_near_len = 0usize;
+        let mut best_near_dist = 0usize;
+        let mut best_far_len = 0usize;
+        let mut best_far_dist = 0usize;
+
         if max_len >= 3 && max_dist >= 1 {
-            // Search near window (1..=256) first
-            let near_max = max_dist.min(256);
-            for dist in 1..=near_max {
-                let mut l = 0usize;
-                while l < max_len && src[pos - dist + l] == src[pos + l] {
-                    l += 1;
-                }
-                if l >= 3 && l > best_len {
-                    best_len = l;
-                    best_dist = dist;
-                    if best_len == max_len {
-                        break;
-                    }
-                }
-            }
-            // Search far window (257..=65536) only if strictly better by >= 2 bytes
-            if best_len < max_len && max_dist > 256 {
-                let far_limit = max_dist.min(4096);
-                for dist in 257..=far_limit {
-                    let mut l = 0usize;
-                    while l < max_len && src[pos - dist + l] == src[pos + l] {
+            chain.for_each_candidate3(src, pos, max_dist, |cand| {
+                if src[cand] == src[pos] && src[cand + 1] == src[pos + 1] && src[cand + 2] == src[pos + 2] {
+                    let mut l = 3usize;
+                    while l < max_len && src[cand + l] == src[pos + l] {
                         l += 1;
                     }
-                    if l >= 4 && l > best_len + 1 {
-                        best_len = l;
-                        best_dist = dist;
-                        if best_len == max_len {
-                            break;
+                    let dist = pos - cand;
+                    if dist <= 256 {
+                        if l > best_near_len {
+                            best_near_len = l;
+                            best_near_dist = dist;
+                            if best_near_len == max_len {
+                                return false;
+                            }
                         }
+                    } else if l >= 4 && l > best_far_len {
+                        best_far_len = l;
+                        best_far_dist = dist;
                     }
                 }
-            }
+                true
+            });
         }
 
+        let (best_len, best_dist) = if best_far_len >= 4 && best_far_len > best_near_len + 1 {
+            (best_far_len, best_far_dist)
+        } else {
+            (best_near_len, best_near_dist)
+        };
+
         if rle >= 3 && rle >= best_len {
-            flush_literals(&mut w, src, lit_start, pos);
-            w.u8(0x40 | (rle as u8));
-            w.u8(src[pos]);
+            flush_literals(&mut out, src, lit_start, pos);
+            out.push(0x40 | (rle as u8));
+            out.push(src[pos]);
+            chain.insert_range3(src, pos, rle);
             pos += rle;
             lit_start = pos;
         } else if best_len >= 3 && (best_dist <= 256 || best_len >= 4) {
-            flush_literals(&mut w, src, lit_start, pos);
+            flush_literals(&mut out, src, lit_start, pos);
             if best_dist <= 256 {
-                w.u8(0x80 | (best_len as u8));
-                w.u8((best_dist - 1) as u8);
+                out.push(0x80 | (best_len as u8));
+                out.push((best_dist - 1) as u8);
             } else {
-                w.u8(0xc0 | (best_len as u8));
-                w.u16_le((best_dist - 1) as u16);
+                out.push(0xc0 | (best_len as u8));
+                out.extend_from_slice(&((best_dist - 1) as u16).to_le_bytes());
             }
+            chain.insert_range3(src, pos, best_len);
             pos += best_len;
             lit_start = pos;
         } else {
+            chain.insert3(src, pos);
             pos += 1;
         }
     }
-    flush_literals(&mut w, src, lit_start, pos);
+    flush_literals(&mut out, src, lit_start, pos);
 
-    Ok(w.into_vec())
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -191,5 +195,20 @@ mod tests {
             decode(&[0x05, 0x01, 0x02], 64),
             Err(Error::Truncated { .. })
         ));
+    }
+
+    #[test]
+    fn encodes_large_incompressible_stream_without_quadratic_stall() {
+        let mut x = 0x1234_5678u32;
+        let raw: Vec<u8> = (0..131_072)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (x >> 24) as u8
+            })
+            .collect();
+        let enc = encode(&raw).unwrap();
+        let dec = decode(&enc, raw.len()).unwrap();
+        assert_eq!(dec.bytes, raw);
+        assert_eq!(dec.consumed, enc.len());
     }
 }

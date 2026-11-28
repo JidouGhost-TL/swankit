@@ -1,14 +1,14 @@
 //! Map verification against its ROM: decoding, ranges, overlaps, free space,
 //! references, plus coverage statistics.
 use crate::check_identity;
-use crate::data::{decode_asset, validate_reservations};
-use crate::extract::extract_one;
-use crate::map::{AssetMap, Kind};
+use crate::data::{decode_asset, validate_reservations_with_decoded};
+use crate::extract::verify_asset_render;
+use crate::map::{Asset, AssetMap, Kind};
 use crate::refs::{reference_matches, references_for};
 use crate::text::Charmaps;
 use formatkit_core::Result;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
@@ -66,12 +66,23 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
             message,
         })
     };
-    let mut ranges: Vec<(usize, usize, &str)> = Vec::new();
-    if let Err(e) = validate_reservations(map, charmaps, rom) {
+    let asset_index: HashMap<&str, &Asset> = map
+        .assets
+        .iter()
+        .map(|a| (a.id.as_str(), a))
+        .collect();
+    let decoded_all: Vec<_> = map
+        .assets
+        .iter()
+        .map(|asset| decode_asset(map, charmaps, rom, &asset.id))
+        .collect();
+
+    let mut ranges: Vec<(usize, usize, &str)> = Vec::with_capacity(map.assets.len());
+    if let Err(e) = validate_reservations_with_decoded(map, &decoded_all, rom.len()) {
         err("reserved_capacity", e.to_string());
     }
-    for asset in &map.assets {
-        match decode_asset(map, charmaps, rom, &asset.id) {
+    for (asset, decoded_res) in map.assets.iter().zip(&decoded_all) {
+        let stored = match decoded_res {
             Ok(s) => {
                 ranges.push((s.offset, s.offset + s.length, asset.id.as_str()));
                 let e = report.by_kind.entry(asset.kind.name().into()).or_default();
@@ -81,13 +92,14 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
                     .by_confidence
                     .entry(format!("{:?}", asset.confidence).to_lowercase())
                     .or_default() += s.length;
+                s
             }
             Err(e) => {
                 err(&asset.id, format!("does not decode: {e}"));
                 continue;
             }
-        }
-        if let Err(e) = extract_one(map, charmaps, rom, asset, &mut Vec::new()) {
+        };
+        if let Err(e) = verify_asset_render(map, charmaps, rom, asset, stored) {
             err(
                 &asset.id,
                 format!("{} does not render or parse: {e}", asset.kind.name()),
@@ -122,7 +134,8 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
     for (i, a) in sorted.iter().enumerate() {
         for b in sorted[i + 1..].iter().take_while(|b| b.0 < a.1) {
             let declared = |x: &str, y: &str| {
-                map.asset(x)
+                asset_index
+                    .get(x)
                     .map(|asset| asset.overlaps.iter().any(|o| o == y))
                     .unwrap_or(false)
             };
@@ -151,7 +164,7 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
             );
             continue;
         }
-        if let Some(a) = ranges.iter().find(|a| a.0 < end && start < a.1) {
+        if let Some(a) = sorted.iter().take_while(|a| a.0 < end).find(|a| start < a.1) {
             err(
                 "free_space",
                 format!("{start:#x}..{end:#x} overlaps asset {}", a.2),

@@ -3,7 +3,7 @@
 //! 0xAA incrementing word run, 0xBB zero run, 0xCC 0xFF run,
 //! 0xDD byte repeat, 0xEE end of stream.
 use crate::{grow, DecodeOutcome, MAX_STREAM_DECODED};
-use formatkit_core::{Error, Reader, Result, Writer};
+use formatkit_core::{Error, Reader, Result};
 
 fn is_escape(byte: u8) -> bool {
     matches!(byte, 0x77 | 0x88 | 0x99 | 0xaa | 0xbb | 0xcc | 0xdd | 0xee)
@@ -13,7 +13,7 @@ fn is_escape(byte: u8) -> bool {
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let limit = max_output.min(MAX_STREAM_DECODED);
     let mut r = Reader::new(src);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(src.len().min(limit));
     loop {
         match r.u8()? {
             0x88 => {
@@ -110,7 +110,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 /// Deterministic encoder for escape-byte word/byte RLE streams.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     grow(&[], src.len(), MAX_STREAM_DECODED)?;
-    let mut w = Writer::new();
+    let mut out = Vec::with_capacity(src.len().saturating_add(1));
     let n = src.len();
     let mut i = 0;
     while i < n {
@@ -120,21 +120,21 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             run += 1;
         }
         if b == 0x00 && run >= 3 {
-            w.u8(0xbb);
-            w.u8(run as u8);
+            out.push(0xbb);
+            out.push(run as u8);
             i += run;
             continue;
         }
         if b == 0xff && run >= 3 {
-            w.u8(0xcc);
-            w.u8(run as u8);
+            out.push(0xcc);
+            out.push(run as u8);
             i += run;
             continue;
         }
         if run >= 4 || (run >= 3 && is_escape(b)) {
-            w.u8(0xdd);
-            w.u8(run as u8);
-            w.u8(b);
+            out.push(0xdd);
+            out.push(run as u8);
+            out.push(b);
             i += run;
             continue;
         }
@@ -149,17 +149,17 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 wrun += 1;
             }
             if wrun == 2 {
-                w.u8(0x99);
-                w.u8(word[0]);
-                w.u8(word[1]);
+                out.push(0x99);
+                out.push(word[0]);
+                out.push(word[1]);
                 i += 4;
                 continue;
             }
             if wrun >= 3 {
-                w.u8(0x88);
-                w.u8(wrun as u8);
-                w.u8(word[0]);
-                w.u8(word[1]);
+                out.push(0x88);
+                out.push(wrun as u8);
+                out.push(word[0]);
+                out.push(word[1]);
                 i += wrun * 2;
                 continue;
             }
@@ -175,22 +175,22 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 irun += 1;
             }
             if irun >= 3 {
-                w.u8(0xaa);
-                w.u8(irun as u8);
-                w.u8(src[i]);
-                w.u8(src[i + 1]);
+                out.push(0xaa);
+                out.push(irun as u8);
+                out.push(src[i]);
+                out.push(src[i + 1]);
                 i += irun * 2;
                 continue;
             }
         }
         if is_escape(b) {
-            w.u8(0x77);
+            out.push(0x77);
         }
-        w.u8(b);
+        out.push(b);
         i += 1;
     }
-    w.u8(0xee);
-    Ok(w.into_vec())
+    out.push(0xee);
+    Ok(out)
 }
 
 #[cfg(test)]

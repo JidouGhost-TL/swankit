@@ -32,6 +32,7 @@ pub mod lzss_msb_distance12;
 pub mod lzss_token_be;
 pub mod lzss_u16_zero;
 pub mod mask16_fill;
+mod match_finder;
 pub mod nibble_lzss_ring8;
 pub mod okumura;
 pub mod planar_rle;

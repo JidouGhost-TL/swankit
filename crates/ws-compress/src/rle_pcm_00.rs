@@ -2,13 +2,13 @@
 //! Non-zero bytes are emitted literally; `0x00 <val> <count>` repeats `val`
 //! `count` times (`count == 0` encodes 256). Extent is supplied by the carrier.
 use crate::{grow, DecodeOutcome, MAX_STREAM_DECODED};
-use formatkit_core::{Reader, Result, Writer};
+use formatkit_core::{Reader, Result};
 
 /// Decode a carrier-bounded zero-escaped RLE stream.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let limit = max_output.min(MAX_STREAM_DECODED);
     let mut r = Reader::new(src);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(src.len().min(limit));
     while r.remaining() > 0 {
         let b = r.u8()?;
         if b == 0 {
@@ -31,7 +31,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 /// Deterministic encoder for zero-escaped byte RLE streams.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     grow(&[], src.len(), MAX_STREAM_DECODED)?;
-    let mut w = Writer::new();
+    let mut out = Vec::with_capacity(src.len());
     let n = src.len();
     let mut i = 0;
     while i < n {
@@ -41,16 +41,16 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             run += 1;
         }
         if b == 0 || run >= 4 {
-            w.u8(0);
-            w.u8(b);
-            w.u8(if run == 256 { 0 } else { run as u8 });
+            out.push(0);
+            out.push(b);
+            out.push(if run == 256 { 0 } else { run as u8 });
             i += run;
         } else {
-            w.u8(b);
+            out.push(b);
             i += 1;
         }
     }
-    Ok(w.into_vec())
+    Ok(out)
 }
 
 #[cfg(test)]

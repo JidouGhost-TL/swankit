@@ -7,6 +7,7 @@
 //!   - `1, 0`: literal run of `next_byte + 11` bytes.
 //!   - `1, 1`: `u16_le w` with `dist = (w & 0x0fff) + 1`, `len = (w >> 12) & 0x0f`;
 //!     if `len == 0`, `len = next_byte + 16`; copy `len + 2` bytes from `out[-dist]`.
+use crate::match_finder::HashChain;
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_core::{Error, Reader, Result, Writer};
 
@@ -16,7 +17,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let mut r = Reader::new(src);
     let _header = r.u8()?;
     let tokens = usize::from(r.u16_be()?);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(src.len().min(limit));
     let mut flags: u16 = 0;
 
     let mut next_bit = |r: &mut Reader<'_>| -> Result<bool> {
@@ -54,30 +55,6 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     })
 }
 
-fn find_match(src: &[u8], pos: usize) -> Option<(usize, usize)> {
-    let max_dist = pos.min(4096);
-    let max_len = (src.len() - pos).min(273);
-    if max_dist == 0 || max_len < 3 {
-        return None;
-    }
-    let mut best_len = 0usize;
-    let mut best_dist = 0usize;
-    for d in 1..=max_dist {
-        let mut l = 0usize;
-        while l < max_len && src[pos + l] == src[pos + l - d] {
-            l += 1;
-        }
-        if l >= 3 && l > best_len {
-            best_len = l;
-            best_dist = d;
-            if best_len == max_len {
-                break;
-            }
-        }
-    }
-    (best_len >= 3).then_some((best_dist, best_len))
-}
-
 /// Deterministic encoder for big-endian token-counted bit-flag LZSS streams.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     input_size(src)?;
@@ -92,9 +69,9 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         bit_idx: u8,
     }
     impl BitEncoder {
-        fn new() -> Self {
+        fn with_capacity(cap: usize) -> Self {
             Self {
-                out: Vec::new(),
+                out: Vec::with_capacity(cap),
                 flag_pos: None,
                 bit_idx: 0,
             }
@@ -119,7 +96,8 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         }
     }
 
-    let mut enc = BitEncoder::new();
+    let mut enc = BitEncoder::with_capacity(src.len());
+    let mut chain = HashChain::new(4096);
     let mut pos = 0usize;
     let mut pending_lits = 0usize;
     let mut pending_start = 0usize;
@@ -157,7 +135,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         };
 
     while pos < src.len() {
-        if let Some((dist, len)) = find_match(src, pos) {
+        if let Some((dist, len)) = chain.find_best(src, pos, 3, 273, pos.min(4096)) {
             if pending_lits > 0 {
                 flush_lits(&mut enc, &mut tokens, pending_start, pending_lits)?;
                 pending_lits = 0;
@@ -174,6 +152,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 enc.push_byte((adj - 16) as u8);
             }
             inc_tokens(&mut tokens)?;
+            chain.insert_range3(src, pos, len);
             pos += len;
             pending_start = pos;
         } else {
@@ -181,6 +160,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 pending_start = pos;
             }
             pending_lits += 1;
+            chain.insert3(src, pos);
             pos += 1;
         }
     }

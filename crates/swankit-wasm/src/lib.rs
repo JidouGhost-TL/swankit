@@ -8,7 +8,9 @@ use formatkit_pixel::grayscale_palette;
 use js_sys::{Object, Reflect, Uint8Array};
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use ws_assets::formatkit::format_id_for;
 use ws_assets::map::{Asset, AssetMap, Kind};
@@ -83,7 +85,60 @@ struct RomIdentityJson {
     checksum_ok: bool,
 }
 
-fn load_map_and_charmaps(map_json: &str) -> Result<(LoadedAssetMap, AssetMap, Charmaps), String> {
+struct ParsedMapBundle {
+    loaded: LoadedAssetMap,
+    asset_map: AssetMap,
+    charmaps: Charmaps,
+}
+
+struct CachedMap {
+    len: usize,
+    hash: u64,
+    json: String,
+    bundle: Rc<ParsedMapBundle>,
+}
+
+struct CachedRomHash {
+    len: usize,
+    fast_hash: (u64, u64),
+    sha256: String,
+}
+
+thread_local! {
+    static LAST_PARSED_MAP: RefCell<Option<CachedMap>> = const { RefCell::new(None) };
+    static LAST_ROM_HASH: RefCell<Option<CachedRomHash>> = const { RefCell::new(None) };
+}
+
+fn fast_hash_128(bytes: &[u8]) -> (u64, u64) {
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let word = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        h1 = (h1 ^ word).wrapping_mul(0x0000_0100_0000_01b3);
+        h2 = (h2.rotate_left(13) ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    for &b in chunks.remainder() {
+        h1 = (h1 ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        h2 = (h2.rotate_left(7) ^ u64::from(b)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    (h1, h2)
+}
+
+fn load_map_and_charmaps(map_json: &str) -> Result<Rc<ParsedMapBundle>, String> {
+    let len = map_json.len();
+    let (hash, _) = fast_hash_128(map_json.as_bytes());
+    if let Some(hit) = LAST_PARSED_MAP.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .filter(|c| c.len == len && c.hash == hash && c.json == map_json)
+            .map(|c| Rc::clone(&c.bundle))
+    }) {
+        return Ok(hit);
+    }
+
     let loaded = LoadedAssetMap::from_json(map_json.as_bytes()).map_err(|e| e.to_string())?;
     let asset_map = loaded.to_asset_map().map_err(|e| e.to_string())?;
     let charmaps = Charmaps::load(&asset_map, |path| {
@@ -92,7 +147,52 @@ fn load_map_and_charmaps(map_json: &str) -> Result<(LoadedAssetMap, AssetMap, Ch
         )))
     })
     .map_err(|e| e.to_string())?;
-    Ok((loaded, asset_map, charmaps))
+    let bundle = Rc::new(ParsedMapBundle {
+        loaded,
+        asset_map,
+        charmaps,
+    });
+    LAST_PARSED_MAP.with(|cell| {
+        *cell.borrow_mut() = Some(CachedMap {
+            len,
+            hash,
+            json: map_json.to_owned(),
+            bundle: Rc::clone(&bundle),
+        });
+    });
+    Ok(bundle)
+}
+
+fn check_identity_cached(map: &AssetMap, rom: &[u8]) -> Result<(), String> {
+    let size = map.rom.size.usize().map_err(|e| e.to_string())?;
+    if rom.len() != size {
+        return Err(format!(
+            "ROM is {} bytes; the map describes {size} bytes",
+            rom.len()
+        ));
+    }
+    let fast_hash = fast_hash_128(rom);
+    let actual = LAST_ROM_HASH.with(|cell| {
+        if let Some(cached) = cell.borrow().as_ref() {
+            if cached.len == rom.len() && cached.fast_hash == fast_hash {
+                return cached.sha256.clone();
+            }
+        }
+        let computed = sha256_hex(rom);
+        *cell.borrow_mut() = Some(CachedRomHash {
+            len: rom.len(),
+            fast_hash,
+            sha256: computed.clone(),
+        });
+        computed
+    });
+    if !actual.eq_ignore_ascii_case(&map.rom.sha256) {
+        return Err(format!(
+            "ROM SHA-256 {actual} differs from the map's {}",
+            map.rom.sha256
+        ));
+    }
+    Ok(())
 }
 
 fn parse_palette_override(bytes: &[u8]) -> Result<[[u8; 4]; 16], String> {
@@ -469,9 +569,12 @@ pub fn identify_rom_impl(rom: &[u8]) -> Result<String, String> {
 
 /// Pure-Rust core implementation of [`verify_asset_map`].
 pub fn verify_asset_map_impl(rom: &[u8], map_json: &str) -> Result<String, String> {
-    let (loaded, asset_map, charmaps) = load_map_and_charmaps(map_json)?;
+    let bundle = load_map_and_charmaps(map_json)?;
+    let loaded = &bundle.loaded;
+    let asset_map = &bundle.asset_map;
+    let charmaps = &bundle.charmaps;
     let report = loaded
-        .verify(&charmaps, rom)
+        .verify(charmaps, rom)
         .map_err(|e| e.to_string())?;
 
     let mut errors_by_id: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -544,8 +647,11 @@ pub fn preview_asset_impl(
     tiles_per_row: Option<u32>,
     sample_rate: Option<u32>,
 ) -> Result<PreviewOutput, String> {
-    let (loaded, asset_map, charmaps) = load_map_and_charmaps(map_json)?;
-    ws_assets::check_identity(&asset_map, rom).map_err(|e| e.to_string())?;
+    let bundle = load_map_and_charmaps(map_json)?;
+    let loaded = &bundle.loaded;
+    let asset_map = &bundle.asset_map;
+    let charmaps = &bundle.charmaps;
+    check_identity_cached(asset_map, rom)?;
 
     let asset = match asset_map.asset(entry_id) {
         Ok(asset) => asset,
@@ -676,7 +782,9 @@ pub fn replace_asset_and_diff_impl(
     entry_id: &str,
     new_bytes: &[u8],
 ) -> Result<ReplaceDiffOutput, String> {
-    let (_loaded, asset_map, charmaps) = load_map_and_charmaps(map_json)?;
+    let bundle = load_map_and_charmaps(map_json)?;
+    let asset_map = &bundle.asset_map;
+    let charmaps = &bundle.charmaps;
     let replacement = Replacement {
         id: entry_id.to_owned(),
         input: ReplaceInput::Bytes(new_bytes.to_vec()),
@@ -700,39 +808,34 @@ pub fn apply_ips_impl(rom: &[u8], ips: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Pure-Rust core implementation of [`list_save_defs`].
 pub fn list_save_defs_impl() -> String {
-    let formats = match ws_saves::formats() {
-        Ok(f) => f,
-        Err(_) => return "[]".to_owned(),
-    };
-    let items: Vec<Value> = formats
+    let summaries = ws_saves::format_summaries();
+    let items: Vec<Value> = summaries
         .iter()
-        .map(|f| {
-            let media_arr = f.definition()["media"].as_array();
-            let primary_media = media_arr
-                .and_then(|arr| arr.first())
-                .and_then(|m| m["kind"].as_str())
-                .unwrap_or("unknown");
-            let primary_size = media_arr
-                .and_then(|arr| arr.first())
-                .and_then(|m| m["sizes"].as_array())
-                .and_then(|s| s.first())
-                .and_then(Value::as_u64)
+        .map(|s| {
+            let primary_media = s.media.first().map_or("unknown", |m| m.kind);
+            let primary_size = s
+                .media
+                .first()
+                .and_then(|m| m.sizes.first().copied())
                 .unwrap_or(0);
-            let all_sizes: Vec<u64> = media_arr
-                .into_iter()
-                .flatten()
-                .filter_map(|m| m["sizes"].as_array())
-                .flatten()
-                .filter_map(Value::as_u64)
+            let all_sizes: Vec<u64> = s
+                .media
+                .iter()
+                .flat_map(|m| m.sizes.iter().copied())
+                .collect();
+            let media_list: Vec<Value> = s
+                .media
+                .iter()
+                .map(|m| json!({ "kind": m.kind, "sizes": m.sizes }))
                 .collect();
             json!({
-                "id": f.id,
-                "title": format_save_title(&f.id),
+                "id": s.id,
+                "title": format_save_title(s.id),
                 "media": primary_media,
                 "size": primary_size,
                 "sizes": all_sizes,
-                "media_list": f.definition()["media"],
-                "field_count": f.fields.len(),
+                "media_list": media_list,
+                "field_count": s.field_count,
             })
         })
         .collect();
@@ -748,10 +851,10 @@ fn select_save_format(
         let fmt = ws_saves::format(id).map_err(|e| e.to_string())?;
         return Ok((fmt, Vec::new()));
     }
-    let formats = ws_saves::formats().map_err(|e| e.to_string())?;
     let mut matches: Vec<(&'static SaveFormat, ws_saves::ValidityEvidence)> = Vec::new();
-    for f in formats {
-        if f.accepts_primary_size(save.len()) {
+    for summary in ws_saves::format_summaries() {
+        if summary.accepts_primary_size(save.len()) {
+            let f = ws_saves::format(summary.id).map_err(|e| e.to_string())?;
             if let Ok(Some(ev)) = f.recognize_with_context(save, "save.bin", ctx) {
                 matches.push((f, ev));
             }

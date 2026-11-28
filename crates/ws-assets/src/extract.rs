@@ -266,6 +266,67 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Lightweight validation path for `verify()` that reuses an already-decoded `Stored`
+/// payload and skips unused SHA-256, JSON/TSV serialization, and output buffer cloning.
+pub(crate) fn verify_asset_render(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    asset: &Asset,
+    stored: &crate::data::Stored,
+) -> Result<()> {
+    let id = &asset.id;
+    match asset.kind {
+        Kind::Tiles => {
+            render_tiles(map, charmaps, rom, id)?;
+        }
+        Kind::Tilemap if asset.relations.tiles.is_empty() => {}
+        Kind::Tilemap => {
+            render_tilemap(map, charmaps, rom, id)?;
+        }
+        Kind::SpriteTable if asset.relations.tiles.is_empty() => {}
+        Kind::SpriteTable => {
+            render_sprites(map, charmaps, rom, id)?;
+        }
+        Kind::Palette => {
+            let set = palette_colors(map, charmaps, rom, &[id])?;
+            swatch(&set)?;
+        }
+        Kind::Font => {
+            font_sheet(map, charmaps, rom, asset)?;
+        }
+        Kind::Text => {
+            charmaps.decode(asset, &stored.decoded)?;
+        }
+        Kind::PointerTable => {
+            if let Some(enc) = &asset.format.pointer {
+                let stride = asset
+                    .format
+                    .stride
+                    .map_or(Ok(usize::from(enc.width)), |s| s.usize())?;
+                let inner = asset.format.pointer_offset.unwrap_or_default().usize()?;
+                let count = asset
+                    .format
+                    .count
+                    .map_or(Ok(stored.length / stride.max(1)), |c| c.usize())?;
+                for i in 0..count {
+                    let at = i
+                        .checked_mul(stride)
+                        .and_then(|o| stored.offset.checked_add(o))
+                        .and_then(|o| o.checked_add(inner))
+                        .ok_or_else(|| malformed(format!("{id}: pointer table offset overflow")))?;
+                    let _ = read_reference(rom, at, enc)?;
+                }
+            }
+        }
+        Kind::Pcm => {
+            let _ = extract_audio_wav(asset, rom, stored.offset, &stored.decoded, None, None)?;
+        }
+        Kind::Music | Kind::SoundEffect | Kind::DataTable | Kind::Other => {}
+    }
+    Ok(())
+}
+
 pub(crate) fn extract_one(
     map: &AssetMap,
     charmaps: &Charmaps,
