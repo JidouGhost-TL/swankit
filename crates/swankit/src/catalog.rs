@@ -2,6 +2,36 @@
 use formatkit_catalog::{catalog::EmbeddedFormatSupport, FormatDescriptor, FormatId};
 use formatkit_runtime::{FormatModule, ModuleCatalog, ModuleCatalogError, ModuleState};
 
+const fn str_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn find_embedded(
+    table: &'static [EmbeddedFormatSupport],
+    id: FormatId,
+) -> &'static EmbeddedFormatSupport {
+    let mut i = 0;
+    while i < table.len() {
+        if str_eq(table[i].id.as_str(), id.as_str()) {
+            return &table[i];
+        }
+        i += 1;
+    }
+    panic!("unknown FormatId in embedded support table")
+}
+
 const fn row(
     id: FormatId,
     owner: &'static str,
@@ -18,6 +48,23 @@ const fn row(
         namespace_semantics: None,
         operations: &[],
     }
+}
+
+const fn compress_row(id: FormatId) -> FormatModule {
+    row(
+        id,
+        "ws-compress",
+        None,
+        Some(ws_compress::catalog::support_for(id)),
+    )
+}
+
+const fn embedded_row(
+    id: FormatId,
+    owner: &'static str,
+    table: &'static [EmbeddedFormatSupport],
+) -> FormatModule {
+    row(id, owner, None, Some(find_embedded(table, id)))
 }
 
 /// Runtime rows carry owner metadata. Typed APIs dispatch Rust values directly;
@@ -49,372 +96,127 @@ pub static MODULES: &[FormatModule] = &[
         Some(&ws_patch::catalog::IPS_FORMAT),
         None,
     ),
-    row(
-        ws_compress::catalog::LZ_RLE_7F_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[0]),
-    ),
-    row(
-        ws_compress::catalog::LZ_BITS_16_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[1]),
-    ),
-    row(
-        ws_compress::catalog::LZSS_12_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[4]),
-    ),
-    row(
-        ws_compress::catalog::LZSS_U16_ZERO_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[3]),
-    ),
-    row(
-        ws_compress::catalog::OKUMURA_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[2]),
-    ),
-    row(
-        ws_compress::catalog::LZ_U8_ZERO_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[5]),
-    ),
-    row(
-        ws_compress::catalog::LZ_WORD16_MSB_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[6]),
-    ),
-    row(
-        ws_compress::catalog::LZ_WORD_COUNTED_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[7]),
-    ),
-    row(
-        ws_gfx::catalog::TILE_2BPP,
-        "ws-gfx",
-        None,
-        Some(&ws_gfx::catalog::EMBEDDED[0]),
-    ),
-    row(
+    compress_row(ws_compress::catalog::LZ_RLE_7F_ID),
+    compress_row(ws_compress::catalog::LZ_BITS_16_ID),
+    compress_row(ws_compress::catalog::LZSS_12_ID),
+    compress_row(ws_compress::catalog::LZSS_U16_ZERO_ID),
+    compress_row(ws_compress::catalog::OKUMURA_ID),
+    compress_row(ws_compress::catalog::LZ_U8_ZERO_ID),
+    compress_row(ws_compress::catalog::LZ_WORD16_MSB_ID),
+    compress_row(ws_compress::catalog::LZ_WORD_COUNTED_ID),
+    embedded_row(ws_gfx::catalog::TILE_2BPP, "ws-gfx", ws_gfx::catalog::EMBEDDED),
+    embedded_row(
         ws_gfx::catalog::TILE_4BPP_PLANAR,
         "ws-gfx",
-        None,
-        Some(&ws_gfx::catalog::EMBEDDED[1]),
+        ws_gfx::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_gfx::catalog::TILE_4BPP_PACKED,
         "ws-gfx",
-        None,
-        Some(&ws_gfx::catalog::EMBEDDED[2]),
+        ws_gfx::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_gfx::catalog::MONO_PALETTES,
         "ws-gfx",
-        None,
-        Some(&ws_gfx::catalog::EMBEDDED[3]),
+        ws_gfx::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_gfx::catalog::COLOR_PALETTES,
         "ws-gfx",
-        None,
-        Some(&ws_gfx::catalog::EMBEDDED[4]),
+        ws_gfx::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_gfx::catalog::SCREEN_MAP,
         "ws-gfx",
-        None,
-        Some(&ws_gfx::catalog::EMBEDDED[5]),
+        ws_gfx::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_gfx::catalog::SPRITE_TABLE,
         "ws-gfx",
-        None,
-        Some(&ws_gfx::catalog::EMBEDDED[6]),
+        ws_gfx::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_text::catalog::CHARACTER_MAP,
         "ws-text",
-        None,
-        Some(&ws_text::catalog::EMBEDDED[0]),
+        ws_text::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_text::catalog::TEXT_TABLE,
         "ws-text",
-        None,
-        Some(&ws_text::catalog::EMBEDDED[1]),
+        ws_text::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_text::catalog::FONT_STRIP,
         "ws-text",
-        None,
-        Some(&ws_text::catalog::EMBEDDED[2]),
+        ws_text::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_sound::catalog::WAVE,
         "ws-sound",
-        None,
-        Some(&ws_sound::catalog::EMBEDDED[0]),
+        ws_sound::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_sound::catalog::BYTE_SEQUENCE,
         "ws-sound",
-        None,
-        Some(&ws_sound::catalog::EMBEDDED[1]),
+        ws_sound::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_sound::catalog::CELL_SEQUENCE,
         "ws-sound",
-        None,
-        Some(&ws_sound::catalog::EMBEDDED[2]),
+        ws_sound::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_sound::catalog::SDK_SEQUENCE,
         "ws-sound",
-        None,
-        Some(&ws_sound::catalog::EMBEDDED[3]),
+        ws_sound::catalog::EMBEDDED,
     ),
-    row(
+    embedded_row(
         ws_sound::catalog::UNSIGNED_PCM,
         "ws-sound",
-        None,
-        Some(&ws_sound::catalog::EMBEDDED[4]),
+        ws_sound::catalog::EMBEDDED,
     ),
-    row(
-        ws_compress::catalog::LZSS_12_EXT_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::LZSS_12_EXT_SUPPORT),
-    ),
-    row(
-        ws_compress::catalog::FLAG16_DISTANCE11_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[9]),
-    ),
-    row(
-        ws_compress::catalog::MASK16_FILL_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[10]),
-    ),
-    row(
-        ws_compress::catalog::LZ_COMMAND16_LSB_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[11]),
-    ),
-    row(
-        ws_compress::catalog::LZSS_MSB_DISTANCE12_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[12]),
-    ),
-    row(
-        ws_compress::catalog::LZSS_BE_UNITS_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[13]),
-    ),
-    row(
+    compress_row(ws_compress::catalog::LZSS_12_EXT_ID),
+    compress_row(ws_compress::catalog::FLAG16_DISTANCE11_ID),
+    compress_row(ws_compress::catalog::MASK16_FILL_ID),
+    compress_row(ws_compress::catalog::LZ_COMMAND16_LSB_ID),
+    compress_row(ws_compress::catalog::LZSS_MSB_DISTANCE12_ID),
+    compress_row(ws_compress::catalog::LZSS_BE_UNITS_ID),
+    embedded_row(
         ws_sound::catalog::SIGNED_PCM,
         "ws-sound",
-        None,
-        Some(&ws_sound::catalog::EMBEDDED[5]),
+        ws_sound::catalog::EMBEDDED,
     ),
-    row(
-        ws_compress::catalog::RLE_77EE_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[14]),
-    ),
-    row(
-        ws_compress::catalog::RLE_PCM_00_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[15]),
-    ),
-    row(
-        ws_compress::catalog::COUNTED_WORD_LZ_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[16]),
-    ),
-    row(
-        ws_compress::catalog::DPCM_6BIT_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[17]),
-    ),
-    row(
-        ws_compress::catalog::LZSS_11_5_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[18]),
-    ),
-    row(
-        ws_compress::catalog::PLANAR_RLE_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[19]),
-    ),
-    row(
-        ws_compress::catalog::LZSS_TOKEN_BE_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[20]),
-    ),
-    row(
-        ws_compress::catalog::NIBBLE_LZSS_RING8_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[21]),
-    ),
-    row(
-        ws_compress::catalog::BYTE_LZSS_RING8_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[22]),
-    ),
-    row(
-        ws_compress::catalog::ZERO_RLE16_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[23]),
-    ),
-    row(
-        ws_compress::catalog::LZ_TILE_7B_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[24]),
-    ),
-    row(
-        ws_compress::catalog::DPCM_4BIT_NIBBLE_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[25]),
-    ),
-    row(
-        ws_compress::catalog::LZ_RLE_PAT_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[26]),
-    ),
-    row(
-        ws_compress::catalog::LZSS_BANDAI_G_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[27]),
-    ),
-    row(
-        ws_compress::catalog::RLE16_BIT15_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[28]),
-    ),
-    row(
-        ws_compress::catalog::TILE_XOR_PACK_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[29]),
-    ),
-    row(
-        ws_compress::catalog::LZSS_11_5_DIRECT_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[30]),
-    ),
-    row(
-        ws_compress::catalog::HUFFMAN_STATIC_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[31]),
-    ),
-    row(
-        ws_compress::catalog::RLE_LZ4_CMD_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[32]),
-    ),
-    row(
-        ws_compress::catalog::WORD_RLE_00_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[33]),
-    ),
-    row(
-        ws_compress::catalog::DPCM_4BIT_SM_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[34]),
-    ),
-    row(
-        ws_compress::catalog::WAVE_4BIT_PACKED_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[35]),
-    ),
-    row(
-        ws_compress::catalog::TILEMAP_2BIT_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[36]),
-    ),
-    row(
-        ws_compress::catalog::LZSS_12_4_MSB_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[37]),
-    ),
-    row(
-        ws_compress::catalog::STRIDED_RLE_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[38]),
-    ),
-    row(
-        ws_compress::catalog::DICT16_RLE_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[39]),
-    ),
-    row(
-        ws_compress::catalog::LZ44_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[40]),
-    ),
-    row(
-        ws_compress::catalog::RLE2_DOUBLE_BYTE_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[41]),
-    ),
-    row(
-        ws_compress::catalog::RLE_WORD_7B_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[42]),
-    ),
-    row(
-        ws_compress::catalog::WORD_RLE_FLAG_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[43]),
-    ),
-    row(
-        ws_compress::catalog::LZS2_ID,
-        "ws-compress",
-        None,
-        Some(&ws_compress::catalog::EMBEDDED[44]),
-    ),
+    compress_row(ws_compress::catalog::RLE_77EE_ID),
+    compress_row(ws_compress::catalog::RLE_PCM_00_ID),
+    compress_row(ws_compress::catalog::COUNTED_WORD_LZ_ID),
+    compress_row(ws_compress::catalog::DPCM_6BIT_ID),
+    compress_row(ws_compress::catalog::LZSS_11_5_ID),
+    compress_row(ws_compress::catalog::PLANAR_RLE_ID),
+    compress_row(ws_compress::catalog::LZSS_TOKEN_BE_ID),
+    compress_row(ws_compress::catalog::NIBBLE_LZSS_RING8_ID),
+    compress_row(ws_compress::catalog::BYTE_LZSS_RING8_ID),
+    compress_row(ws_compress::catalog::ZERO_RLE16_ID),
+    compress_row(ws_compress::catalog::LZ_TILE_7B_ID),
+    compress_row(ws_compress::catalog::DPCM_4BIT_NIBBLE_ID),
+    compress_row(ws_compress::catalog::LZ_RLE_PAT_ID),
+    compress_row(ws_compress::catalog::LZSS_BANDAI_G_ID),
+    compress_row(ws_compress::catalog::RLE16_BIT15_ID),
+    compress_row(ws_compress::catalog::TILE_XOR_PACK_ID),
+    compress_row(ws_compress::catalog::LZSS_11_5_DIRECT_ID),
+    compress_row(ws_compress::catalog::HUFFMAN_STATIC_ID),
+    compress_row(ws_compress::catalog::RLE_LZ4_CMD_ID),
+    compress_row(ws_compress::catalog::WORD_RLE_00_ID),
+    compress_row(ws_compress::catalog::DPCM_4BIT_SM_ID),
+    compress_row(ws_compress::catalog::WAVE_4BIT_PACKED_ID),
+    compress_row(ws_compress::catalog::TILEMAP_2BIT_ID),
+    compress_row(ws_compress::catalog::LZSS_12_4_MSB_ID),
+    compress_row(ws_compress::catalog::STRIDED_RLE_ID),
+    compress_row(ws_compress::catalog::DICT16_RLE_ID),
+    compress_row(ws_compress::catalog::LZ44_ID),
+    compress_row(ws_compress::catalog::RLE2_DOUBLE_BYTE_ID),
+    compress_row(ws_compress::catalog::RLE_WORD_7B_ID),
+    compress_row(ws_compress::catalog::WORD_RLE_FLAG_ID),
+    compress_row(ws_compress::catalog::LZS2_ID),
 ];
 
 pub fn compose() -> std::result::Result<ModuleCatalog, ModuleCatalogError> {

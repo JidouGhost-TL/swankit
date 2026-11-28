@@ -195,6 +195,12 @@ mod tests {
             decode(&[0x05, 0x01, 0x02], 64),
             Err(Error::Truncated { .. })
         ));
+        // max_output cap rejected
+        let enc = encode(b"AAAAAAAAAAAAAAAAAAAAAAAA").unwrap();
+        assert!(matches!(
+            decode(&enc, 8),
+            Err(Error::ResourceLimit { .. })
+        ));
     }
 
     #[test]

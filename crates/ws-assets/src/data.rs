@@ -338,269 +338,226 @@ pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -
         Some(n) => bytes_at(rom, offset, n)?,
         None => &rom[offset..],
     };
-    let (length, decoded) = match asset.codec {
-        Codec::Raw => match declared {
-            Some(n) => (n, window.to_vec()),
-            None if asset.kind == Kind::Text => {
-                let consumed = charmaps.terminated_length(asset, window)?;
-                (consumed, window[..consumed].to_vec())
+    let (length, decoded) = 'decode: {
+        let outcome = match asset.codec {
+            Codec::Raw => {
+                let pair = match declared {
+                    Some(n) => (n, window.to_vec()),
+                    None if asset.kind == Kind::Text => {
+                        let consumed = charmaps.terminated_length(asset, window)?;
+                        (consumed, window[..consumed].to_vec())
+                    }
+                    None => return Err(malformed(format!("{id}: raw asset needs a length"))),
+                };
+                break 'decode pair;
             }
-            None => return Err(malformed(format!("{id}: raw asset needs a length"))),
-        },
-        Codec::LzRle7f
-        | Codec::LzBits16
-        | Codec::LzU8Zero
-        | Codec::LzWord16Msb
-        | Codec::LzWordCounted
-        | Codec::LzssU16Zero
-        | Codec::Lzss12
-        | Codec::Lzs2
-        | Codec::Rle77ee
-        | Codec::RlePcm00
-        | Codec::CountedWordLz
-        | Codec::Dpcm6bit
-        | Codec::Lzss11_5
-        | Codec::Flag16Distance11
-        | Codec::PlanarRle
-        | Codec::LzssTokenBe
-        | Codec::LzssBeUnits
-        | Codec::Lzss12Ext
-        | Codec::NibbleLzssRing8
-        | Codec::ByteLzssRing8
-        | Codec::ZeroRle16
-        | Codec::LzTile7b
-        | Codec::LzCommand16Lsb
-        | Codec::LzssMsbDistance12
-        | Codec::Mask16Fill
-        | Codec::Dpcm4bitNibble
-        | Codec::LzRlePat
-        | Codec::LzssBandaiG
-        | Codec::Rle16Bit15
-        | Codec::TileXorPack
-        | Codec::Lzss11_5Direct
-        | Codec::HuffmanStatic
-        | Codec::RleLz4Cmd
-        | Codec::WordRle00
-        | Codec::Dpcm4bitSm
-        | Codec::Wave4bitPacked
-        | Codec::Tilemap2bit
-        | Codec::Lzss12_4Msb
-        | Codec::StridedRle
-        | Codec::Dict16Rle
-        | Codec::Lz44
-        | Codec::Rle2DoubleByte
-        | Codec::RleWord7b
-        | Codec::WordRleFlag => {
-            let outcome = match asset.codec {
-                Codec::Lzs2 => lzs2::decode(window, MAX_DECODED)?,
-                Codec::LzRle7f => lz_rle_7f::decode(window, MAX_DECODED)?,
-                Codec::LzBits16 => lz_bits_16::decode(window, MAX_DECODED)?,
-                Codec::LzU8Zero => lz_u8_zero::decode(window, MAX_DECODED)?,
-                Codec::LzWord16Msb => lz_word16_msb::decode(window, MAX_DECODED)?,
-                Codec::LzWordCounted => lz_word_counted::decode_at(window, MAX_DECODED, offset)?,
-                Codec::LzssU16Zero => {
-                    let (destination, policy) = lzss_u16_params(asset)?;
-                    lzss_u16_zero::decode_with_policy(window, MAX_ASSET_BYTES, destination, policy)?
-                }
-                Codec::Lzss12 => {
-                    let (size, history) = lzss12_params(asset)?;
-                    lzss_12::decode_with_history(window, history, size, MAX_ASSET_BYTES)?
-                }
-                Codec::Lzss12Ext => {
-                    let (size, history) = lzss12_ext_params(asset)?;
-                    lzss_12_ext::decode_with_history(window, history, size, MAX_ASSET_BYTES)?
-                }
-                Codec::LzssBeUnits => {
-                    let (unit_size, source_width, clamp_output) = lzss_be_units_params(asset)?;
-                    lzss_be_units::decode_with_clamp(
-                        window,
-                        unit_size,
-                        source_width,
-                        clamp_output,
-                        MAX_DECODED,
-                    )?
-                }
-                Codec::Rle77ee => rle_77ee::decode(window, MAX_ASSET_BYTES)?,
-                Codec::RlePcm00 => {
-                    if declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-rle-pcm-00 asset needs a length"
-                        )));
-                    }
-                    rle_pcm_00::decode(window, MAX_ASSET_BYTES)?
-                }
-                Codec::CountedWordLz => counted_word_lz::decode(window, MAX_DECODED)?,
-                Codec::Dpcm6bit => {
-                    if declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-dpcm-6bit asset needs a length"
-                        )));
-                    }
-                    dpcm_6bit::decode(window, MAX_ASSET_BYTES)?
-                }
-                Codec::Lzss11_5 => lzss_11_5::decode(window, MAX_DECODED)?,
-                Codec::Flag16Distance11 => flag16_distance11::decode(window, MAX_DECODED)?,
-                Codec::PlanarRle => planar_rle::decode(window, MAX_DECODED)?,
-                Codec::LzssTokenBe => lzss_token_be::decode(window, MAX_DECODED)?,
-                Codec::NibbleLzssRing8 => nibble_lzss_ring8::decode(window, MAX_DECODED)?,
-                Codec::ByteLzssRing8 => byte_lzss_ring8::decode(window, MAX_DECODED)?,
-                Codec::ZeroRle16 => {
-                    if declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-zero-rle16 asset needs a length"
-                        )));
-                    }
-                    zero_rle16::decode(window, MAX_ASSET_BYTES)?
-                }
-                Codec::LzTile7b => lz_tile_7b::decode(window, MAX_DECODED)?,
-                Codec::LzCommand16Lsb => {
-                    let history = lz_command16_lsb_params(asset)?;
-                    lz_command16_lsb::decode_with_history(window, history, MAX_DECODED)?
-                }
-                Codec::LzssMsbDistance12 => {
-                    let (size, history) = lzss12_ext_params(asset)?;
-                    lzss_msb_distance12::decode_with_history(window, history, size, MAX_ASSET_BYTES)?
-                }
-                Codec::Mask16Fill => mask16_fill::decode(window, MAX_DECODED)?,
-                Codec::Dpcm4bitNibble => {
-                    if declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-dpcm-4bit-nibble asset needs a length"
-                        )));
-                    }
-                    dpcm_4bit_nibble::decode(window, MAX_ASSET_BYTES)?
-                }
-                Codec::LzRlePat => {
-                    let size = lz_rle_pat_params(asset)?;
-                    lz_rle_pat::decode(window, size, MAX_DECODED)?
-                }
-                Codec::LzssBandaiG => {
-                    let (planes, header_bytes) = lzss_bandai_g_params(asset)?;
-                    if planes == 2 {
-                        lzss_bandai_g::decode_2plane(window, header_bytes, MAX_DECODED)?
-                    } else {
-                        lzss_bandai_g::decode(window, MAX_DECODED)?
-                    }
-                }
-                Codec::Rle16Bit15 => {
-                    if declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-rle16-bit15 asset needs a length"
-                        )));
-                    }
-                    rle16_bit15::decode(window, MAX_ASSET_BYTES)?
-                }
-                Codec::TileXorPack => tile_xor_pack::decode(window, MAX_DECODED)?,
-                Codec::Lzss11_5Direct => lzss_11_5_direct::decode(window, MAX_DECODED)?,
-                Codec::HuffmanStatic => {
-                    let (tree_offset, tree_length, decoded_length) = huffman_static_params(asset)?;
-                    if decoded_length.is_none() && declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-huffman-static asset needs a length or decoded_length"
-                        )));
-                    }
-                    let tree_slice: &[u8] = if let Some(ref tree) = asset.codec_params.tree {
-                        tree.as_slice()
-                    } else {
-                        let off = tree_offset.ok_or_else(|| {
-                            malformed(format!(
-                                "{id}: ws-huffman-static requires tree or tree_offset"
-                            ))
-                        })?;
-                        let len = tree_length.unwrap_or(1024);
-                        if off.checked_add(2).is_none_or(|min_end| min_end > rom.len()) {
-                            return Err(malformed(format!(
-                                "{id}: ws-huffman-static tree_offset out of ROM bounds"
-                            )));
-                        }
-                        let end = off.saturating_add(len).min(rom.len());
-                        rom.get(off..end).ok_or_else(|| {
-                            malformed(format!(
-                                "{id}: ws-huffman-static tree_offset out of ROM bounds"
-                            ))
-                        })?
-                    };
-                    huffman_static::decode(window, tree_slice, decoded_length, MAX_DECODED)?
-                }
-                Codec::RleLz4Cmd => {
-                    if declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-rle-lz4-cmd asset needs a length"
-                        )));
-                    }
-                    rle_lz4_cmd::decode(window, MAX_ASSET_BYTES)?
-                }
-                Codec::WordRle00 => {
-                    let decoded_length = word_rle_00_params(asset)?;
-                    if decoded_length.is_none() && declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-word-rle-00 asset needs a length or decoded_length"
-                        )));
-                    }
-                    word_rle_00::decode(window, decoded_length, MAX_ASSET_BYTES)?
-                }
-                Codec::Dpcm4bitSm => {
-                    if declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-dpcm-4bit-sm asset needs a length"
-                        )));
-                    }
-                    dpcm_4bit_sm::decode(window, MAX_ASSET_BYTES)?
-                }
-                Codec::Wave4bitPacked => {
-                    if declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-wave-4bit-packed asset needs a length"
-                        )));
-                    }
-                    wave_4bit_packed::decode(window, MAX_ASSET_BYTES)?
-                }
-                Codec::Tilemap2bit => tilemap_2bit::decode(window, MAX_DECODED)?,
-                Codec::Lzss12_4Msb => lzss_12_4_msb::decode(window, MAX_DECODED)?,
-                Codec::StridedRle => {
-                    let planes = strided_rle_params(asset)?;
-                    strided_rle::decode(window, planes, MAX_DECODED)?
-                }
-                Codec::Dict16Rle => dict16_rle::decode(window, MAX_DECODED)?,
-                Codec::Lz44 => {
-                    let decoded_length = lz44_params(asset)?;
-                    if decoded_length.is_none() && declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-lz44 asset needs a length or decoded_length"
-                        )));
-                    }
-                    lz44::decode(window, decoded_length, MAX_DECODED)?
-                }
-                Codec::Rle2DoubleByte => {
-                    let planes = rle2_double_byte_params(asset)?;
-                    rle2_double_byte::decode(window, planes, MAX_DECODED)?
-                }
-                Codec::RleWord7b => {
-                    if declared.is_none() {
-                        return Err(malformed(format!(
-                            "{id}: ws-rle-word-7b asset needs a length"
-                        )));
-                    }
-                    rle_word_7b::decode(window, MAX_ASSET_BYTES)?
-                }
-                Codec::WordRleFlag => word_rle_flag::decode(window, MAX_DECODED)?,
-                _ => unreachable!(),
-            };
-            if let Some(n) = declared {
-                if outcome.consumed != n {
+            Codec::Okumura => {
+                let (size, order, fill) = okumura_params(asset)?;
+                let outcome = okumura::decode(window, size, order, fill, MAX_ASSET_BYTES)?;
+                break 'decode (declared.unwrap_or(outcome.consumed), outcome.bytes);
+            }
+            Codec::Lzs2 => lzs2::decode(window, MAX_DECODED)?,
+            Codec::LzRle7f => lz_rle_7f::decode(window, MAX_DECODED)?,
+            Codec::LzBits16 => lz_bits_16::decode(window, MAX_DECODED)?,
+            Codec::LzU8Zero => lz_u8_zero::decode(window, MAX_DECODED)?,
+            Codec::LzWord16Msb => lz_word16_msb::decode(window, MAX_DECODED)?,
+            Codec::LzWordCounted => lz_word_counted::decode_at(window, MAX_DECODED, offset)?,
+            Codec::LzssU16Zero => {
+                let (destination, policy) = lzss_u16_params(asset)?;
+                lzss_u16_zero::decode_with_policy(window, MAX_ASSET_BYTES, destination, policy)?
+            }
+            Codec::Lzss12 => {
+                let (size, history) = lzss12_params(asset)?;
+                lzss_12::decode_with_history(window, history, size, MAX_ASSET_BYTES)?
+            }
+            Codec::Lzss12Ext => {
+                let (size, history) = lzss12_ext_params(asset)?;
+                lzss_12_ext::decode_with_history(window, history, size, MAX_ASSET_BYTES)?
+            }
+            Codec::LzssBeUnits => {
+                let (unit_size, source_width, clamp_output) = lzss_be_units_params(asset)?;
+                lzss_be_units::decode_with_clamp(
+                    window,
+                    unit_size,
+                    source_width,
+                    clamp_output,
+                    MAX_DECODED,
+                )?
+            }
+            Codec::Rle77ee => rle_77ee::decode(window, MAX_ASSET_BYTES)?,
+            Codec::RlePcm00 => {
+                if declared.is_none() {
                     return Err(malformed(format!(
-                        "{id}: codec consumed {} of {n} declared stored bytes",
-                        outcome.consumed
+                        "{id}: ws-rle-pcm-00 asset needs a length"
                     )));
                 }
+                rle_pcm_00::decode(window, MAX_ASSET_BYTES)?
             }
-            (outcome.consumed, outcome.bytes)
+            Codec::CountedWordLz => counted_word_lz::decode(window, MAX_DECODED)?,
+            Codec::Dpcm6bit => {
+                if declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-dpcm-6bit asset needs a length"
+                    )));
+                }
+                dpcm_6bit::decode(window, MAX_ASSET_BYTES)?
+            }
+            Codec::Lzss11_5 => lzss_11_5::decode(window, MAX_DECODED)?,
+            Codec::Flag16Distance11 => flag16_distance11::decode(window, MAX_DECODED)?,
+            Codec::PlanarRle => planar_rle::decode(window, MAX_DECODED)?,
+            Codec::LzssTokenBe => lzss_token_be::decode(window, MAX_DECODED)?,
+            Codec::NibbleLzssRing8 => nibble_lzss_ring8::decode(window, MAX_DECODED)?,
+            Codec::ByteLzssRing8 => byte_lzss_ring8::decode(window, MAX_DECODED)?,
+            Codec::ZeroRle16 => {
+                if declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-zero-rle16 asset needs a length"
+                    )));
+                }
+                zero_rle16::decode(window, MAX_ASSET_BYTES)?
+            }
+            Codec::LzTile7b => lz_tile_7b::decode(window, MAX_DECODED)?,
+            Codec::LzCommand16Lsb => {
+                let history = lz_command16_lsb_params(asset)?;
+                lz_command16_lsb::decode_with_history(window, history, MAX_DECODED)?
+            }
+            Codec::LzssMsbDistance12 => {
+                let (size, history) = lzss12_ext_params(asset)?;
+                lzss_msb_distance12::decode_with_history(window, history, size, MAX_ASSET_BYTES)?
+            }
+            Codec::Mask16Fill => mask16_fill::decode(window, MAX_DECODED)?,
+            Codec::Dpcm4bitNibble => {
+                if declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-dpcm-4bit-nibble asset needs a length"
+                    )));
+                }
+                dpcm_4bit_nibble::decode(window, MAX_ASSET_BYTES)?
+            }
+            Codec::LzRlePat => {
+                let size = lz_rle_pat_params(asset)?;
+                lz_rle_pat::decode(window, size, MAX_DECODED)?
+            }
+            Codec::LzssBandaiG => {
+                let (planes, header_bytes) = lzss_bandai_g_params(asset)?;
+                if planes == 2 {
+                    lzss_bandai_g::decode_2plane(window, header_bytes, MAX_DECODED)?
+                } else {
+                    lzss_bandai_g::decode(window, MAX_DECODED)?
+                }
+            }
+            Codec::Rle16Bit15 => {
+                if declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-rle16-bit15 asset needs a length"
+                    )));
+                }
+                rle16_bit15::decode(window, MAX_ASSET_BYTES)?
+            }
+            Codec::TileXorPack => tile_xor_pack::decode(window, MAX_DECODED)?,
+            Codec::Lzss11_5Direct => lzss_11_5_direct::decode(window, MAX_DECODED)?,
+            Codec::HuffmanStatic => {
+                let (tree_offset, tree_length, decoded_length) = huffman_static_params(asset)?;
+                if decoded_length.is_none() && declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-huffman-static asset needs a length or decoded_length"
+                    )));
+                }
+                let tree_slice: &[u8] = if let Some(ref tree) = asset.codec_params.tree {
+                    tree.as_slice()
+                } else {
+                    let off = tree_offset.ok_or_else(|| {
+                        malformed(format!(
+                            "{id}: ws-huffman-static requires tree or tree_offset"
+                        ))
+                    })?;
+                    let len = tree_length.unwrap_or(1024);
+                    if off.checked_add(2).is_none_or(|min_end| min_end > rom.len()) {
+                        return Err(malformed(format!(
+                            "{id}: ws-huffman-static tree_offset out of ROM bounds"
+                        )));
+                    }
+                    let end = off.saturating_add(len).min(rom.len());
+                    rom.get(off..end).ok_or_else(|| {
+                        malformed(format!(
+                            "{id}: ws-huffman-static tree_offset out of ROM bounds"
+                        ))
+                    })?
+                };
+                huffman_static::decode(window, tree_slice, decoded_length, MAX_DECODED)?
+            }
+            Codec::RleLz4Cmd => {
+                if declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-rle-lz4-cmd asset needs a length"
+                    )));
+                }
+                rle_lz4_cmd::decode(window, MAX_ASSET_BYTES)?
+            }
+            Codec::WordRle00 => {
+                let decoded_length = word_rle_00_params(asset)?;
+                if decoded_length.is_none() && declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-word-rle-00 asset needs a length or decoded_length"
+                    )));
+                }
+                word_rle_00::decode(window, decoded_length, MAX_ASSET_BYTES)?
+            }
+            Codec::Dpcm4bitSm => {
+                if declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-dpcm-4bit-sm asset needs a length"
+                    )));
+                }
+                dpcm_4bit_sm::decode(window, MAX_ASSET_BYTES)?
+            }
+            Codec::Wave4bitPacked => {
+                if declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-wave-4bit-packed asset needs a length"
+                    )));
+                }
+                wave_4bit_packed::decode(window, MAX_ASSET_BYTES)?
+            }
+            Codec::Tilemap2bit => tilemap_2bit::decode(window, MAX_DECODED)?,
+            Codec::Lzss12_4Msb => lzss_12_4_msb::decode(window, MAX_DECODED)?,
+            Codec::StridedRle => {
+                let planes = strided_rle_params(asset)?;
+                strided_rle::decode(window, planes, MAX_DECODED)?
+            }
+            Codec::Dict16Rle => dict16_rle::decode(window, MAX_DECODED)?,
+            Codec::Lz44 => {
+                let decoded_length = lz44_params(asset)?;
+                if decoded_length.is_none() && declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-lz44 asset needs a length or decoded_length"
+                    )));
+                }
+                lz44::decode(window, decoded_length, MAX_DECODED)?
+            }
+            Codec::Rle2DoubleByte => {
+                let planes = rle2_double_byte_params(asset)?;
+                rle2_double_byte::decode(window, planes, MAX_DECODED)?
+            }
+            Codec::RleWord7b => {
+                if declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-rle-word-7b asset needs a length"
+                    )));
+                }
+                rle_word_7b::decode(window, MAX_ASSET_BYTES)?
+            }
+            Codec::WordRleFlag => word_rle_flag::decode(window, MAX_DECODED)?,
+        };
+        if let Some(n) = declared {
+            if outcome.consumed != n {
+                return Err(malformed(format!(
+                    "{id}: codec consumed {} of {n} declared stored bytes",
+                    outcome.consumed
+                )));
+            }
         }
-        Codec::Okumura => {
-            let (size, order, fill) = okumura_params(asset)?;
-            let outcome = okumura::decode(window, size, order, fill, MAX_ASSET_BYTES)?;
-            (declared.unwrap_or(outcome.consumed), outcome.bytes)
-        }
+        (outcome.consumed, outcome.bytes)
     };
     if decoded.len() > MAX_ASSET_BYTES {
         return Err(malformed(format!("{id}: decoded asset too large")));
@@ -856,6 +813,113 @@ fn add_header(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
     Ok([header, decoded.to_vec()].concat())
 }
 
+fn planar_rle_geometry(asset: &Asset, decoded_len: usize) -> Result<(u8, u8, u8)> {
+    let bpp = asset.format.bpp.unwrap_or(4);
+    if bpp != 2 && bpp != 4 {
+        return Err(malformed(format!(
+            "{}: ws-planar-rle encode requires format.bpp of 2 or 4 (got {bpp})",
+            asset.id
+        )));
+    }
+    let tile_bytes = usize::from(bpp) * 8;
+    if decoded_len == 0 || !decoded_len.is_multiple_of(tile_bytes) {
+        return Err(malformed(format!(
+            "{}: ws-planar-rle payload length {decoded_len} is not a positive multiple of {tile_bytes}",
+            asset.id
+        )));
+    }
+    let total_tiles = decoded_len / tile_bytes;
+    match (asset.format.width, asset.format.height) {
+        (Some(w), Some(h)) => {
+            let w = u8::try_from(w.0).map_err(|_| {
+                malformed(format!(
+                    "{}: ws-planar-rle width_tiles out of range",
+                    asset.id
+                ))
+            })?;
+            let h = u8::try_from(h.0).map_err(|_| {
+                malformed(format!(
+                    "{}: ws-planar-rle height_tiles out of range",
+                    asset.id
+                ))
+            })?;
+            Ok((w, h, bpp))
+        }
+        (Some(w), None) => {
+            let w_usize = w.usize()?;
+            if w_usize == 0 || !total_tiles.is_multiple_of(w_usize) {
+                return Err(malformed(format!(
+                    "{}: ws-planar-rle tile count {total_tiles} not divisible by width {w_usize}",
+                    asset.id
+                )));
+            }
+            let w = u8::try_from(w_usize).map_err(|_| {
+                malformed(format!(
+                    "{}: ws-planar-rle width_tiles out of range",
+                    asset.id
+                ))
+            })?;
+            let h = u8::try_from(total_tiles / w_usize).map_err(|_| {
+                malformed(format!(
+                    "{}: ws-planar-rle height_tiles out of range",
+                    asset.id
+                ))
+            })?;
+            Ok((w, h, bpp))
+        }
+        (None, Some(h)) => {
+            let h_usize = h.usize()?;
+            if h_usize == 0 || !total_tiles.is_multiple_of(h_usize) {
+                return Err(malformed(format!(
+                    "{}: ws-planar-rle tile count {total_tiles} not divisible by height {h_usize}",
+                    asset.id
+                )));
+            }
+            let h = u8::try_from(h_usize).map_err(|_| {
+                malformed(format!(
+                    "{}: ws-planar-rle height_tiles out of range",
+                    asset.id
+                ))
+            })?;
+            let w = u8::try_from(total_tiles / h_usize).map_err(|_| {
+                malformed(format!(
+                    "{}: ws-planar-rle width_tiles out of range",
+                    asset.id
+                ))
+            })?;
+            Ok((w, h, bpp))
+        }
+        (None, None) => {
+            if total_tiles <= 64 {
+                return Ok((total_tiles as u8, 1, bpp));
+            }
+            for w in (1..=64).rev() {
+                if total_tiles.is_multiple_of(w) && total_tiles / w <= 64 {
+                    return Ok((w as u8, (total_tiles / w) as u8, bpp));
+                }
+            }
+            Err(malformed(format!(
+                "{}: ws-planar-rle tile count {total_tiles} cannot be factored into width_tiles x height_tiles (1..=64)",
+                asset.id
+            )))
+        }
+    }
+}
+
+fn audio_rate_code(asset: &Asset) -> Result<u8> {
+    match asset.format.sample_rate {
+        None => Ok(2),
+        Some(12_000) => Ok(1),
+        Some(6_000) => Ok(2),
+        Some(4_000) => Ok(3),
+        Some(3_000) => Ok(4),
+        Some(rate) => Err(malformed(format!(
+            "{}: unsupported sample_rate {rate} (expected 3000, 4000, 6000, or 12000)",
+            asset.id
+        ))),
+    }
+}
+
 /// Encode a decoded payload (with its size header, when declared) with the
 /// asset's codec.
 pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
@@ -905,10 +969,10 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
             "{}: ws-flag16-distance11 assets are decode-only",
             asset.id
         ))),
-        Codec::PlanarRle => Err(malformed(format!(
-            "{}: ws-planar-rle assets require explicit header geometry for encoding",
-            asset.id
-        ))),
+        Codec::PlanarRle => {
+            let (w, h, bpp) = planar_rle_geometry(asset, decoded.len())?;
+            planar_rle::encode(decoded, 0, w, h, bpp)
+        }
         Codec::LzssTokenBe => lzss_token_be::encode(decoded),
         Codec::LzssBeUnits => Err(malformed(format!(
             "{}: ws-lzss-be-units assets are decode-only",
@@ -963,6 +1027,15 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
         Codec::TileXorPack => tile_xor_pack::encode(decoded),
         Codec::Lzss11_5Direct => lzss_11_5_direct::encode(decoded),
         Codec::HuffmanStatic => {
+            let (_, _, decoded_length) = huffman_static_params(asset)?;
+            if let Some(size) = decoded_length {
+                if decoded.len() != size {
+                    return Err(malformed(format!(
+                        "{}: ws-huffman-static payload must stay {size} bytes",
+                        asset.id
+                    )));
+                }
+            }
             let tree = asset.codec_params.tree.as_deref().ok_or_else(|| {
                 malformed(format!(
                     "{}: ws-huffman-static encode requires inline codec_params.tree",
@@ -972,9 +1045,25 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
             huffman_static::encode(decoded, tree)
         }
         Codec::RleLz4Cmd => rle_lz4_cmd::encode(decoded),
-        Codec::WordRle00 => word_rle_00::encode(decoded),
-        Codec::Dpcm4bitSm => dpcm_4bit_sm::encode(decoded),
-        Codec::Wave4bitPacked => wave_4bit_packed::encode(decoded),
+        Codec::WordRle00 => {
+            if let Some(size) = word_rle_00_params(asset)? {
+                if decoded.len() != size {
+                    return Err(malformed(format!(
+                        "{}: ws-word-rle-00 payload must stay {size} bytes",
+                        asset.id
+                    )));
+                }
+            }
+            word_rle_00::encode(decoded)
+        }
+        Codec::Dpcm4bitSm => {
+            let rate_code = audio_rate_code(asset)?;
+            dpcm_4bit_sm::encode_with_params(decoded, rate_code, 3)
+        }
+        Codec::Wave4bitPacked => {
+            let rate_code = audio_rate_code(asset)?;
+            wave_4bit_packed::encode_with_rate(decoded, rate_code)
+        }
         Codec::Tilemap2bit => {
             let width = asset
                 .format
@@ -1004,7 +1093,17 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
             strided_rle::encode(decoded, planes)
         }
         Codec::Dict16Rle => dict16_rle::encode(decoded),
-        Codec::Lz44 => lz44::encode(decoded),
+        Codec::Lz44 => {
+            if let Some(size) = lz44_params(asset)? {
+                if decoded.len() != size {
+                    return Err(malformed(format!(
+                        "{}: ws-lz44 payload must stay {size} bytes",
+                        asset.id
+                    )));
+                }
+            }
+            lz44::encode(decoded)
+        }
         Codec::Rle2DoubleByte => {
             let planes = rle2_double_byte_params(asset)?;
             rle2_double_byte::encode(decoded, planes)

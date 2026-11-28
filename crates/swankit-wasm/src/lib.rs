@@ -1610,6 +1610,45 @@ mod tests {
             }
             other => panic!("expected wav for wave-4bit-packed, got {other:?}"),
         }
+
+        // Round 2 DPCM 6-bit WAV preview
+        let dpcm6_pcm: Vec<u8> = (0..32)
+            .map(|i| (128i32 + ((i as i32 % 12) - 6) * 2) as u8)
+            .collect();
+        let dpcm6_enc = ws_compress::dpcm_6bit::encode(&dpcm6_pcm).unwrap();
+        let mut rom4 = vec![0u8; 64];
+        rom4[0..dpcm6_enc.len()].copy_from_slice(&dpcm6_enc);
+        let fk_dpcm6 = json!({
+            "schema": "formatkit.asset-map.v1",
+            "schema_version": 1,
+            "kit": "swankit",
+            "media": {
+                "kind": "flat-rom",
+                "total_bytes": rom4.len(),
+                "fingerprint": { "rom_sha256": ws_assets::sha256_hex(&rom4) }
+            },
+            "entries": [{
+                "id": "voice.dpcm6",
+                "offset": 0,
+                "size": dpcm6_enc.len(),
+                "status": "mapped",
+                "format_id": "ws.codec.dpcm-6bit",
+                "mapping": {
+                    "kind": "compressed",
+                    "params": { "format": { "sample_rate": 6000 } }
+                }
+            }]
+        })
+        .to_string();
+        match preview_asset_impl(&rom4, &fk_dpcm6, "voice.dpcm6", None, None, None)
+            .expect("dpcm-6bit")
+        {
+            PreviewOutput::Wav { sample_rate, wav } => {
+                assert_eq!(sample_rate, 6_000);
+                assert_eq!(&wav[0..4], b"RIFF");
+            }
+            other => panic!("expected wav for dpcm-6bit, got {other:?}"),
+        }
     }
 
     #[test]

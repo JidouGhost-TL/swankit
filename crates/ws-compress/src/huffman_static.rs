@@ -303,4 +303,25 @@ mod tests {
             Err(Error::InvalidField { .. })
         ));
     }
+
+    #[test]
+    fn rejects_truncation_and_max_output_cap() {
+        let tree = sample_tree();
+        let payload = b"ABACADABBAABCDDCBA";
+        let enc = encode(payload, &tree).unwrap();
+        // Truncated stream when exact decoded_length is requested
+        assert!(matches!(
+            decode(&enc[..enc.len() - 2], &tree, Some(payload.len()), MAX_DECODED),
+            Err(Error::Truncated { .. })
+        ));
+        // max_output cap exceeded (both explicit length and carrier-bounded)
+        assert!(matches!(
+            decode(&enc, &tree, Some(payload.len()), payload.len() - 1),
+            Err(Error::ResourceLimit { .. })
+        ));
+        assert!(matches!(
+            decode(&enc, &tree, None, 4),
+            Err(Error::ResourceLimit { .. })
+        ));
+    }
 }

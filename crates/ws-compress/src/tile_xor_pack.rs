@@ -342,5 +342,17 @@ mod tests {
         assert!(decode(&[0x01, 0x00, 0x00, 0x05, 0x00, 0x00], 64).is_err());
         // flags_rel mismatch: zero tile consumes 0 payload bytes, so si=5 != 6
         assert!(decode(&[0x01, 0x01, 0x00, 0x06, 0x00, 0x00, 0x00], 64).is_err());
+        // Truncated header, truncated flags tail, and max_output cap
+        let data = vec![0x55u8; 64];
+        let enc = encode_with_mode(&data, 0x01).unwrap();
+        assert!(matches!(
+            decode(&enc[..4], MAX_DECODED),
+            Err(Error::Truncated { .. })
+        ));
+        assert!(decode(&enc[..enc.len() - 1], MAX_DECODED).is_err());
+        assert!(matches!(
+            decode(&enc, 32),
+            Err(Error::ResourceLimit { .. })
+        ));
     }
 }

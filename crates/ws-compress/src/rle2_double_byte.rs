@@ -220,5 +220,15 @@ mod tests {
         ));
         // Odd length for 2-plane encode
         assert!(encode(&[1, 2, 3], 2).is_err());
+        // Truncated stream & max_output cap
+        let enc = encode(b"AABBCCDDAAAA", 1).unwrap();
+        assert!(matches!(
+            decode(&enc[..enc.len() - 1], 1, MAX_DECODED),
+            Err(Error::Truncated { .. })
+        ));
+        assert!(matches!(
+            decode(&enc, 1, 4),
+            Err(Error::ResourceLimit { .. })
+        ));
     }
 }

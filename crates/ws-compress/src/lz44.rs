@@ -146,5 +146,10 @@ mod tests {
             decode(&enc, None, 11),
             Err(Error::ResourceLimit { .. })
         ));
+        // Truncated input when decoded_length requires more bytes
+        assert!(matches!(
+            decode(&enc[..enc.len() - 1], Some(12), 64),
+            Err(Error::Malformed(_))
+        ));
     }
 }

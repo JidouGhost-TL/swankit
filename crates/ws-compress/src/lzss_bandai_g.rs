@@ -255,5 +255,16 @@ mod tests {
         assert!(decode(&[0x04, 0x00, 0x00, 0x00, 0x00], 16).is_err());
         // Match length exceeds remaining output
         assert!(decode(&[0x02, 0x00, 0x01, b'A', 0x08, 0x01], 16).is_err());
+        // Truncated stream & max_output cap
+        let payload = b"ABABABABAB_01234567_ABABABABAB";
+        let enc = encode(payload).unwrap();
+        assert!(matches!(
+            decode(&enc[..enc.len() - 1], MAX_DECODED),
+            Err(Error::Truncated { .. })
+        ));
+        assert!(matches!(
+            decode(&enc, payload.len() - 1),
+            Err(Error::ResourceLimit { .. })
+        ));
     }
 }

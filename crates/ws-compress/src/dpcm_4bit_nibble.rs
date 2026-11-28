@@ -224,6 +224,10 @@ mod tests {
         assert_eq!(got_long.bytes, vec![0x80; 260]);
 
         assert!(decode(&[], 0).unwrap().bytes.is_empty());
+        // Truncated escape (0x8 followed by only 1 nibble before EOF) stops cleanly at EOF without panicking
+        let trunc_escape = decode(&[0x8f], 16).unwrap();
+        assert!(trunc_escape.bytes.is_empty());
+        assert_eq!(trunc_escape.consumed, 1);
     }
 
     #[test]

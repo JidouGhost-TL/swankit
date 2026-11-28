@@ -161,5 +161,12 @@ mod tests {
             decode(&[], Some(3), 64),
             Err(Error::InvalidField { .. })
         ));
+        // max_output cap rejected
+        let payload = [0x11u8, 0x22, 0x11, 0x22, 0x11, 0x22, 0x33, 0x44];
+        let enc = encode(&payload).unwrap();
+        assert!(matches!(
+            decode(&enc, None, 4),
+            Err(Error::ResourceLimit { .. })
+        ));
     }
 }

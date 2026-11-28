@@ -1919,3 +1919,132 @@ fn round11_tail_codecs_round_trip_through_formatkit_v1() {
     assert_eq!(file_bytes("rw7.bin"), rw7_raw.as_slice());
     assert_eq!(file_bytes("wrf.bin"), wrf_raw.as_slice());
 }
+
+#[test]
+fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
+    use ws_assets::{decode_asset, encode_payload};
+
+    let huff_tree: Vec<u8> = vec![0, b'A', 1, 0, b'B', 1, 0, b'C', 0, b'D'];
+    let make_asset = |id: &str, codec: &str, format: serde_json::Value, codec_params: serde_json::Value| {
+        let mut obj = serde_json::json!({
+            "id": id,
+            "kind": "other",
+            "offset": 0,
+            "length": 1,
+            "codec": codec,
+            "format": format,
+            "codec_params": codec_params,
+        });
+        if codec == "ws-dpcm-4bit-sm" || codec == "ws-wave-4bit-packed" || codec == "ws-dpcm-6bit" || codec == "ws-dpcm-4bit-nibble" {
+            obj["kind"] = serde_json::json!("pcm");
+        }
+        obj
+    };
+
+    // Lossless Round 2-11 codecs: encode_payload -> decode_asset must round-trip exact bytes.
+    let lossless_cases: Vec<(serde_json::Value, Vec<u8>)> = vec![
+        (make_asset("cw", "ws-counted-word-lz", serde_json::json!({}), serde_json::json!({})), (0..64u8).map(|i| i / 3).collect()),
+        (make_asset("l115", "ws-lzss-11-5", serde_json::json!({}), serde_json::json!({})), b"ABABABAB_01234567_ABABABAB".to_vec()),
+        (make_asset("prle", "ws-planar-rle", serde_json::json!({ "bpp": 4, "width": 2, "height": 1 }), serde_json::json!({})), vec![0x3c; 64]),
+        (make_asset("ltbe", "ws-lzss-token-be", serde_json::json!({}), serde_json::json!({})), b"HELLO_HELLO_HELLO_WORLD".to_vec()),
+        (make_asset("nlz", "ws-nibble-lzss-ring8", serde_json::json!({}), serde_json::json!({})), b"AABBCCAABBCC1234".to_vec()),
+        (make_asset("blz", "ws-byte-lzss-ring8", serde_json::json!({}), serde_json::json!({})), b"XYZXYZXYZXYZ1234".to_vec()),
+        (make_asset("zr16", "ws-zero-rle16", serde_json::json!({}), serde_json::json!({})), vec![0, 0, 0, 0, 1, 2, 0, 0]),
+        (make_asset("lt7b", "ws-lz-tile-7b", serde_json::json!({}), serde_json::json!({})), vec![0x55; 64]),
+        (make_asset("lrp", "ws-lz-rle-pat", serde_json::json!({}), serde_json::json!({ "decoded_length": 24 })), b"AAAABBBBCCCCAAAABBBBCCCC".to_vec()),
+        (make_asset("lbg1", "ws-lzss-bandai-g", serde_json::json!({}), serde_json::json!({})), b"BAND_BAND_01234567_BAND".to_vec()),
+        (make_asset("lbg2", "ws-lzss-bandai-g", serde_json::json!({}), serde_json::json!({ "planes": 2 })), (0..64u8).collect()),
+        (make_asset("r16b", "ws-rle16-bit15", serde_json::json!({}), serde_json::json!({})), vec![1, 2, 1, 2, 1, 2, 3, 4]),
+        (make_asset("txp", "ws-tile-xor-pack", serde_json::json!({}), serde_json::json!({})), vec![0xaa; 64]),
+        (make_asset("l115d", "ws-lzss-11-5-direct", serde_json::json!({}), serde_json::json!({})), b"DIRECT_DIRECT_DIRECT".to_vec()),
+        (make_asset("huff", "ws-huffman-static", serde_json::json!({}), serde_json::json!({ "tree": huff_tree, "decoded_length": 12 })), b"ABACADABBAAB".to_vec()),
+        (make_asset("rlz4", "ws-rle-lz4-cmd", serde_json::json!({}), serde_json::json!({})), b"HEADER_0123_HEADER_0123".to_vec()),
+        (make_asset("wr00", "ws-word-rle-00", serde_json::json!({}), serde_json::json!({ "decoded_length": 12 })), vec![1, 2, 1, 2, 1, 2, 3, 4, 5, 6, 7, 8]),
+        (make_asset("tm2", "ws-tilemap-2bit", serde_json::json!({ "width": 4, "height": 2 }), serde_json::json!({})), vec![0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x03, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00]),
+        (make_asset("l124", "ws-lzss-12-4-msb", serde_json::json!({}), serde_json::json!({})), b"MSB_MSB_MSB_01234567".to_vec()),
+        (make_asset("srle", "ws-strided-rle", serde_json::json!({}), serde_json::json!({ "planes": 4 })), (0..64u8).map(|i| i & 3).collect()),
+        (make_asset("d16", "ws-dict16-rle", serde_json::json!({}), serde_json::json!({})), b"DICT_DICT_000011112222".to_vec()),
+        (make_asset("lz44", "ws-lz44", serde_json::json!({}), serde_json::json!({ "decoded_length": 16 })), b"01230123ABCDABCD".to_vec()),
+        (make_asset("rle2", "ws-rle2-double-byte", serde_json::json!({}), serde_json::json!({ "planes": 2 })), vec![1, 2, 1, 2, 1, 2, 3, 4]),
+        (make_asset("rw7", "ws-rle-word-7b", serde_json::json!({}), serde_json::json!({})), vec![0x10, 0x20, 0x10, 0x20, 0x30, 0x40]),
+        (make_asset("wrf", "ws-word-rle-flag", serde_json::json!({}), serde_json::json!({})), vec![0x01, 0x02, 0x02, 0x02, 0x03, 0x02, 0x99]),
+    ];
+
+    for (asset_json, payload) in lossless_cases {
+        let mut rom = vec![0u8; 4096];
+        let dummy_doc = serde_json::json!({
+            "schema": ws_assets::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha256_hex(&rom) },
+            "assets": [asset_json],
+        });
+        let map = ws_assets::AssetMap::from_json(dummy_doc.to_string().as_bytes()).unwrap();
+        let asset = &map.assets[0];
+        let enc = encode_payload(asset, &payload).unwrap_or_else(|e| panic!("{}: {e}", asset.id));
+        rom[..enc.len()].copy_from_slice(&enc);
+
+        let mut asset_with_len = asset_json.clone();
+        asset_with_len["length"] = serde_json::json!(enc.len());
+        let doc2 = serde_json::json!({
+            "schema": ws_assets::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha256_hex(&rom) },
+            "assets": [asset_with_len],
+        });
+        let map2 = ws_assets::AssetMap::from_json(doc2.to_string().as_bytes()).unwrap();
+        let stored = decode_asset(&map2, &Charmaps::default(), &rom, &asset.id)
+            .unwrap_or_else(|e| panic!("decode {}: {e}", asset.id));
+        assert_eq!(stored.decoded, payload, "round-trip mismatch for {}", asset.id);
+    }
+
+    // Validate decoded_length mismatch rejection for HuffmanStatic, WordRle00, and Lz44.
+    for (codec, params) in [
+        ("ws-huffman-static", serde_json::json!({ "tree": huff_tree, "decoded_length": 10 })),
+        ("ws-word-rle-00", serde_json::json!({ "decoded_length": 10 })),
+        ("ws-lz44", serde_json::json!({ "decoded_length": 10 })),
+    ] {
+        let rom = vec![0u8; 64];
+        let doc = serde_json::json!({
+            "schema": ws_assets::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha256_hex(&rom) },
+            "assets": [make_asset("chk", codec, serde_json::json!({}), params)],
+        });
+        let map = ws_assets::AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+        assert!(
+            encode_payload(&map.assets[0], b"AAAA").is_err(),
+            "{codec} should reject mismatched decoded_length"
+        );
+    }
+
+    // Validate Dpcm4bitSm and Wave4bitPacked honor asset.format.sample_rate and reject invalid rates.
+    for (codec, pcm, expected_fn) in [
+        (
+            "ws-dpcm-4bit-sm",
+            vec![0x80u8, 0x86, 0x83, 0x89, 0x80],
+            ws_compress::dpcm_4bit_sm::header_sample_rate as fn(&[u8]) -> Option<u32>,
+        ),
+        (
+            "ws-wave-4bit-packed",
+            vec![0x80u8, 0x90, 0xa0, 0xb0],
+            ws_compress::wave_4bit_packed::header_sample_rate as fn(&[u8]) -> Option<u32>,
+        ),
+    ] {
+        for rate in [3_000u32, 4_000, 6_000, 12_000] {
+            let rom = vec![0u8; 64];
+            let doc = serde_json::json!({
+                "schema": ws_assets::SCHEMA,
+                "rom": { "size": rom.len(), "sha256": sha256_hex(&rom) },
+                "assets": [make_asset("aud", codec, serde_json::json!({ "sample_rate": rate }), serde_json::json!({}))],
+            });
+            let map = ws_assets::AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+            let enc = encode_payload(&map.assets[0], &pcm).unwrap();
+            assert_eq!(expected_fn(&enc), Some(rate), "{codec} rate {rate}");
+        }
+        let rom = vec![0u8; 64];
+        let doc = serde_json::json!({
+            "schema": ws_assets::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha256_hex(&rom) },
+            "assets": [make_asset("aud", codec, serde_json::json!({ "sample_rate": 8000 }), serde_json::json!({}))],
+        });
+        let map = ws_assets::AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+        assert!(encode_payload(&map.assets[0], &pcm).is_err());
+    }
+}

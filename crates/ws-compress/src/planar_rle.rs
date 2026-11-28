@@ -227,5 +227,12 @@ mod tests {
         assert!(decode(&[0, 0, 1, 1, 8, 0, 4, 0xaa, 0xff, 0xff, 8, 0xbb, 0xff, 0xff], 64).is_err());
         // output limit too small
         assert!(decode(&[0, 0, 1, 1, 8, 0, 8, 0xaa, 0xff, 0xff, 8, 0xbb, 0xff, 0xff], 8).is_err());
+        // truncated mid-plane stream
+        let raw_2bpp = vec![0x55u8; 32];
+        let enc = encode(&raw_2bpp, 0, 2, 1, 2).unwrap();
+        assert!(matches!(
+            decode(&enc[..enc.len() - 1], 1024),
+            Err(Error::Truncated { .. })
+        ));
     }
 }

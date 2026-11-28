@@ -8,97 +8,15 @@
 //! - Ring buffer has 256 nibble entries initialized to zero, with write cursor starting at `1`.
 //! - Output nibbles are packed MSB-first into bytes (`(hi << 4) | lo`).
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Error, Reader, Result};
+use formatkit_core::{Error, MsbBitCursor, MsbBitWriter, Reader, Result};
 
-struct MsbBitReader<'a> {
-    data: &'a [u8],
-    pos: usize,
-    bits_left: u8,
-}
-
-impl<'a> MsbBitReader<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        Self {
-            data,
-            pos: 0,
-            bits_left: 8,
-        }
-    }
-
-    fn read(&mut self, n: u8) -> Result<u16> {
-        debug_assert!(n >= 1 && n <= 8);
-        if self.pos >= self.data.len() {
-            return Err(Error::Truncated {
-                offset: self.pos,
-                needed: 1,
-                available: 0,
-            });
-        }
-        if n < self.bits_left {
-            let shift = self.bits_left - n;
-            let mask = (1u16 << n) - 1;
-            let val = (u16::from(self.data[self.pos]) >> shift) & mask;
-            self.bits_left -= n;
-            return Ok(val);
-        }
-        let low_mask = (1u16 << self.bits_left) - 1;
-        let mut val = u16::from(self.data[self.pos]) & low_mask;
-        self.pos += 1;
-        if n > self.bits_left {
-            let rem = n - self.bits_left;
-            if self.pos >= self.data.len() {
-                return Err(Error::Truncated {
-                    offset: self.pos,
-                    needed: 1,
-                    available: 0,
-                });
-            }
-            val = (val << rem) | (u16::from(self.data[self.pos]) >> (8 - rem));
-        }
-        self.bits_left = self.bits_left + 8 - n;
-        Ok(val)
-    }
-
-    fn bytes_consumed(&self) -> usize {
-        self.pos + usize::from(self.bits_left != 8)
-    }
-}
-
-struct MsbBitWriter {
-    bytes: Vec<u8>,
-    current: u8,
-    bits_used: u8,
-}
-
-impl MsbBitWriter {
-    fn new() -> Self {
-        Self {
-            bytes: Vec::new(),
-            current: 0,
-            bits_used: 0,
-        }
-    }
-
-    fn write(&mut self, value: u16, n: u8) {
-        for i in (0..n).rev() {
-            let bit = ((value >> i) & 1) as u8;
-            self.current = (self.current << 1) | bit;
-            self.bits_used += 1;
-            if self.bits_used == 8 {
-                self.bytes.push(self.current);
-                self.current = 0;
-                self.bits_used = 0;
-            }
-        }
-    }
-
-    fn finish(mut self) -> Vec<u8> {
-        if self.bits_used > 0 {
-            self.current <<= 8 - self.bits_used;
-            self.bytes.push(self.current);
-        }
-        self.bytes
-    }
+#[inline]
+fn read_bits(br: &mut MsbBitCursor<'_>, n: u32) -> Result<u32> {
+    br.read(n).ok_or_else(|| Error::Truncated {
+        offset: br.byte_extent(),
+        needed: 1,
+        available: 0,
+    })
 }
 
 /// Decode one nibble-LZSS stream prefixed by its little-endian `u16` byte length.
@@ -114,7 +32,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
         });
     }
 
-    let mut br = MsbBitReader::new(&src[2..]);
+    let mut br = MsbBitCursor::new(&src[2..]);
     let mut ring = [0u8; 256];
     let mut bp: usize = 1;
     let mut out = Vec::with_capacity(out_len);
@@ -122,8 +40,8 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let mut current_byte = 0u8;
 
     while out.len() < out_len {
-        if br.read(1)? == 1 {
-            let nib = br.read(4)? as u8;
+        if read_bits(&mut br, 1)? == 1 {
+            let nib = read_bits(&mut br, 4)? as u8;
             ring[bp] = nib;
             bp = (bp + 1) & 0xFF;
             if high_phase {
@@ -134,8 +52,8 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
                 high_phase = true;
             }
         } else {
-            let mut pos = br.read(8)? as usize;
-            let count = usize::from(br.read(3)?) + 3;
+            let mut pos = read_bits(&mut br, 8)? as usize;
+            let count = (read_bits(&mut br, 3)? as usize) + 3;
             for _ in 0..count {
                 let nib = ring[pos];
                 pos = (pos + 1) & 0xFF;
@@ -156,7 +74,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 
     Ok(DecodeOutcome {
         bytes: out,
-        consumed: 2 + br.bytes_consumed(),
+        consumed: 2 + br.byte_extent(),
     })
 }
 
@@ -217,9 +135,9 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         }
 
         if best_len >= 3 {
-            bw.write(0, 1);
-            bw.write(best_pos as u16, 8);
-            bw.write((best_len - 3) as u16, 3);
+            bw.write_bit(false);
+            bw.write_bits(best_pos as u32, 8)?;
+            bw.write_bits((best_len - 3) as u32, 3)?;
             let mut pos = best_pos;
             for _ in 0..best_len {
                 let v = ring[pos];
@@ -230,8 +148,8 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             i += best_len;
         } else {
             let nib = nibbles[i];
-            bw.write(1, 1);
-            bw.write(u16::from(nib), 4);
+            bw.write_bit(true);
+            bw.write_bits(u32::from(nib), 4)?;
             ring[bp] = nib;
             bp = (bp + 1) & 0xFF;
             i += 1;

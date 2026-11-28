@@ -12,105 +12,38 @@
 //!     advancing both `rpos` and `bp` modulo 4096.
 use crate::match_finder::HashChain;
 use crate::{grow, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Reader, Result};
+use formatkit_core::{Error, MsbBitCursor, MsbBitWriter, Result};
 
-struct MsbBitReader<'a> {
-    r: Reader<'a>,
-    cur: u8,
-    bits_left: u8,
-}
-
-impl<'a> MsbBitReader<'a> {
-    fn new(src: &'a [u8]) -> Self {
-        Self {
-            r: Reader::new(src),
-            cur: 0,
-            bits_left: 0,
-        }
-    }
-
-    #[inline]
-    fn read_bit(&mut self) -> Result<u8> {
-        if self.bits_left == 0 {
-            self.cur = self.r.u8()?;
-            self.bits_left = 8;
-        }
-        let bit = (self.cur >> 7) & 1;
-        self.cur <<= 1;
-        self.bits_left -= 1;
-        Ok(bit)
-    }
-
-    #[inline]
-    fn read_bits(&mut self, n: u8) -> Result<u16> {
-        let mut v = 0u16;
-        for _ in 0..n {
-            v = (v << 1) | u16::from(self.read_bit()?);
-        }
-        Ok(v)
-    }
-
-    fn consumed(&self) -> usize {
-        self.r.pos()
-    }
-}
-
-struct MsbBitWriter {
-    out: Vec<u8>,
-    cur: u8,
-    bits_used: u8,
-}
-
-impl MsbBitWriter {
-    fn with_capacity(cap: usize) -> Self {
-        Self {
-            out: Vec::with_capacity(cap),
-            cur: 0,
-            bits_used: 0,
-        }
-    }
-
-    fn write_bits(&mut self, value: u16, n: u8) {
-        for shift in (0..n).rev() {
-            self.cur = (self.cur << 1) | (((value >> shift) & 1) as u8);
-            self.bits_used += 1;
-            if self.bits_used == 8 {
-                self.out.push(self.cur);
-                self.cur = 0;
-                self.bits_used = 0;
-            }
-        }
-    }
-
-    fn finish(mut self) -> Vec<u8> {
-        if self.bits_used > 0 {
-            self.out.push(self.cur << (8 - self.bits_used));
-        }
-        self.out
-    }
+#[inline]
+fn read_bits(br: &mut MsbBitCursor<'_>, n: u32) -> Result<u32> {
+    br.read(n).ok_or_else(|| Error::Truncated {
+        offset: br.byte_extent(),
+        needed: 1,
+        available: 0,
+    })
 }
 
 /// Decode a self-terminated 12-bit/4-bit MSB-first ring LZSS stream.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let limit = max_output.min(MAX_DECODED);
-    let mut br = MsbBitReader::new(src);
+    let mut br = MsbBitCursor::new(src);
     let mut ring = [0u8; 4096];
     let mut bp = 1usize;
     let mut out = Vec::with_capacity(src.len().min(limit));
 
     loop {
-        if br.read_bit()? == 1 {
-            let b = br.read_bits(8)? as u8;
+        if read_bits(&mut br, 1)? == 1 {
+            let b = read_bits(&mut br, 8)? as u8;
             grow(&out, 1, limit)?;
             out.push(b);
             ring[bp] = b;
             bp = (bp + 1) & 0x0fff;
         } else {
-            let mut rpos = usize::from(br.read_bits(12)?);
+            let mut rpos = read_bits(&mut br, 12)? as usize;
             if rpos == 0 {
                 break;
             }
-            let count = usize::from(br.read_bits(4)?) + 2;
+            let count = (read_bits(&mut br, 4)? as usize) + 2;
             grow(&out, count, limit)?;
             for _ in 0..count {
                 let b = ring[rpos];
@@ -124,7 +57,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 
     Ok(DecodeOutcome {
         bytes: out,
-        consumed: br.consumed(),
+        consumed: br.byte_extent(),
     })
 }
 
@@ -143,16 +76,16 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
 
         if let Some((best_dist, best_len)) = matched {
             let best_pos = (bp + 4096 - best_dist) & 0x0fff;
-            bw.write_bits(0, 1);
-            bw.write_bits(best_pos as u16, 12);
-            bw.write_bits((best_len - 2) as u16, 4);
+            bw.write_bit(false);
+            bw.write_bits(best_pos as u32, 12)?;
+            bw.write_bits((best_len - 2) as u32, 4)?;
             chain.insert_range2(src, i, best_len);
             bp = (bp + best_len) & 0x0fff;
             i += best_len;
         } else {
             let b = src[i];
-            bw.write_bits(1, 1);
-            bw.write_bits(u16::from(b), 8);
+            bw.write_bit(true);
+            bw.write_bits(u32::from(b), 8)?;
             chain.insert2(src, i);
             bp = (bp + 1) & 0x0fff;
             i += 1;
@@ -160,8 +93,8 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     }
 
     // EOF marker: flag 0 + 12-bit position 0.
-    bw.write_bits(0, 1);
-    bw.write_bits(0, 12);
+    bw.write_bit(false);
+    bw.write_bits(0, 12)?;
     Ok(bw.finish())
 }
 

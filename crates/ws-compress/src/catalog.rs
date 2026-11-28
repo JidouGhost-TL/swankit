@@ -1279,6 +1279,37 @@ pub const EMBEDDED: &[EmbeddedFormatSupport] = &[
     },
 ];
 
+const fn str_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Look up an embedded support row by its canonical [`FormatId`] at compile time.
+pub const fn support_for(id: FormatId) -> &'static EmbeddedFormatSupport {
+    if str_eq(LZSS_12_EXT_SUPPORT.id.as_str(), id.as_str()) {
+        return &LZSS_12_EXT_SUPPORT;
+    }
+    let mut i = 0;
+    while i < EMBEDDED.len() {
+        if str_eq(EMBEDDED[i].id.as_str(), id.as_str()) {
+            return &EMBEDDED[i];
+        }
+        i += 1;
+    }
+    panic!("unknown ws-compress FormatId")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

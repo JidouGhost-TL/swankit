@@ -158,5 +158,11 @@ mod tests {
         assert!(decode(&[1, 0, 1, 2, 3, 4, 0x00, 1], 64).is_err());
         assert!(decode(&[1, 0, 1, 2, 3, 4, 0x01, 29], 64).is_err()); // 4 + 29 = 33 > 32
         assert!(encode(&[0; 31]).is_err());
+        // max_output cap rejected
+        let enc = encode(&[0xaa; 64]).unwrap();
+        assert!(matches!(
+            decode(&enc, 32),
+            Err(Error::ResourceLimit { .. })
+        ));
     }
 }

@@ -167,5 +167,12 @@ mod tests {
 
         // Truncated header rejected
         assert!(matches!(decode(&[0x04, 0x00], 64), Err(Error::Truncated { .. })));
+
+        // max_output cap rejected
+        let enc = encode(b"0123456789ABCDEF").unwrap();
+        assert!(matches!(
+            decode(&enc, 8),
+            Err(Error::ResourceLimit { .. })
+        ));
     }
 }

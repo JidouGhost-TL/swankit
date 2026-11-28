@@ -15,85 +15,15 @@
 //!       `dict_idx = (dict_idx + 1) & 0x0F`.
 //! - Emit `last_byte`.
 use crate::{grow, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Error, Reader, Result};
+use formatkit_core::{Error, MsbBitCursor, MsbBitWriter, Reader, Result};
 
-struct LazyMsbReader<'a> {
-    r: Reader<'a>,
-    cur: u8,
-    bits_left: u8,
-}
-
-impl<'a> LazyMsbReader<'a> {
-    fn new(r: Reader<'a>, first_byte: u8) -> Self {
-        Self {
-            r,
-            cur: first_byte,
-            bits_left: 8,
-        }
-    }
-
-    #[inline]
-    fn read_bit(&mut self) -> Result<u8> {
-        if self.bits_left == 0 {
-            self.cur = self.r.u8()?;
-            self.bits_left = 8;
-        }
-        let bit = (self.cur >> 7) & 1;
-        self.cur <<= 1;
-        self.bits_left -= 1;
-        Ok(bit)
-    }
-
-    #[inline]
-    fn read_bits(&mut self, n: u8) -> Result<u8> {
-        let mut v = 0u8;
-        for _ in 0..n {
-            v = (v << 1) | self.read_bit()?;
-        }
-        Ok(v)
-    }
-
-    fn consumed(&self) -> usize {
-        self.r.pos()
-    }
-}
-
-struct MsbBitWriter {
-    out: Vec<u8>,
-    cur: u8,
-    bits_used: u8,
-}
-
-impl MsbBitWriter {
-    fn new() -> Self {
-        Self {
-            out: Vec::new(),
-            cur: 0,
-            bits_used: 0,
-        }
-    }
-
-    fn write_bits(&mut self, value: u8, n: u8) {
-        for shift in (0..n).rev() {
-            self.cur = (self.cur << 1) | ((value >> shift) & 1);
-            self.bits_used += 1;
-            if self.bits_used == 8 {
-                self.out.push(self.cur);
-                self.cur = 0;
-                self.bits_used = 0;
-            }
-        }
-    }
-
-    fn finish(mut self) -> Vec<u8> {
-        if self.bits_used > 0 {
-            self.out.push(self.cur << (8 - self.bits_used));
-        }
-        if self.out.is_empty() {
-            self.out.push(0);
-        }
-        self.out
-    }
+#[inline]
+fn read_bits(br: &mut MsbBitCursor<'_>, n: u32) -> Result<u8> {
+    br.read(n).map(|v| v as u8).ok_or_else(|| Error::Truncated {
+        offset: 19 + br.byte_extent(),
+        needed: 1,
+        available: 0,
+    })
 }
 
 /// Decode a self-terminated 16-byte FIFO dictionary + repeat-last-byte stream.
@@ -119,22 +49,21 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let mut dict = [0u8; 16];
     dict.copy_from_slice(r.bytes(16)?);
     let mut last_byte = r.u8()?;
-    let first_bits = r.u8()?;
 
-    let mut br = LazyMsbReader::new(r, first_bits);
+    let mut br = MsbBitCursor::new(&src[19..]);
     let mut dict_idx = 0usize;
     let mut out = Vec::with_capacity(out_len);
     out.push(last_byte);
 
     while out.len() < out_len {
-        if br.read_bit()? == 1 {
+        if read_bits(&mut br, 1)? == 1 {
             out.push(last_byte);
-        } else if br.read_bit()? == 1 {
-            let idx = usize::from(br.read_bits(4)?);
+        } else if read_bits(&mut br, 1)? == 1 {
+            let idx = usize::from(read_bits(&mut br, 4)?);
             last_byte = dict[idx];
             out.push(last_byte);
         } else {
-            let val = br.read_bits(8)?;
+            let val = read_bits(&mut br, 8)?;
             last_byte = val;
             dict[dict_idx] = val;
             dict_idx = (dict_idx + 1) & 0x0f;
@@ -144,7 +73,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 
     Ok(DecodeOutcome {
         bytes: out,
-        consumed: br.consumed(),
+        consumed: 19 + br.byte_extent().max(1),
     })
 }
 
@@ -184,21 +113,26 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
 
     for &b in &src[1..] {
         if b == last_byte {
-            bw.write_bits(1, 1);
+            bw.write_bit(true);
         } else if let Some(idx) = dict.iter().position(|&d| d == b) {
-            bw.write_bits(0b01, 2);
-            bw.write_bits(idx as u8, 4);
+            bw.write_bits(0b01, 2)?;
+            bw.write_bits(idx as u32, 4)?;
             last_byte = b;
         } else {
-            bw.write_bits(0b00, 2);
-            bw.write_bits(b, 8);
+            bw.write_bits(0b00, 2)?;
+            bw.write_bits(u32::from(b), 8)?;
             last_byte = b;
             dict[dict_idx] = b;
             dict_idx = (dict_idx + 1) & 0x0f;
         }
     }
 
-    out.extend_from_slice(&bw.finish());
+    let bits = bw.finish();
+    if bits.is_empty() {
+        out.push(0);
+    } else {
+        out.extend_from_slice(&bits);
+    }
     Ok(out)
 }
 
