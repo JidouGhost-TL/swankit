@@ -259,42 +259,87 @@ fn rle2_double_byte_params(asset: &Asset) -> Result<u8> {
     }
 }
 
+fn check_allowed_params(asset: &Asset, allowed: &[&str]) -> Result<()> {
+    let p = &asset.codec_params;
+    let present: &[(&str, bool)] = &[
+        ("decoded_length", p.decoded_length.is_some()),
+        ("bit_order", p.bit_order.is_some()),
+        ("ring_fill", p.ring_fill.is_some()),
+        ("destination", p.destination.is_some()),
+        ("prehistory", p.prehistory.is_some()),
+        ("history", p.history.is_some()),
+        ("unit_size", p.unit_size.is_some()),
+        ("source_width", p.source_width.is_some()),
+        ("clamp_output", p.clamp_output.is_some()),
+        ("planes", p.planes.is_some()),
+        ("header_bytes", p.header_bytes.is_some()),
+        ("tree", p.tree.is_some()),
+        ("tree_offset", p.tree_offset.is_some()),
+        ("tree_length", p.tree_length.is_some()),
+    ];
+    for &(name, is_set) in present {
+        if is_set && !allowed.contains(&name) {
+            return Err(malformed(format!(
+                "{}: codec_params.{name} is not valid for this codec",
+                asset.id
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_codec_params(asset: &Asset) -> Result<()> {
     match asset.codec {
+        Codec::Okumura => {
+            check_allowed_params(asset, &["decoded_length", "bit_order", "ring_fill"])?;
+            okumura_params(asset)?;
+        }
         Codec::LzssU16Zero => {
+            check_allowed_params(asset, &["destination", "prehistory"])?;
             lzss_u16_params(asset)?;
         }
         Codec::Lzss12 => {
+            check_allowed_params(asset, &["decoded_length", "history"])?;
             lzss12_params(asset)?;
         }
         Codec::Lzss12Ext | Codec::LzssMsbDistance12 => {
+            check_allowed_params(asset, &["decoded_length", "history"])?;
             lzss12_ext_params(asset)?;
         }
         Codec::LzCommand16Lsb => {
+            check_allowed_params(asset, &["history"])?;
             lz_command16_lsb_params(asset)?;
         }
         Codec::LzssBeUnits => {
+            check_allowed_params(asset, &["unit_size", "source_width", "clamp_output"])?;
             lzss_be_units_params(asset)?;
         }
         Codec::LzRlePat => {
+            check_allowed_params(asset, &["decoded_length"])?;
             lz_rle_pat_params(asset)?;
         }
         Codec::LzssBandaiG => {
+            check_allowed_params(asset, &["planes", "header_bytes"])?;
             lzss_bandai_g_params(asset)?;
         }
         Codec::HuffmanStatic => {
+            check_allowed_params(asset, &["tree", "tree_offset", "tree_length", "decoded_length"])?;
             huffman_static_params(asset)?;
         }
         Codec::WordRle00 => {
+            check_allowed_params(asset, &["decoded_length"])?;
             word_rle_00_params(asset)?;
         }
         Codec::StridedRle => {
+            check_allowed_params(asset, &["planes"])?;
             strided_rle_params(asset)?;
         }
         Codec::Lz44 => {
+            check_allowed_params(asset, &["decoded_length"])?;
             lz44_params(asset)?;
         }
         Codec::Rle2DoubleByte => {
+            check_allowed_params(asset, &["planes"])?;
             rle2_double_byte_params(asset)?;
         }
         Codec::Lzs2 if asset.codec_params != Default::default() => {
@@ -303,7 +348,9 @@ pub(crate) fn validate_codec_params(asset: &Asset) -> Result<()> {
                 asset.id
             )));
         }
-        _ => {}
+        _ => {
+            check_allowed_params(asset, &[])?;
+        }
     }
     Ok(())
 }
@@ -1138,6 +1185,55 @@ mod tests {
             let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
             let err = decode_asset(&map, &Charmaps::default(), &rom, "huff").unwrap_err();
             assert!(matches!(err, formatkit_core::Error::Malformed(_)));
+        }
+    }
+
+    #[test]
+    fn validate_codec_params_rejects_inapplicable_fields_and_accepts_valid() {
+        let rom = vec![0u8; 16];
+        let sha = sha256_hex(&rom);
+        let parse = |codec: &str, params: serde_json::Value| {
+            let doc = serde_json::json!({
+                "schema": crate::SCHEMA,
+                "rom": { "size": rom.len(), "sha256": sha },
+                "assets": [{
+                    "id": "a",
+                    "kind": "other",
+                    "offset": 0,
+                    "length": 4,
+                    "codec": codec,
+                    "codec_params": params
+                }]
+            });
+            AssetMap::from_json(doc.to_string().as_bytes())
+        };
+
+        // Valid Okumura params remain accepted.
+        assert!(parse(
+            "ws-okumura-lzss",
+            serde_json::json!({ "decoded_length": 16, "bit_order": "msb", "ring_fill": 0 })
+        )
+        .is_ok());
+
+        // Inapplicable fields on Okumura, Raw, Lzss12, and StridedRle are rejected.
+        for (codec, params) in [
+            (
+                "ws-okumura-lzss",
+                serde_json::json!({ "decoded_length": 16, "planes": 2 }),
+            ),
+            ("raw", serde_json::json!({ "ring_fill": 0 })),
+            (
+                "ws-lzss-12",
+                serde_json::json!({ "decoded_length": 16, "history": [], "destination": 0 }),
+            ),
+            ("ws-strided-rle", serde_json::json!({ "header_bytes": 2 })),
+            ("ws-rle-77ee", serde_json::json!({ "decoded_length": 16 })),
+        ] {
+            let err = parse(codec, params).unwrap_err();
+            assert!(
+                err.to_string().contains("not valid for this codec"),
+                "unexpected error for {codec}: {err}"
+            );
         }
     }
 }

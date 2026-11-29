@@ -126,8 +126,8 @@ mod tests {
     fn decodes_packed_groups_and_remainder() {
         // Deltas: +1, -1 (0x3f), +31 (0x1f), -32 (0x20 = 0b10_00_00)
         // d3 bits: lo2=00, mid2=00, hi2=10
-        let b0 = 0x01 | (0x00 << 6);
-        let b1 = 0x3f | (0x00 << 6);
+        let b0 = 0x01;
+        let b1 = 0x3f;
         let b2 = 0x1f | (0x02 << 6);
         let got = decode(&[b0, b1, b2], 16).unwrap();
         assert_eq!(got.bytes, vec![0x81, 0x80, 0x9f, 0x7f]);

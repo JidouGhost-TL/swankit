@@ -194,7 +194,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
 /// Deterministic 2-plane interleaved encoder (even length `2..=65534`, 0-byte prefix).
 pub fn encode_2plane(src: &[u8]) -> Result<Vec<u8>> {
     input_size(src)?;
-    if src.is_empty() || src.len() % 2 != 0 || src.len() / 2 > 0x7fff {
+    if src.is_empty() || !src.len().is_multiple_of(2) || src.len() / 2 > 0x7fff {
         return Err(Error::InvalidField {
             what: "lzss-bandai-g 2-plane input length must be even and 2..=65534",
             value: src.len() as u64,

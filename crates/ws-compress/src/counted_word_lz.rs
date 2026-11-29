@@ -165,7 +165,7 @@ mod tests {
         stream.extend_from_slice(&2u16.to_le_bytes());
         let combined: u16 = 0x4000 | (1 << 10) | ((3 - 2) << 8) | 1;
         stream.extend_from_slice(&combined.to_le_bytes());
-        let long_lz: u16 = 0x8000 | ((2 - 2) << 10) | 5;
+        let long_lz: u16 = 0x8000 | 5;
         stream.extend_from_slice(&long_lz.to_le_bytes());
         stream.extend_from_slice(&[0x11, 0x22, 0x33, 0x44, 0x55, 0x66]);
         let payload_len = stream.len();

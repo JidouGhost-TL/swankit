@@ -888,12 +888,12 @@ fn round2_codecs_and_oversize_rle_round_trip_through_formatkit_v1() {
     rom[0x100..0x100 + cw_enc.len()].copy_from_slice(&cw_enc);
 
     let dpcm_raw: Vec<u8> = (0..80_000)
-        .map(|i| (128i32 + ((i as i32 % 30) - 15)) as u8)
+        .map(|i| (128i32 + ((i % 30) - 15)) as u8)
         .collect();
     let dpcm_enc = ws_compress::dpcm_6bit::encode(&dpcm_raw).unwrap();
     // Use a small clip inside the 64 KiB synthetic ROM and test oversize with a separate ROM below.
     let dpcm_small_raw: Vec<u8> = (0..128)
-        .map(|i| (128i32 + ((i as i32 % 20) - 10)) as u8)
+        .map(|i| (128i32 + ((i % 20) - 10)) as u8)
         .collect();
     let dpcm_small_enc = ws_compress::dpcm_6bit::encode(&dpcm_small_raw).unwrap();
     rom[0x200..0x200 + dpcm_small_enc.len()].copy_from_slice(&dpcm_small_enc);

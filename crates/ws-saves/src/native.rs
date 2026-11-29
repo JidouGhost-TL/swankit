@@ -838,44 +838,76 @@ impl Engine {
                     .map(Value::text)
                     .or_else(|| kw.get("errors").map(Value::text))
                     .unwrap_or_else(|| "strict".into());
-                let text = if codec == "shift_jis" || codec == "sjis" {
-                    crate::jis0208::decode(&raw, &errors)?
-                } else if codec == "cp932" {
-                    crate::cp932::decode(&raw, &errors)?
-                } else if codec == "ascii" {
-                    if errors == "strict" && raw.iter().any(|b| *b > 127) {
-                        return Err(bad("ASCII text"));
+                let codec_lc = codec.to_ascii_lowercase();
+                let text = match codec_lc.as_str() {
+                    "shift_jis" | "shift-jis" | "sjis" => crate::jis0208::decode(&raw, &errors)?,
+                    "cp932" | "windows-31j" | "ms932" => crate::cp932::decode(&raw, &errors)?,
+                    "euc_jp" | "euc-jp" => crate::jis0208::decode_euc_jp(&raw, &errors)?,
+                    "ascii" | "us-ascii" => {
+                        if errors == "strict" && raw.iter().any(|b| *b > 127) {
+                            return Err(bad("ASCII text"));
+                        }
+                        raw.iter()
+                            .filter_map(|&b| {
+                                if b < 128 {
+                                    Some(char::from(b))
+                                } else if errors == "ignore" {
+                                    None
+                                } else {
+                                    Some('\u{fffd}')
+                                }
+                            })
+                            .collect()
                     }
-                    raw.iter()
-                        .filter_map(|&b| {
-                            if b < 128 {
-                                Some(char::from(b))
-                            } else if errors == "ignore" {
-                                None
-                            } else {
-                                Some('\u{fffd}')
+                    "latin1" | "latin-1" | "iso-8859-1" => raw.iter().map(|&b| char::from(b)).collect(),
+                    "utf-8" | "utf8" | "utf_8" => match errors.as_str() {
+                        "strict" => std::str::from_utf8(&raw)
+                            .map_err(|_| bad("invalid utf-8 encoded text"))?
+                            .to_owned(),
+                        "replace" => String::from_utf8_lossy(&raw).into_owned(),
+                        "ignore" => {
+                            let mut out = String::with_capacity(raw.len());
+                            for chunk in raw.utf8_chunks() {
+                                out.push_str(chunk.valid());
                             }
-                        })
-                        .collect()
-                } else if codec == "latin1" || codec == "latin-1" {
-                    raw.iter().map(|&b| char::from(b)).collect()
-                } else {
-                    let label = match codec.as_str() {
-                        "euc_jp" => "euc-jp",
-                        "utf-16le" | "utf-16-le" => "utf-16le",
-                        x => x,
-                    };
-                    let encoding = encoding_rs::Encoding::for_label(label.as_bytes())
-                        .ok_or_else(|| bad(format!("unsupported save encoding {codec}")))?;
-                    let (text, error) = encoding.decode_without_bom_handling(&raw);
-                    if error && errors == "strict" {
-                        return Err(bad("invalid encoded text"));
+                            out
+                        }
+                        _ => return Err(bad("unsupported text error policy")),
+                    },
+                    "utf-16le" | "utf-16-le" | "utf_16_le" | "utf-16be" | "utf-16-be"
+                    | "utf_16_be" => {
+                        if !matches!(errors.as_str(), "strict" | "replace" | "ignore") {
+                            return Err(bad("unsupported text error policy"));
+                        }
+                        let be = codec_lc.ends_with("be");
+                        let has_odd = !raw.len().is_multiple_of(2);
+                        if has_odd && errors == "strict" {
+                            return Err(bad("invalid utf-16 encoded text"));
+                        }
+                        let units = raw.chunks_exact(2).map(|c| {
+                            if be {
+                                u16::from_be_bytes([c[0], c[1]])
+                            } else {
+                                u16::from_le_bytes([c[0], c[1]])
+                            }
+                        });
+                        let mut out = String::with_capacity(raw.len() / 2);
+                        for decoded in char::decode_utf16(units) {
+                            match decoded {
+                                Ok(ch) => out.push(ch),
+                                Err(_) => match errors.as_str() {
+                                    "strict" => return Err(bad("invalid utf-16 encoded text")),
+                                    "replace" => out.push('\u{fffd}'),
+                                    _ => {}
+                                },
+                            }
+                        }
+                        if has_odd && errors == "replace" {
+                            out.push('\u{fffd}');
+                        }
+                        out
                     }
-                    if errors == "ignore" {
-                        text.replace('\u{fffd}', "")
-                    } else {
-                        text.into_owned()
-                    }
+                    _ => return Err(bad(format!("unsupported save encoding {codec}"))),
                 };
                 Ok(Value::Text(text))
             }

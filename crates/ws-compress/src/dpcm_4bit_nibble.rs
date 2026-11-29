@@ -10,6 +10,7 @@
 //!   - `0, 0, n2, n3` (`n2 != 0`): repeat `(n2 << 4) | n3` times (`16..=255`).
 //!   - `0, 0, 0, n3, n4, n5, n6`: repeat
 //!     `(((n3 << 12) | (n4 << 8) | (n5 << 4) | n6) & 0x7fff)` times (`1..=32767`).
+//!
 //!   Stops cleanly if the stream ends before the run count is complete or if a
 //!   15-bit run count is zero.
 //! - `0x8`: 8-bit delta escape — read next two nibbles `(hi, lo)`, add

@@ -9,7 +9,7 @@ use formatkit_core::{Error, Reader, Result};
 
 /// Decode an entire zero-RLE16 word stream up to `max_output` bytes.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
-    if src.len() % 2 != 0 {
+    if !src.len().is_multiple_of(2) {
         return Err(Error::Malformed(
             "zero-rle16 stream length must be even".into(),
         ));
@@ -41,7 +41,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 
 /// Deterministic encoder for 16-bit little-endian zero-run RLE.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
-    if src.len() % 2 != 0 {
+    if !src.len().is_multiple_of(2) {
         return Err(Error::Malformed(
             "zero-rle16 payload length must be even".into(),
         ));

@@ -31,7 +31,7 @@ pub fn decode(
                 consumed: 0,
             });
         }
-    } else if src.len() % 2 != 0 {
+    } else if !src.len().is_multiple_of(2) {
         return Err(Error::Truncated {
             offset: src.len() - 1,
             needed: 2,
@@ -90,7 +90,7 @@ pub fn decode(
 /// Deterministic encoder for even-length byte streams into `word-rle-00`.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     grow(&[], src.len(), MAX_STREAM_DECODED)?;
-    if src.len() % 2 != 0 {
+    if !src.len().is_multiple_of(2) {
         return Err(Error::InvalidField {
             what: "word-rle-00 input must have even byte length",
             value: src.len() as u64,

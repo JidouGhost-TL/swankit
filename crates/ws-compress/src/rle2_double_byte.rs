@@ -137,7 +137,7 @@ pub fn encode(src: &[u8], planes: u8) -> Result<Vec<u8>> {
     match planes {
         1 => encode_single(src),
         2 => {
-            if src.len() % 2 != 0 {
+            if !src.len().is_multiple_of(2) {
                 return Err(Error::InvalidField {
                     what: "rle2-double-byte 2-plane input must have even length",
                     value: src.len() as u64,

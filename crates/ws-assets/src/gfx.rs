@@ -192,24 +192,130 @@ fn get(image: &Image, x: usize, y: usize) -> Rgba {
     ]
 }
 
+/// Parse a caller-supplied palette override buffer into 16 RGBA colours.
+///
+/// Accepts 32 bytes (single RGB444 palette), 512 bytes (16x RGB444 palettes,
+/// taking palette 0), 64 bytes (16x RGBA), 16 bytes (4x RGBA), or 2 bytes
+/// (monochrome LUT).
+pub fn parse_palette_override(bytes: &[u8]) -> Result<[Rgba; 16]> {
+    match bytes.len() {
+        32 => {
+            let mut padded = vec![0u8; 512];
+            padded[..32].copy_from_slice(bytes);
+            let parsed = ColorPalettes::parse(&padded)?;
+            parsed.palette(0).copied()
+        }
+        512 => {
+            let parsed = ColorPalettes::parse(bytes)?;
+            parsed.palette(0).copied()
+        }
+        64 | 16 => {
+            let mut out = [[0, 0, 0, 255]; 16];
+            for (i, chunk) in bytes.chunks_exact(4).enumerate() {
+                out[i] = [chunk[0], chunk[1], chunk[2], chunk[3]];
+            }
+            Ok(out)
+        }
+        2 => {
+            let mut out = [[0, 0, 0, 255]; 16];
+            for (c, color) in out.iter_mut().enumerate().take(4) {
+                let shade = (bytes[c / 2] >> (4 * (c % 2))) & 7;
+                let level = usize::from(shade) * 15 / 7;
+                let g = (255 - level * 17) as u8;
+                *color = [g, g, g, 255];
+            }
+            Ok(out)
+        }
+        other => Err(malformed(format!(
+            "palette_override must be 32 (rgb444), 512 (16x rgb444), 64 (16x rgba), 16 (4x rgba), or 2 (mono-lut) bytes; got {other}"
+        ))),
+    }
+}
+
+/// Render a set of 16-colour hardware palettes as an 8x8-pixel-per-swatch image.
+pub fn render_palette_swatch(set: &[Option<[Rgba; 16]>]) -> Result<Image> {
+    let rows: Vec<_> = set.iter().flatten().collect();
+    if rows.is_empty() {
+        return Err(malformed("palette has no colours"));
+    }
+    let w: usize = 16 * 8;
+    let h = rows
+        .len()
+        .checked_mul(8)
+        .ok_or_else(|| malformed("swatch height overflow"))?;
+    let w_u32 = u32::try_from(w).map_err(|_| malformed("swatch width overflow"))?;
+    let h_u32 = u32::try_from(h).map_err(|_| malformed("swatch height overflow"))?;
+    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "swatch")?;
+    for y in 0..h {
+        for x in 0..w {
+            rgba.extend_from_slice(&rows[y / 8][x / 8]);
+        }
+    }
+    Image::try_new(w_u32, h_u32, rgba)
+}
+
+/// Render decoded tile bytes as a sheet with optional palette override and
+/// column-count override; cells past the last tile are transparent.
+pub fn render_tiles_with_options(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    asset: &Asset,
+    decoded: &[u8],
+    palette_override: Option<&[u8]>,
+    tiles_per_row: Option<u32>,
+) -> Result<Image> {
+    let format = tile_format(asset)?;
+    let bpt = format.bytes_per_tile();
+    if decoded.is_empty() || !decoded.len().is_multiple_of(bpt) {
+        return Err(malformed(format!(
+            "{}: not a whole number of tiles",
+            asset.id
+        )));
+    }
+    let tiles = (0..format.tile_count(decoded.len()))
+        .map(|i| decode_tile(decoded, i * bpt, format))
+        .collect::<Result<Vec<_>>>()?;
+    let palette = if let Some(ov) = palette_override.filter(|b| !b.is_empty()) {
+        parse_palette_override(ov)?
+    } else {
+        preview_palette(map, charmaps, rom, asset, format.colors())?
+    };
+    let columns = match tiles_per_row {
+        Some(n) if n > 0 => n as usize,
+        _ => asset.format.width.map_or(Ok(16), |w| w.usize())?.max(1),
+    };
+    let rows = tiles.len().div_ceil(columns);
+    let width = columns
+        .checked_mul(8)
+        .ok_or_else(|| malformed(format!("{}: tile preview width overflow", asset.id)))?;
+    let height = rows
+        .checked_mul(8)
+        .ok_or_else(|| malformed(format!("{}: tile preview height overflow", asset.id)))?;
+    let w_u32 = u32::try_from(width)
+        .map_err(|_| malformed(format!("{}: tile preview width overflow", asset.id)))?;
+    let h_u32 = u32::try_from(height)
+        .map_err(|_| malformed(format!("{}: tile preview height overflow", asset.id)))?;
+    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "tiles")?;
+    rgba.resize(Image::rgba_len(w_u32, h_u32)?, 0);
+    for (i, tile) in tiles.iter().enumerate() {
+        let (tx, ty) = ((i % columns) * 8, (i / columns) * 8);
+        for (p, &v) in tile.iter().enumerate() {
+            let x = tx + p % 8;
+            let y = ty + p / 8;
+            let at = (y * width + x) * 4;
+            rgba[at..at + 4].copy_from_slice(&palette[usize::from(v) & 0x0f]);
+        }
+    }
+    Image::try_new(w_u32, h_u32, rgba)
+}
+
 /// Tiles as a sheet (`format.width` columns, default 16) in the preview
 /// palette; cells past the last tile are transparent.
 pub fn render_tiles(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -> Result<Image> {
-    let sheet = tile_sheet(map, charmaps, rom, map.asset(id)?)?;
-    let rows = sheet.tiles.len().div_ceil(sheet.columns);
-    let mut image = blank(sheet.columns * 8, rows * 8, [0, 0, 0, 0])?;
-    for (i, tile) in sheet.tiles.iter().enumerate() {
-        let (tx, ty) = (i % sheet.columns * 8, i / sheet.columns * 8);
-        for (p, &v) in tile.iter().enumerate() {
-            put(
-                &mut image,
-                tx + p % 8,
-                ty + p / 8,
-                sheet.palette[v as usize],
-            );
-        }
-    }
-    Ok(image)
+    let asset = map.asset(id)?;
+    let decoded = decode_asset(map, charmaps, rom, id)?.decoded;
+    render_tiles_with_options(map, charmaps, rom, asset, &decoded, None, None)
 }
 
 /// VRAM tile slots populated by a tilemap's tile relations.

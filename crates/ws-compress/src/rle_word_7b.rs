@@ -52,7 +52,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 /// Deterministic encoder for even-length byte streams into `rle-word-7b`.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     grow(&[], src.len(), MAX_STREAM_DECODED)?;
-    if src.len() % 2 != 0 {
+    if !src.len().is_multiple_of(2) {
         return Err(Error::InvalidField {
             what: "rle-word-7b input must have even byte length",
             value: src.len() as u64,

@@ -10,6 +10,7 @@
 //! - Each sample tick increments `phase` modulo 256:
 //!   - Even `phase`: read low nibble (`raw & 0x0F`), keep `pos`.
 //!   - Odd `phase`: read high nibble (`raw >> 4`), advance `pos += 1`.
+//!
 //!   *(Byte 0 emits only its high nibble; each subsequent byte emits low nibble then high nibble.)*
 //! - `delta = ((nib & 0x07) * scale) & 0xFF`.
 //! - If `nib < 8`: add `delta` to accumulator if `acc + delta <= 255`, else leave unchanged.

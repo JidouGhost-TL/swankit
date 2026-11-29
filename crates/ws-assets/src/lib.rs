@@ -25,7 +25,8 @@ mod verify;
 
 pub use data::{decode_asset, encode_payload, stored_range, Stored};
 pub use extract::{
-    codec_audio_sample_rate, extract, extract_audio_wav, is_audio_codec, ExtractedFile, Extraction,
+    codec_audio_sample_rate, extract, extract_audio_wav, is_audio_codec, render_font,
+    render_font_with_options, ExtractedFile, Extraction,
 };
 pub use formatkit::{
     shannon_entropy, to_formatkit_v1, to_formatkit_v1_with_charmaps, FormatkitAssetMapV1,
@@ -35,8 +36,9 @@ pub use formatkit::{
     FORMATKIT_SCHEMA, FORMATKIT_SCHEMA_VERSION,
 };
 pub use gfx::{
-    palette_colors, render_screen, render_sprites, render_tilemap, render_tiles, unrender_tilemap,
-    unrender_tiles, TileSheet,
+    palette_colors, parse_palette_override, render_palette_swatch, render_screen, render_sprites,
+    render_tilemap, render_tiles, render_tiles_with_options, unrender_tilemap, unrender_tiles,
+    TileSheet,
 };
 pub use map::{AssetMap, Kind, SCHEMA};
 pub use refs::{encode_reference, read_reference, references_for, ResolvedReference};

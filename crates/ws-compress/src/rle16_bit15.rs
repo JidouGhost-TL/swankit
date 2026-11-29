@@ -10,7 +10,7 @@ use formatkit_core::{Error, Reader, Result};
 
 /// Decode a carrier-bounded 16-bit word RLE stream within an explicit output budget.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
-    if src.len() % 2 != 0 {
+    if !src.len().is_multiple_of(2) {
         return Err(Error::Truncated {
             offset: src.len() - 1,
             needed: 2,
@@ -49,7 +49,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 /// Deterministic encoder for even-length byte streams into 16-bit bit15 RLE.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     grow(&[], src.len(), MAX_STREAM_DECODED)?;
-    if src.len() % 2 != 0 {
+    if !src.len().is_multiple_of(2) {
         return Err(Error::InvalidField {
             what: "rle16-bit15 input must have even byte length",
             value: src.len() as u64,
@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn supports_large_streams_and_rejects_truncation() {
-        let mut payload = vec![0xaa, 0x55].repeat(40_000);
+        let mut payload = [0xaa, 0x55].repeat(40_000);
         payload.extend_from_slice(&[1, 2, 3, 4, 5, 6]);
         let enc = encode(&payload).unwrap();
         let dec = decode(&enc, payload.len()).unwrap();

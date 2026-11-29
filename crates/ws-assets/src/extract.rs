@@ -1,7 +1,8 @@
 //! Extraction: every mapped asset to a file, plus an index.
 use crate::data::decode_asset;
 use crate::gfx::{
-    palette_colors, render_screen, render_sprites, render_tilemap, render_tiles, MAX_IMAGE_BYTES,
+    palette_colors, parse_palette_override, render_palette_swatch, render_screen, render_sprites,
+    render_tilemap, render_tiles, MAX_IMAGE_BYTES,
 };
 use crate::map::{Asset, AssetMap, Codec, Kind};
 use crate::refs::{read_reference, references_for};
@@ -26,27 +27,6 @@ pub struct Extraction {
     pub index: Value,
     /// Assets or screens that failed; their errors are also in the index.
     pub failures: usize,
-}
-
-fn swatch(set: &[Option<[[u8; 4]; 16]>]) -> Result<Image> {
-    let rows: Vec<_> = set.iter().flatten().collect();
-    if rows.is_empty() {
-        return Err(malformed("palette has no colours"));
-    }
-    let w: usize = 16 * 8;
-    let h = rows
-        .len()
-        .checked_mul(8)
-        .ok_or_else(|| malformed("swatch height overflow"))?;
-    let w_u32 = u32::try_from(w).map_err(|_| malformed("swatch width overflow"))?;
-    let h_u32 = u32::try_from(h).map_err(|_| malformed("swatch height overflow"))?;
-    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "swatch")?;
-    for y in 0..h {
-        for x in 0..w {
-            rgba.extend_from_slice(&rows[y / 8][x / 8]);
-        }
-    }
-    Image::try_new(w_u32, h_u32, rgba)
 }
 
 pub(crate) fn font_definition(asset: &Asset) -> Result<FontDefinition> {
@@ -138,16 +118,27 @@ pub(crate) fn font_palette(
     Ok(palette)
 }
 
-pub(crate) fn font_sheet(
+/// Render decoded font bytes as a glyph sheet with optional palette override
+/// and column-count override.
+pub fn render_font_with_options(
     map: &AssetMap,
     charmaps: &Charmaps,
     rom: &[u8],
     asset: &Asset,
+    decoded: &[u8],
+    palette_override: Option<&[u8]>,
+    tiles_per_row: Option<u32>,
 ) -> Result<Image> {
     let def = font_definition(asset)?;
-    let data = decode_asset(map, charmaps, rom, &asset.id)?.decoded;
-    let palette = font_palette(map, charmaps, rom, asset)?;
-    let columns = asset.format.width.map_or(Ok(16), |w| w.usize())?.max(1);
+    let palette = if let Some(ov) = palette_override.filter(|b| !b.is_empty()) {
+        parse_palette_override(ov)?.to_vec()
+    } else {
+        font_palette(map, charmaps, rom, asset)?
+    };
+    let columns = match tiles_per_row {
+        Some(n) if n > 0 => n as usize,
+        _ => asset.format.width.map_or(Ok(16), |w| w.usize())?.max(1),
+    };
     let gw = usize::try_from(def.tiles_wide)
         .ok()
         .and_then(|n| n.checked_mul(8))
@@ -174,7 +165,7 @@ pub(crate) fn font_sheet(
     let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "font sheet")?;
     rgba.resize(Image::rgba_len(w_u32, h_u32)?, 0);
     for g in 0..def.count {
-        let glyph = def.glyph(&data, g, &palette, MAX_IMAGE_BYTES)?.image;
+        let glyph = def.glyph(decoded, g, &palette, MAX_IMAGE_BYTES)?.image;
         let ox = u32::try_from((g % columns) * gw)
             .map_err(|_| malformed(format!("{}: font blit x overflow", asset.id)))?;
         let oy = u32::try_from((g / columns) * gh)
@@ -196,6 +187,23 @@ pub(crate) fn font_sheet(
         .map_err(|e| malformed(e.to_string()))?;
     }
     Image::try_new(w_u32, h_u32, rgba)
+}
+
+/// Render a font asset as a glyph sheet (`format.width` columns, default 16).
+pub fn render_font(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -> Result<Image> {
+    let asset = map.asset(id)?;
+    let data = decode_asset(map, charmaps, rom, id)?.decoded;
+    render_font_with_options(map, charmaps, rom, asset, &data, None, None)
+}
+
+pub(crate) fn font_sheet(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    asset: &Asset,
+) -> Result<Image> {
+    let data = decode_asset(map, charmaps, rom, &asset.id)?.decoded;
+    render_font_with_options(map, charmaps, rom, asset, &data, None, None)
 }
 
 /// Whether `codec` produces PCM audio samples directly.
@@ -290,7 +298,7 @@ pub(crate) fn verify_asset_render(
         }
         Kind::Palette => {
             let set = palette_colors(map, charmaps, rom, &[id])?;
-            swatch(&set)?;
+            render_palette_swatch(&set)?;
         }
         Kind::Font => {
             font_sheet(map, charmaps, rom, asset)?;
@@ -386,7 +394,7 @@ pub(crate) fn extract_one(
             let set = palette_colors(map, charmaps, rom, &[id])?;
             add(
                 format!("{id}.png"),
-                ExtractedFile::Image(swatch(&set)?),
+                ExtractedFile::Image(render_palette_swatch(&set)?),
                 files,
             );
         }

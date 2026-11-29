@@ -3,8 +3,7 @@
 //! byte buffers with zero network or filesystem access.
 #![forbid(unsafe_code)]
 
-use formatkit_core::{Error, Image};
-use formatkit_pixel::grayscale_palette;
+use formatkit_core::Error;
 use js_sys::{Object, Reflect, Uint8Array};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -13,18 +12,16 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use ws_assets::formatkit::format_id_for;
-use ws_assets::map::{Asset, AssetMap, Kind};
+use ws_assets::map::{AssetMap, Kind};
 use ws_assets::{
-    decode_asset, extract_audio_wav, is_audio_codec, palette_colors, render_sprites,
-    render_tilemap, replace, sha256_hex, Charmaps, LoadedAssetMap, ReplaceInput, Replacement,
+    decode_asset, extract_audio_wav, is_audio_codec, palette_colors, render_font_with_options,
+    render_palette_swatch, render_sprites, render_tilemap, render_tiles_with_options, replace,
+    sha256_hex, Charmaps, LoadedAssetMap, ReplaceInput, Replacement,
 };
-use ws_gfx::{decode_tile, ColorPalettes, TileFormat};
 use ws_patch::{ApplyOptions, Patch};
 use ws_rom::{publisher_name, Orientation, RomFacts};
 use ws_saves::{DecodeContext, Format as SaveFormat};
-use ws_text::{FontDefinition, FontFormat, GlyphOrder};
 
-const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 const DEFAULT_PCM_SAMPLE_RATE: u32 = 12_000;
 
 /// Internal preview representation converted to a JS object at the WASM boundary.
@@ -195,332 +192,6 @@ fn check_identity_cached(map: &AssetMap, rom: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_palette_override(bytes: &[u8]) -> Result<[[u8; 4]; 16], String> {
-    match bytes.len() {
-        32 => {
-            let mut padded = vec![0u8; 512];
-            padded[..32].copy_from_slice(bytes);
-            let parsed = ColorPalettes::parse(&padded).map_err(|e| e.to_string())?;
-            parsed.palette(0).copied().map_err(|e| e.to_string())
-        }
-        512 => {
-            let parsed = ColorPalettes::parse(bytes).map_err(|e| e.to_string())?;
-            parsed.palette(0).copied().map_err(|e| e.to_string())
-        }
-        64 => {
-            let mut out = [[0, 0, 0, 255]; 16];
-            for (i, chunk) in bytes.chunks_exact(4).enumerate() {
-                out[i] = [chunk[0], chunk[1], chunk[2], chunk[3]];
-            }
-            Ok(out)
-        }
-        16 => {
-            let mut out = [[0, 0, 0, 255]; 16];
-            for (i, chunk) in bytes.chunks_exact(4).enumerate() {
-                out[i] = [chunk[0], chunk[1], chunk[2], chunk[3]];
-            }
-            Ok(out)
-        }
-        2 => {
-            let mut out = [[0, 0, 0, 255]; 16];
-            for (c, color) in out.iter_mut().enumerate().take(4) {
-                let shade = (bytes[c / 2] >> (4 * (c % 2))) & 7;
-                let level = usize::from(shade) * 15 / 7;
-                let g = (255 - level * 17) as u8;
-                *color = [g, g, g, 255];
-            }
-            Ok(out)
-        }
-        other => Err(format!(
-            "palette_override must be 32 (rgb444), 512 (16x rgb444), 64 (16x rgba), 16 (4x rgba), or 2 (mono-lut) bytes; got {other}"
-        )),
-    }
-}
-
-fn grayscale_16(colors: usize) -> [[u8; 4]; 16] {
-    let mut out = [[0, 0, 0, 255]; 16];
-    for (dst, color) in out
-        .iter_mut()
-        .zip(grayscale_palette(colors).into_iter().rev())
-    {
-        *dst = color;
-    }
-    out
-}
-
-fn tile_format_for(asset: &Asset) -> Result<TileFormat, String> {
-    let f = &asset.format;
-    match (f.bpp.unwrap_or(2), f.layout.as_deref().unwrap_or("planar")) {
-        (2, "planar") => Ok(TileFormat::Bpp2),
-        (4, "planar") => Ok(TileFormat::Bpp4Planar),
-        (4, "packed") => Ok(TileFormat::Bpp4Packed),
-        (bpp, layout) => Err(format!(
-            "{}: unsupported tile format {bpp}bpp {layout}",
-            asset.id
-        )),
-    }
-}
-
-fn render_tiles_preview(
-    map: &AssetMap,
-    charmaps: &Charmaps,
-    rom: &[u8],
-    asset: &Asset,
-    decoded: &[u8],
-    palette_override: Option<&[u8]>,
-    tiles_per_row: Option<u32>,
-) -> Result<Image, String> {
-    let format = tile_format_for(asset)?;
-    let bpt = format.bytes_per_tile();
-    if decoded.is_empty() || !decoded.len().is_multiple_of(bpt) {
-        return Err(format!("{}: not a whole number of tiles", asset.id));
-    }
-    let tile_count = format.tile_count(decoded.len());
-    let tiles = (0..tile_count)
-        .map(|i| decode_tile(decoded, i * bpt, format))
-        .collect::<formatkit_core::Result<Vec<_>>>()
-        .map_err(|e| e.to_string())?;
-
-    let palette = if let Some(ov) = palette_override.filter(|b| !b.is_empty()) {
-        parse_palette_override(ov)?
-    } else if let Some(name) = asset.relations.palette.as_deref() {
-        let idx = asset
-            .format
-            .palette_index
-            .unwrap_or_default()
-            .usize()
-            .map_err(|e| e.to_string())?;
-        let set = palette_colors(map, charmaps, rom, &[name]).map_err(|e| e.to_string())?;
-        set.get(idx)
-            .copied()
-            .flatten()
-            .unwrap_or_else(|| grayscale_16(format.colors()))
-    } else {
-        grayscale_16(format.colors())
-    };
-
-    let columns = match tiles_per_row {
-        Some(n) if n > 0 => n as usize,
-        _ => asset
-            .format
-            .width
-            .map_or(Ok(16), |w| w.usize())
-            .map_err(|e| e.to_string())?
-            .max(1),
-    };
-    let rows = tiles.len().div_ceil(columns);
-    let width = columns
-        .checked_mul(8)
-        .ok_or_else(|| format!("{}: tile preview width overflow", asset.id))?;
-    let height = rows
-        .checked_mul(8)
-        .ok_or_else(|| format!("{}: tile preview height overflow", asset.id))?;
-    let w_u32 =
-        u32::try_from(width).map_err(|_| format!("{}: tile preview width overflow", asset.id))?;
-    let h_u32 =
-        u32::try_from(height).map_err(|_| format!("{}: tile preview height overflow", asset.id))?;
-    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "tiles")
-        .map_err(|e| e.to_string())?;
-    let rgba_len = Image::rgba_len(w_u32, h_u32).map_err(|e| e.to_string())?;
-    rgba.resize(rgba_len, 0);
-    for (i, tile) in tiles.iter().enumerate() {
-        let (tx, ty) = ((i % columns) * 8, (i / columns) * 8);
-        for (p, &v) in tile.iter().enumerate() {
-            let x = tx + p % 8;
-            let y = ty + p / 8;
-            let at = (y * width + x) * 4;
-            rgba[at..at + 4].copy_from_slice(&palette[usize::from(v) & 0x0f]);
-        }
-    }
-    Image::try_new(w_u32, h_u32, rgba).map_err(|e| e.to_string())
-}
-
-fn render_palette_swatch(set: &[Option<[[u8; 4]; 16]>]) -> Result<Image, String> {
-    let rows: Vec<_> = set.iter().flatten().collect();
-    if rows.is_empty() {
-        return Err("palette has no colours".into());
-    }
-    let w: usize = 16 * 8;
-    let h = rows
-        .len()
-        .checked_mul(8)
-        .ok_or_else(|| "swatch height overflow".to_owned())?;
-    let w_u32 = u32::try_from(w).map_err(|_| "swatch width overflow".to_owned())?;
-    let h_u32 = u32::try_from(h).map_err(|_| "swatch height overflow".to_owned())?;
-    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "swatch")
-        .map_err(|e| e.to_string())?;
-    for y in 0..h {
-        for x in 0..w {
-            rgba.extend_from_slice(&rows[y / 8][x / 8]);
-        }
-    }
-    Image::try_new(w_u32, h_u32, rgba).map_err(|e| e.to_string())
-}
-
-fn render_font_preview(
-    map: &AssetMap,
-    charmaps: &Charmaps,
-    rom: &[u8],
-    asset: &Asset,
-    decoded: &[u8],
-    palette_override: Option<&[u8]>,
-    tiles_per_row: Option<u32>,
-) -> Result<Image, String> {
-    let f = &asset.format;
-    let format = match (f.bpp.unwrap_or(1), f.layout.as_deref().unwrap_or("planar")) {
-        (1, _) => FontFormat::Bpp1,
-        (2, _) => FontFormat::Bpp2,
-        (4, "planar") => FontFormat::Bpp4Planar,
-        (4, "packed") => FontFormat::Bpp4Packed,
-        _ => return Err(format!("{}: unsupported font bpp/layout", asset.id)),
-    };
-    let order = match f.order.as_deref().unwrap_or("row") {
-        "row" => GlyphOrder::Row,
-        "column" => GlyphOrder::Column,
-        other => return Err(format!("{}: unsupported glyph order {other:?}", asset.id)),
-    };
-    let tiles_wide = f.tiles_wide.unwrap_or(1);
-    let tiles_high = f.tiles_high.unwrap_or(1);
-    if tiles_wide == 0 || tiles_high == 0 {
-        return Err(format!(
-            "{}: font tiles_wide and tiles_high must be >= 1",
-            asset.id
-        ));
-    }
-    let tile_bytes: usize = match format {
-        FontFormat::Bpp1 => 8,
-        FontFormat::Bpp2 => 16,
-        _ => 32,
-    };
-    let tw = usize::try_from(tiles_wide)
-        .map_err(|_| format!("{}: font tiles_wide overflow", asset.id))?;
-    let th = usize::try_from(tiles_high)
-        .map_err(|_| format!("{}: font tiles_high overflow", asset.id))?;
-    let natural = tw
-        .checked_mul(th)
-        .and_then(|n| n.checked_mul(tile_bytes))
-        .ok_or_else(|| format!("{}: font stride overflow", asset.id))?;
-    let count = f
-        .count
-        .ok_or_else(|| format!("{}: font missing count", asset.id))?
-        .usize()
-        .map_err(|e| e.to_string())?;
-    let stride = f
-        .stride
-        .map_or(Ok(natural), |s| s.usize())
-        .map_err(|e| e.to_string())?;
-    let tile_offsets = f
-        .tile_offsets
-        .iter()
-        .flatten()
-        .map(|n| n.usize())
-        .collect::<formatkit_core::Result<Vec<_>>>()
-        .map_err(|e| e.to_string())?;
-    let def = FontDefinition {
-        offset: 0,
-        count,
-        stride,
-        format,
-        tiles_wide,
-        tiles_high,
-        order,
-        tile_offsets,
-        widths: vec![],
-        width_table: None,
-    };
-
-    let colors = match format {
-        FontFormat::Bpp1 => 2,
-        FontFormat::Bpp2 => 4,
-        _ => 16,
-    };
-    let palette: Vec<[u8; 4]> = if let Some(ov) = palette_override.filter(|b| !b.is_empty()) {
-        parse_palette_override(ov)?.to_vec()
-    } else if let Some(name) = asset.relations.palette.as_deref() {
-        let idx = f
-            .palette_index
-            .unwrap_or_default()
-            .usize()
-            .map_err(|e| e.to_string())?;
-        palette_colors(map, charmaps, rom, &[name])
-            .map_err(|e| e.to_string())?
-            .get(idx)
-            .copied()
-            .flatten()
-            .ok_or_else(|| format!("{}: preview palette missing", asset.id))?
-            .to_vec()
-    } else {
-        (0..16)
-            .map(|i| {
-                let g = 255 - (i.min(colors - 1) * 255 / (colors - 1)) as u8;
-                [g, g, g, 255]
-            })
-            .collect()
-    };
-
-    let columns = match tiles_per_row {
-        Some(n) if n > 0 => n as usize,
-        _ => f
-            .width
-            .map_or(Ok(16), |w| w.usize())
-            .map_err(|e| e.to_string())?
-            .max(1),
-    };
-    let gw = usize::try_from(tiles_wide)
-        .ok()
-        .and_then(|n| n.checked_mul(8))
-        .ok_or_else(|| format!("{}: font glyph width overflow", asset.id))?;
-    let gh = usize::try_from(tiles_high)
-        .ok()
-        .and_then(|n| n.checked_mul(8))
-        .ok_or_else(|| format!("{}: font glyph height overflow", asset.id))?;
-    let rows = def.count.div_ceil(columns);
-    let w = columns
-        .checked_mul(gw)
-        .ok_or_else(|| format!("{}: font sheet width overflow", asset.id))?;
-    let h = rows
-        .checked_mul(gh)
-        .ok_or_else(|| format!("{}: font sheet height overflow", asset.id))?;
-    let w_u32 =
-        u32::try_from(w).map_err(|_| format!("{}: font sheet width overflow", asset.id))?;
-    let h_u32 =
-        u32::try_from(h).map_err(|_| format!("{}: font sheet height overflow", asset.id))?;
-    let gw_u32 =
-        u32::try_from(gw).map_err(|_| format!("{}: font glyph width overflow", asset.id))?;
-    let gh_u32 =
-        u32::try_from(gh).map_err(|_| format!("{}: font glyph height overflow", asset.id))?;
-    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "font sheet")
-        .map_err(|e| e.to_string())?;
-    let rgba_len = Image::rgba_len(w_u32, h_u32).map_err(|e| e.to_string())?;
-    rgba.resize(rgba_len, 0);
-    for g in 0..def.count {
-        let glyph = def
-            .glyph(decoded, g, &palette, MAX_IMAGE_BYTES)
-            .map_err(|e| e.to_string())?
-            .image;
-        let ox = u32::try_from((g % columns) * gw)
-            .map_err(|_| format!("{}: font blit x overflow", asset.id))?;
-        let oy = u32::try_from((g / columns) * gh)
-            .map_err(|_| format!("{}: font blit y overflow", asset.id))?;
-        formatkit_pixel::blit_rgba(
-            &mut rgba,
-            w_u32,
-            h_u32,
-            ox,
-            oy,
-            &glyph.rgba,
-            gw_u32,
-            gh_u32,
-            false,
-            false,
-            1,
-            false,
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    Image::try_new(w_u32, h_u32, rgba).map_err(|e| e.to_string())
-}
-
 fn format_save_title(id: &str) -> String {
     id.replace('_', " ")
 }
@@ -681,8 +352,7 @@ pub fn preview_asset_impl(
         }
     };
 
-    let stored =
-        decode_asset(&asset_map, &charmaps, rom, entry_id).map_err(|e| e.to_string())?;
+    let stored = decode_asset(asset_map, charmaps, rom, entry_id).map_err(|e| e.to_string())?;
     let format_id = format_id_for(asset);
 
     if asset.kind == Kind::Pcm || is_audio_codec(asset.codec) {
@@ -703,15 +373,16 @@ pub fn preview_asset_impl(
 
     match asset.kind {
         Kind::Tiles => {
-            let img = render_tiles_preview(
-                &asset_map,
-                &charmaps,
+            let img = render_tiles_with_options(
+                asset_map,
+                charmaps,
                 rom,
                 asset,
                 &stored.decoded,
                 palette_override,
                 tiles_per_row,
-            )?;
+            )
+            .map_err(|e| e.to_string())?;
             Ok(PreviewOutput::Image {
                 width: img.width,
                 height: img.height,
@@ -720,7 +391,7 @@ pub fn preview_asset_impl(
         }
         Kind::Tilemap if !asset.relations.tiles.is_empty() => {
             let img =
-                render_tilemap(&asset_map, &charmaps, rom, entry_id).map_err(|e| e.to_string())?;
+                render_tilemap(asset_map, charmaps, rom, entry_id).map_err(|e| e.to_string())?;
             Ok(PreviewOutput::Image {
                 width: img.width,
                 height: img.height,
@@ -729,7 +400,7 @@ pub fn preview_asset_impl(
         }
         Kind::SpriteTable if !asset.relations.tiles.is_empty() => {
             let img =
-                render_sprites(&asset_map, &charmaps, rom, entry_id).map_err(|e| e.to_string())?;
+                render_sprites(asset_map, charmaps, rom, entry_id).map_err(|e| e.to_string())?;
             Ok(PreviewOutput::Image {
                 width: img.width,
                 height: img.height,
@@ -738,8 +409,8 @@ pub fn preview_asset_impl(
         }
         Kind::Palette => {
             let set =
-                palette_colors(&asset_map, &charmaps, rom, &[entry_id]).map_err(|e| e.to_string())?;
-            let img = render_palette_swatch(&set)?;
+                palette_colors(asset_map, charmaps, rom, &[entry_id]).map_err(|e| e.to_string())?;
+            let img = render_palette_swatch(&set).map_err(|e| e.to_string())?;
             Ok(PreviewOutput::Image {
                 width: img.width,
                 height: img.height,
@@ -747,15 +418,16 @@ pub fn preview_asset_impl(
             })
         }
         Kind::Font => {
-            let img = render_font_preview(
-                &asset_map,
-                &charmaps,
+            let img = render_font_with_options(
+                asset_map,
+                charmaps,
                 rom,
                 asset,
                 &stored.decoded,
                 palette_override,
                 tiles_per_row,
-            )?;
+            )
+            .map_err(|e| e.to_string())?;
             Ok(PreviewOutput::Image {
                 width: img.width,
                 height: img.height,
@@ -789,8 +461,7 @@ pub fn replace_asset_and_diff_impl(
         id: entry_id.to_owned(),
         input: ReplaceInput::Bytes(new_bytes.to_vec()),
     };
-    let outcome =
-        replace(&asset_map, &charmaps, rom, &replacement).map_err(|e| e.to_string())?;
+    let outcome = replace(asset_map, charmaps, rom, &replacement).map_err(|e| e.to_string())?;
     let ips_patch = ws_patch::create(rom, &outcome.rom).map_err(|e| e.to_string())?;
     Ok(ReplaceDiffOutput {
         patched_rom: outcome.rom,
@@ -807,7 +478,7 @@ pub fn apply_ips_impl(rom: &[u8], ips: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// Pure-Rust core implementation of [`list_save_defs`].
-pub fn list_save_defs_impl() -> String {
+pub fn list_save_defs_impl() -> Result<String, String> {
     let summaries = ws_saves::format_summaries();
     let items: Vec<Value> = summaries
         .iter()
@@ -839,7 +510,7 @@ pub fn list_save_defs_impl() -> String {
             })
         })
         .collect();
-    serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_owned())
+    serde_json::to_string(&items).map_err(|e| e.to_string())
 }
 
 fn select_save_format(
@@ -1207,8 +878,8 @@ pub fn apply_ips(rom: &[u8], ips: &[u8]) -> Result<Vec<u8>, JsValue> {
 
 /// Return a JSON array describing all bundled WonderSwan save definitions.
 #[wasm_bindgen]
-pub fn list_save_defs() -> String {
-    list_save_defs_impl()
+pub fn list_save_defs() -> Result<String, JsValue> {
+    list_save_defs_impl().map_err(|e| JsValue::from_str(&e))
 }
 
 /// Inspect a WonderSwan save image (auto-detecting its definition when
@@ -1613,7 +1284,7 @@ mod tests {
 
         // Round 2 DPCM 6-bit WAV preview
         let dpcm6_pcm: Vec<u8> = (0..32)
-            .map(|i| (128i32 + ((i as i32 % 12) - 6) * 2) as u8)
+            .map(|i| (128i32 + ((i % 12) - 6) * 2) as u8)
             .collect();
         let dpcm6_enc = ws_compress::dpcm_6bit::encode(&dpcm6_pcm).unwrap();
         let mut rom4 = vec![0u8; 64];
@@ -1653,7 +1324,8 @@ mod tests {
 
     #[test]
     fn list_save_defs_contains_all_bundled_definitions() {
-        let defs: Value = serde_json::from_str(&list_save_defs_impl()).expect("json");
+        let defs: Value =
+            serde_json::from_str(&list_save_defs_impl().expect("list_save_defs")).expect("json");
         let arr = defs.as_array().expect("array");
         assert_eq!(arr.len(), 142);
         assert!(arr.iter().all(|d| {

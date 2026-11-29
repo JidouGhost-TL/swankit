@@ -207,7 +207,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             value: 0,
         });
     }
-    let mode = if src.len() % 32 == 0 { 0x01 } else { 0x00 };
+    let mode = if src.len().is_multiple_of(32) { 0x01 } else { 0x00 };
     encode_with_mode(src, mode)
 }
 
@@ -215,7 +215,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
 pub fn encode_with_mode(src: &[u8], mode: u8) -> Result<Vec<u8>> {
     input_size(src)?;
     let (tile_sz, mask_bytes, _) = geometry(mode)?;
-    if src.is_empty() || src.len() % tile_sz != 0 {
+    if src.is_empty() || !src.len().is_multiple_of(tile_sz) {
         return Err(Error::InvalidField {
             what: "tile-xor-pack input length must be a nonzero multiple of tile size",
             value: src.len() as u64,

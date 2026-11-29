@@ -74,7 +74,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 /// Deterministic encoder for 7-bit literal/back-reference 4bpp tile LZ streams.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     input_size(src)?;
-    if src.is_empty() || src.len() % 32 != 0 {
+    if src.is_empty() || !src.len().is_multiple_of(32) {
         return Err(Error::InvalidField {
             what: "lz-tile-7b payload must be a positive multiple of 32 bytes",
             value: src.len() as u64,
