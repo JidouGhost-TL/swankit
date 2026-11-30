@@ -5,6 +5,14 @@
 use crate::{copy_match, grow, DecodeOutcome, MAX_DECODED};
 use formatkit_core::{Reader, Result};
 
+/// Read the 3-byte stream header (`mode`, `u16` little-endian output count)
+/// and return the declared decoded size in bytes.
+pub fn decoded_size(src: &[u8]) -> Result<usize> {
+    let mut reader = Reader::new(src);
+    let _mode = reader.u8()?;
+    Ok(usize::from(reader.u16_le()?))
+}
+
 /// Decode a mode-prefixed stream within an explicit output budget.
 ///
 /// The stream begins with a mode byte and a little-endian 16-bit output count.

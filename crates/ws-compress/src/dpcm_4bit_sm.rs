@@ -26,22 +26,7 @@ pub const DEFAULT_INIT: u8 = 0x80;
 
 /// Decode playback sample rate from the 2-byte header, if valid.
 pub fn header_sample_rate(src: &[u8]) -> Option<u32> {
-    let &b0 = src.first()?;
-    if (b0 >> 4) != 1 {
-        return None;
-    }
-    Some(rate_from_code(b0 & 0x0f))
-}
-
-#[inline]
-fn rate_from_code(code: u8) -> u32 {
-    match code {
-        1 => 12_000,
-        2 => 6_000,
-        3 => 4_000,
-        4 => 3_000,
-        _ => 6_000,
-    }
+    crate::audio_header_sample_rate(src, 1)
 }
 
 /// Decode a carrier-bounded 4-bit sign-magnitude DPCM audio stream.

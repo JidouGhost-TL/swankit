@@ -219,21 +219,12 @@ pub fn is_audio_codec(codec: Codec) -> bool {
 }
 
 /// Infer a codec's playback sample rate from the raw ROM bytes at `offset`.
-///
-/// Uses a bounded slice of `rom[offset..]` (1 byte for `Wave4bitPacked`,
-/// up to 2 bytes for `Dpcm4bitSm`) so 1-byte streams at EOF still resolve.
 pub fn codec_audio_sample_rate(codec: Codec, rom: &[u8], offset: usize) -> Option<u32> {
     let tail = rom.get(offset..)?;
     match codec {
         Codec::Dpcm4bitNibble => Some(ws_compress::dpcm_4bit_nibble::DEFAULT_SAMPLE_RATE),
-        Codec::Dpcm4bitSm => {
-            let header = tail.get(..tail.len().min(2))?;
-            ws_compress::dpcm_4bit_sm::header_sample_rate(header)
-        }
-        Codec::Wave4bitPacked => {
-            let byte = tail.get(..1)?;
-            ws_compress::wave_4bit_packed::header_sample_rate(byte)
-        }
+        Codec::Dpcm4bitSm => ws_compress::dpcm_4bit_sm::header_sample_rate(tail),
+        Codec::Wave4bitPacked => ws_compress::wave_4bit_packed::header_sample_rate(tail),
         _ => None,
     }
 }
@@ -343,6 +334,16 @@ pub(crate) fn extract_one(
     files: &mut Vec<(String, ExtractedFile)>,
 ) -> Result<Value> {
     let stored = decode_asset(map, charmaps, rom, &asset.id)?;
+    let stored_offset = stored.offset;
+    let stored_length = stored.length;
+    let decoded_length = stored.decoded.len();
+    let decoded_sha256 = sha256_hex(&stored.decoded);
+    let mut decoded_bytes = Some(stored.decoded);
+    let emit_decoded_bin = asset.codec != Codec::Raw
+        && matches!(
+            asset.kind,
+            Kind::Tiles | Kind::Tilemap | Kind::Palette | Kind::Font
+        );
     let id = &asset.id;
     let mut names = Vec::new();
     let mut add = |name: String, file: ExtractedFile, files: &mut Vec<_>| {
@@ -359,11 +360,12 @@ pub(crate) fn extract_one(
         Kind::Tilemap if asset.relations.tiles.is_empty() => {
             // No tile relation declared: the words are extracted, not rendered.
             extra = json!({"rendered": false, "reason": "no tiles relation"});
-            add(
-                format!("{id}.bin"),
-                ExtractedFile::Bytes(stored.decoded.clone()),
-                files,
-            );
+            let bytes = if emit_decoded_bin {
+                decoded_bytes.as_ref().cloned().unwrap_or_default()
+            } else {
+                decoded_bytes.take().unwrap_or_default()
+            };
+            add(format!("{id}.bin"), ExtractedFile::Bytes(bytes), files);
         }
         Kind::Tilemap => add(
             format!("{id}.png"),
@@ -374,7 +376,7 @@ pub(crate) fn extract_one(
             extra = json!({"rendered": false, "reason": "no tiles relation"});
             add(
                 format!("{id}.bin"),
-                ExtractedFile::Bytes(stored.decoded.clone()),
+                ExtractedFile::Bytes(decoded_bytes.take().unwrap_or_default()),
                 files,
             );
         }
@@ -386,7 +388,7 @@ pub(crate) fn extract_one(
             );
             add(
                 format!("{id}.bin"),
-                ExtractedFile::Bytes(stored.decoded.clone()),
+                ExtractedFile::Bytes(decoded_bytes.take().unwrap_or_default()),
                 files,
             );
         }
@@ -404,7 +406,7 @@ pub(crate) fn extract_one(
             files,
         ),
         Kind::Text => {
-            let decoded = charmaps.decode(asset, &stored.decoded)?;
+            let decoded = charmaps.decode(asset, decoded_bytes.as_deref().unwrap_or(&[]))?;
             let mut codes = String::new();
             for t in &decoded.tokens {
                 codes.push_str(&format!(
@@ -436,11 +438,11 @@ pub(crate) fn extract_one(
                 let count = asset
                     .format
                     .count
-                    .map_or(Ok(stored.length / stride.max(1)), |c| c.usize())?;
+                    .map_or(Ok(stored_length / stride.max(1)), |c| c.usize())?;
                 for i in 0..count {
                     let at = i
                         .checked_mul(stride)
-                        .and_then(|o| stored.offset.checked_add(o))
+                        .and_then(|o| stored_offset.checked_add(o))
                         .and_then(|o| o.checked_add(inner))
                         .ok_or_else(|| malformed(format!("{id}: pointer table offset overflow")))?;
                     let value = read_reference(rom, at, enc)?;
@@ -457,43 +459,46 @@ pub(crate) fn extract_one(
             );
             add(
                 format!("{id}.bin"),
-                ExtractedFile::Bytes(stored.decoded.clone()),
+                ExtractedFile::Bytes(decoded_bytes.take().unwrap_or_default()),
                 files,
             );
         }
         Kind::Pcm => {
-            let (_rate, wav) =
-                extract_audio_wav(asset, rom, stored.offset, &stored.decoded, None, None)?;
+            let (_rate, wav) = extract_audio_wav(
+                asset,
+                rom,
+                stored_offset,
+                decoded_bytes.as_deref().unwrap_or(&[]),
+                None,
+                None,
+            )?;
             add(format!("{id}.wav"), ExtractedFile::Bytes(wav), files);
         }
         Kind::Music | Kind::SoundEffect | Kind::DataTable | Kind::Other => {
             add(
                 format!("{id}.bin"),
-                ExtractedFile::Bytes(stored.decoded.clone()),
+                ExtractedFile::Bytes(decoded_bytes.take().unwrap_or_default()),
                 files,
             );
         }
     }
-    if asset.codec != Codec::Raw
-        && matches!(
-            asset.kind,
-            Kind::Tiles | Kind::Tilemap | Kind::Palette | Kind::Font
-        )
-    {
-        add(
-            format!("{id}.decoded.bin"),
-            ExtractedFile::Bytes(stored.decoded.clone()),
-            files,
-        );
+    if emit_decoded_bin {
+        if let Some(bytes) = decoded_bytes.take() {
+            add(
+                format!("{id}.decoded.bin"),
+                ExtractedFile::Bytes(bytes),
+                files,
+            );
+        }
     }
     let refs = references_for(map, id)?;
     Ok(json!({
         "id": id,
         "kind": asset.kind.name(),
-        "offset": stored.offset,
-        "stored_length": stored.length,
-        "decoded_length": stored.decoded.len(),
-        "decoded_sha256": sha256_hex(&stored.decoded),
+        "offset": stored_offset,
+        "stored_length": stored_length,
+        "decoded_length": decoded_length,
+        "decoded_sha256": decoded_sha256,
         "codec": asset.codec,
         "confidence": asset.confidence,
         "references": refs.len(),

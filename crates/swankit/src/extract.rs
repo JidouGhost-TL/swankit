@@ -420,9 +420,7 @@ impl CodecDefinition {
             ),
             Codec::Flag16Distance11 => {
                 if let Some(size) = self.decoded_size {
-                    let mut header = Reader::new(source);
-                    header.u8()?;
-                    let declared = usize::from(header.u16_le()?);
+                    let declared = compress::flag16_distance11::decoded_size(source)?;
                     if size != declared {
                         return Err(bad("declared output size disagrees with codec header"));
                     }

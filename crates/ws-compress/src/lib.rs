@@ -60,6 +60,22 @@ pub const MAX_DECODED: usize = 0x10000;
 /// Maximum decoded size supported by streaming RLE and audio codecs (> 64 KiB).
 pub const MAX_STREAM_DECODED: usize = 4 * 1024 * 1024;
 
+/// Decode the playback sample rate from a tagged 4-bit audio stream header
+/// (`(expected_tag << 4) | rate_code`, where `1..=4` maps to 12/6/4/3 kHz).
+pub(crate) fn audio_header_sample_rate(src: &[u8], expected_tag: u8) -> Option<u32> {
+    let &b0 = src.first()?;
+    if (b0 >> 4) != expected_tag {
+        return None;
+    }
+    Some(match b0 & 0x0f {
+        1 => 12_000,
+        2 => 6_000,
+        3 => 4_000,
+        4 => 3_000,
+        _ => 6_000,
+    })
+}
+
 /// Check growth before allocating or copying an entire token.
 fn grow(out: &[u8], count: usize, limit: usize) -> Result<()> {
     let requested = out.len().checked_add(count).ok_or(Error::ResourceLimit {

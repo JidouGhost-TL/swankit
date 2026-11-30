@@ -1,0 +1,840 @@
+//! Exhaustive 45-codec round-trip and adversarial edge-case test suite.
+//!
+//! Covers every codec in `ws_compress::catalog::FORMATS` (45/45):
+//! - Empty (`&[]`), 1-byte, 2-byte, and odd-length inputs
+//! - All-`0x00` (512 B) and all-`0xFF` (512 B)
+//! - Alternating pattern (512 B) and deterministic PRNG (4 KiB)
+//! - Truncated encoded streams at every prefix `0..min(encoded.len(), 64)` (0 panics)
+//! - Max-output cap enforcement (`max_output = 8` on a 512 B stream must return `Err`)
+
+use formatkit_core::Result;
+use ws_compress::{
+    byte_lzss_ring8, catalog, counted_word_lz, dict16_rle, dpcm_4bit_nibble, dpcm_4bit_sm,
+    dpcm_6bit, flag16_distance11, huffman_static, lz44, lz_bits_16, lz_command16_lsb, lz_rle_7f,
+    lz_rle_pat, lz_tile_7b, lz_u8_zero, lz_word16_msb, lz_word_counted, lzs2, lzss_11_5,
+    lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext, lzss_bandai_g, lzss_be_units,
+    lzss_msb_distance12, lzss_token_be, lzss_u16_zero, mask16_fill, nibble_lzss_ring8, okumura,
+    planar_rle, rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b,
+    strided_rle, tile_xor_pack, tilemap_2bit, wave_4bit_packed, word_rle_00, word_rle_flag,
+    zero_rle16, BitOrder, DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
+};
+
+fn prng_bytes(len: usize, mut state: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(len);
+    for _ in 0..len {
+        // xorshift64*
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        let val = state.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        out.push((val >> 56) as u8);
+    }
+    out
+}
+
+fn alternating_bytes(len: usize) -> Vec<u8> {
+    (0..len)
+        .map(|i| if i % 2 == 0 { 0xAA } else { 0x55 })
+        .collect()
+}
+
+fn adversarial_payloads() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("empty", vec![]),
+        ("1-byte", vec![0x42]),
+        ("2-byte", vec![0x12, 0x34]),
+        ("odd-7", vec![0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD]),
+        ("all-0x00-512", vec![0x00; 512]),
+        ("all-0xFF-512", vec![0xFF; 512]),
+        ("alternating-512", alternating_bytes(512)),
+        ("prng-4k", prng_bytes(4096, 0xCAFE_BABE_1234_5678)),
+    ]
+}
+
+fn check_truncation_no_panic<F>(name: &str, encoded: &[u8], mut decode_fn: F)
+where
+    F: FnMut(&[u8], usize) -> Result<DecodeOutcome>,
+{
+    let cap = encoded.len().min(64);
+    for prefix in 0..cap {
+        let _ = decode_fn(&encoded[..prefix], MAX_DECODED);
+    }
+    // Also verify empty input never panics even if encoded was empty.
+    let _ = decode_fn(&[], MAX_DECODED);
+    let _ = name;
+}
+
+fn check_max_output_cap<F>(name: &str, encoded_512: &[u8], mut decode_fn: F)
+where
+    F: FnMut(&[u8], usize) -> Result<DecodeOutcome>,
+{
+    let res = decode_fn(encoded_512, 8);
+    assert!(
+        res.is_err(),
+        "{name}: expected Err when max_output=8 on 512 B stream, got Ok({} bytes)",
+        res.map(|d| d.bytes.len()).unwrap_or(0)
+    );
+}
+
+/// Test a lossless self-framing codec with `encode(&[u8]) -> Result<Vec<u8>>`
+/// and `decode(&[u8], usize) -> Result<DecodeOutcome>`.
+fn run_standard_codec<E, D>(name: &str, encode: E, decode: D, max_limit: usize)
+where
+    E: Fn(&[u8]) -> Result<Vec<u8>>,
+    D: Fn(&[u8], usize) -> Result<DecodeOutcome>,
+{
+    let mut encoded_512 = None;
+    for (label, payload) in adversarial_payloads() {
+        match encode(&payload) {
+            Ok(enc) => {
+                let dec = decode(&enc, max_limit).unwrap_or_else(|e| {
+                    panic!("{name} [{label}]: decode failed after encode: {e:?}")
+                });
+                assert_eq!(
+                    dec.bytes, payload,
+                    "{name} [{label}]: round-trip mismatch"
+                );
+                if label == "alternating-512" {
+                    encoded_512 = Some(enc);
+                } else {
+                    check_truncation_no_panic(name, &enc, &decode);
+                }
+            }
+            Err(_) => {
+                // Alignment-restricted codecs (e.g. even/word/tile-aligned) may cleanly
+                // reject odd or non-aligned inputs, but must never reject 512 B / 4 KiB.
+                assert!(
+                    payload.len() < 512,
+                    "{name} [{label}]: unexpectedly rejected {}-byte payload",
+                    payload.len()
+                );
+            }
+        }
+    }
+    let enc_512 = encoded_512.unwrap_or_else(|| panic!("{name}: missing 512 B encoded stream"));
+    check_truncation_no_panic(name, &enc_512, &decode);
+    check_max_output_cap(name, &enc_512, &decode);
+}
+
+/// Build a valid 16-symbol static Huffman tree for symbols `0x00, 0x11, ..., 0xFF`.
+fn build_huffman_16_tree() -> Vec<u8> {
+    // Recursive builder for a balanced binary tree over `symbols`.
+    fn emit(symbols: &[u8], out: &mut Vec<u8>) {
+        if symbols.len() == 1 {
+            out.push(0);
+            out.push(symbols[0]);
+            return;
+        }
+        let mid = symbols.len() / 2;
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        emit(&symbols[..mid], &mut left);
+        emit(&symbols[mid..], &mut right);
+
+        let left_is_leaf = mid == 1;
+        let right_is_leaf = symbols.len() - mid == 1;
+        match (left_is_leaf, right_is_leaf) {
+            (true, true) => {
+                out.extend_from_slice(&left);
+                out.extend_from_slice(&right);
+            }
+            (true, false) => {
+                // Left is leaf (2 bytes), right is internal (1 byte offset = 1 to right subtree)
+                out.extend_from_slice(&left);
+                out.push(1);
+                out.extend_from_slice(&right);
+            }
+            (false, true) => {
+                // Left is internal (1 byte offset = 3 past left-offset + right-leaf), right is leaf (2 bytes)
+                out.push(3);
+                out.extend_from_slice(&right);
+                out.extend_from_slice(&left);
+            }
+            (false, false) => {
+                // Left offset byte at 0 -> jumps +2 to left subtree
+                // Right offset byte at 1 -> jumps +(1 + left.len()) to right subtree
+                out.push(2);
+                let right_rel = u8::try_from(1 + left.len()).expect("subtree fits in u8");
+                out.push(right_rel);
+                out.extend_from_slice(&left);
+                out.extend_from_slice(&right);
+            }
+        }
+    }
+    let symbols: Vec<u8> = (0u8..16).map(|i| (i << 4) | i).collect();
+    let mut tree = Vec::new();
+    emit(&symbols, &mut tree);
+    tree
+}
+
+/// Synthetic literal encoders for the 7 decode-only codecs so they get the same
+/// exhaustive input, truncation, and max_output cap coverage.
+fn encode_flag16_distance11_literal(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(3 + data.len() + (data.len() / 16 + 1) * 2);
+    out.push(1); // compressed mode (tests flag-word path too)
+    out.extend_from_slice(&(data.len() as u16).to_le_bytes());
+    for chunk in data.chunks(16) {
+        out.extend_from_slice(&0u16.to_le_bytes()); // all 16 bits zero = literals
+        out.extend_from_slice(chunk);
+    }
+    out
+}
+
+fn encode_lz_command16_lsb_literal(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2 + data.len() + data.len() / 8 + 1);
+    out.extend_from_slice(&(data.len() as u16).to_be_bytes());
+    for chunk in data.chunks(8) {
+        out.push(0); // 8 zero flag bits = 8 literal commands
+        out.extend_from_slice(chunk);
+    }
+    out
+}
+
+fn encode_lzss_msb_distance12_literal(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + data.len() / 8 + 1);
+    for chunk in data.chunks(8) {
+        out.push(0); // 0 = literal
+        out.extend_from_slice(chunk);
+    }
+    out
+}
+
+fn encode_lzs2_literal(data: &[u8]) -> Vec<u8> {
+    let tokens = encode_lzss_msb_distance12_literal(data);
+    let mut out = vec![0u8; 16];
+    out[..4].copy_from_slice(b"LZS2");
+    out[4..6].copy_from_slice(&(data.len() as u16).to_le_bytes());
+    out[8..10].copy_from_slice(&(tokens.len() as u16).to_le_bytes());
+    out.extend_from_slice(&tokens);
+    out
+}
+
+fn encode_lzss_12_ext_literal(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + data.len() / 8 + 1);
+    for chunk in data.chunks(8) {
+        out.push(0); // 0 = literal
+        out.extend_from_slice(chunk);
+    }
+    out
+}
+
+fn encode_lzss_be_units_literal(data: &[u8]) -> Vec<u8> {
+    assert!(data.len().is_multiple_of(16) && !data.is_empty());
+    let units = (data.len() / 16) as u16;
+    let mut out = Vec::with_capacity(2 + data.len() + data.len() / 8);
+    out.extend_from_slice(&units.to_be_bytes());
+    for chunk in data.chunks(8) {
+        out.push(0xFF); // 1 = literal
+        out.extend_from_slice(chunk);
+    }
+    out
+}
+
+fn encode_mask16_fill_literal(data: &[u8]) -> Vec<u8> {
+    assert!(data.len().is_multiple_of(16) && !data.is_empty());
+    let groups = u8::try_from(data.len() / 16).expect("<= 255 groups");
+    let mut out = Vec::with_capacity(1 + groups as usize * 19);
+    out.push(groups);
+    for chunk in data.chunks_exact(16) {
+        out.push(0x00); // fill byte
+        out.extend_from_slice(&0u16.to_le_bytes()); // all clear = all literals
+        out.extend_from_slice(chunk);
+    }
+    out
+}
+
+#[test]
+fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
+    let mut tested: Vec<&'static str> = Vec::new();
+
+    // --- Group 1: Standard lossless self-framing codecs (24 codecs) ---
+    type EncodeFn = fn(&[u8]) -> Result<Vec<u8>>;
+    type DecodeFn = fn(&[u8], usize) -> Result<DecodeOutcome>;
+    let standard_codecs: Vec<(&'static str, EncodeFn, DecodeFn, usize)> = vec![
+        ("ws-byte-lzss-ring8", byte_lzss_ring8::encode, byte_lzss_ring8::decode, MAX_DECODED),
+        ("ws-counted-word-lz", counted_word_lz::encode, counted_word_lz::decode, MAX_DECODED),
+        ("ws-dict16-rle", dict16_rle::encode, dict16_rle::decode, MAX_DECODED),
+        ("ws-lz-bits-16", lz_bits_16::encode, lz_bits_16::decode, MAX_DECODED),
+        ("ws-lz-rle-7f", lz_rle_7f::encode, lz_rle_7f::decode, MAX_DECODED),
+        ("ws-lz-tile-7b", lz_tile_7b::encode, lz_tile_7b::decode, MAX_DECODED),
+        ("ws-lz-u8-zero", lz_u8_zero::encode, lz_u8_zero::decode, MAX_DECODED),
+        ("ws-lz-word16-msb", lz_word16_msb::encode, lz_word16_msb::decode, MAX_DECODED),
+        ("ws-lz-word-counted", lz_word_counted::encode, lz_word_counted::decode, MAX_DECODED),
+        ("ws-lzss-11-5", lzss_11_5::encode, lzss_11_5::decode, MAX_DECODED),
+        ("ws-lzss-11-5-direct", lzss_11_5_direct::encode, lzss_11_5_direct::decode, MAX_DECODED),
+        ("ws-lzss-12-4-msb", lzss_12_4_msb::encode, lzss_12_4_msb::decode, MAX_DECODED),
+        ("ws-lzss-bandai-g", lzss_bandai_g::encode, lzss_bandai_g::decode, MAX_DECODED),
+        ("ws-lzss-token-be", lzss_token_be::encode, lzss_token_be::decode, MAX_DECODED),
+        ("ws-lzss-u16-zero", lzss_u16_zero::encode, lzss_u16_zero::decode, MAX_DECODED),
+        ("ws-nibble-lzss-ring8", nibble_lzss_ring8::encode, nibble_lzss_ring8::decode, MAX_DECODED),
+        ("ws-rle16-bit15", rle16_bit15::encode, rle16_bit15::decode, MAX_STREAM_DECODED),
+        ("ws-rle-77ee", rle_77ee::encode, rle_77ee::decode, MAX_STREAM_DECODED),
+        ("ws-rle-lz4-cmd", rle_lz4_cmd::encode, rle_lz4_cmd::decode, MAX_STREAM_DECODED),
+        ("ws-rle-pcm-00", rle_pcm_00::encode, rle_pcm_00::decode, MAX_STREAM_DECODED),
+        ("ws-rle-word-7b", rle_word_7b::encode, rle_word_7b::decode, MAX_STREAM_DECODED),
+        ("ws-tile-xor-pack", tile_xor_pack::encode, tile_xor_pack::decode, MAX_DECODED),
+        ("ws-word-rle-flag", word_rle_flag::encode, word_rle_flag::decode, MAX_DECODED),
+        ("ws-zero-rle16", zero_rle16::encode, zero_rle16::decode, MAX_STREAM_DECODED),
+    ];
+    for (name, enc, dec, limit) in standard_codecs {
+        run_standard_codec(name, enc, dec, limit);
+        tested.push(name);
+    }
+
+    // --- Group 2: Lossless codecs with extra encode/decode parameters (10 codecs) ---
+
+    // 25. ws-lz44 (decode takes Option<usize>)
+    {
+        let name = "ws-lz44";
+        run_standard_codec(
+            name,
+            lz44::encode,
+            |s, m| lz44::decode(s, None, m),
+            MAX_DECODED,
+        );
+        tested.push(name);
+    }
+
+    // 26. ws-word-rle-00 (decode takes Option<usize>)
+    {
+        let name = "ws-word-rle-00";
+        run_standard_codec(
+            name,
+            word_rle_00::encode,
+            |s, m| word_rle_00::decode(s, None, m),
+            MAX_STREAM_DECODED,
+        );
+        tested.push(name);
+    }
+
+    // 27. ws-lzss-12 (decode takes decoded_size)
+    {
+        let name = "ws-lzss-12";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            let enc = lzss_12::encode(&payload).unwrap();
+            let dec = lzss_12::decode(&enc, payload.len(), MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, |s, m| lzss_12::decode(s, payload.len(), m));
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), |s, m| lzss_12::decode(s, 512, m));
+        tested.push(name);
+    }
+
+    // 28. ws-lz-rle-pat (decode takes decoded_size)
+    {
+        let name = "ws-lz-rle-pat";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            let enc = lz_rle_pat::encode(&payload).unwrap();
+            let dec = lz_rle_pat::decode(&enc, payload.len(), MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, |s, m| lz_rle_pat::decode(s, payload.len(), m));
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), |s, m| lz_rle_pat::decode(s, 512, m));
+        tested.push(name);
+    }
+
+    // 29. ws-okumura-lzss (encode/decode take BitOrder, fill, decoded_size)
+    {
+        let name = "ws-okumura-lzss";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            let enc = okumura::encode(&payload, BitOrder::LsbFirst, 0x00);
+            let dec = okumura::decode(&enc, payload.len(), BitOrder::LsbFirst, 0x00, MAX_DECODED)
+                .unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, |s, m| {
+                okumura::decode(s, payload.len(), BitOrder::LsbFirst, 0x00, m)
+            });
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), |s, m| {
+            okumura::decode(s, 512, BitOrder::LsbFirst, 0x00, m)
+        });
+        tested.push(name);
+    }
+
+    // 30. ws-planar-rle (tile-structured: width_tiles * height_tiles * bpp * 8 bytes)
+    {
+        let name = "ws-planar-rle";
+        // 16 tiles at 4bpp = 512 B; 128 tiles at 4bpp = 4096 B
+        let cases: Vec<(&str, u8, u8, u8, Vec<u8>)> = vec![
+            ("all-0x00-512", 4, 4, 4, vec![0x00; 512]),
+            ("all-0xFF-512", 4, 4, 4, vec![0xFF; 512]),
+            ("alternating-512", 4, 4, 4, alternating_bytes(512)),
+            ("prng-4k", 16, 8, 4, prng_bytes(4096, 0x1111_2222_3333_4444)),
+        ];
+        let mut enc_512 = None;
+        for (label, w, h, bpp, payload) in cases {
+            let enc = planar_rle::encode(&payload, 0, w, h, bpp).unwrap();
+            let dec = planar_rle::decode(&enc, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, planar_rle::decode);
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        // Edge inputs must not panic
+        for bad in [&[][..], &[0x42], &[0x12, 0x34], &[1, 2, 3, 4, 5, 6, 7]] {
+            let _ = planar_rle::encode(bad, 0, 1, 1, 4);
+            let _ = planar_rle::decode(bad, MAX_DECODED);
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), planar_rle::decode);
+        tested.push(name);
+    }
+
+    // 31. ws-rle2-double-byte (planes = 1..=4)
+    {
+        let name = "ws-rle2-double-byte";
+        run_standard_codec(
+            name,
+            |p| rle2_double_byte::encode(p, 1),
+            |s, m| rle2_double_byte::decode(s, 1, m),
+            MAX_DECODED,
+        );
+        // Also test 2-plane mode on 512 B
+        let alt = alternating_bytes(512);
+        let enc2 = rle2_double_byte::encode(&alt, 2).unwrap();
+        assert_eq!(rle2_double_byte::decode(&enc2, 2, MAX_DECODED).unwrap().bytes, alt);
+        check_truncation_no_panic(name, &enc2, |s, m| rle2_double_byte::decode(s, 2, m));
+        check_max_output_cap(name, &enc2, |s, m| rle2_double_byte::decode(s, 2, m));
+        tested.push(name);
+    }
+
+    // 32. ws-strided-rle (planes = 4)
+    {
+        let name = "ws-strided-rle";
+        run_standard_codec(
+            name,
+            |p| strided_rle::encode(p, 4),
+            |s, m| strided_rle::decode(s, 4, m),
+            MAX_DECODED,
+        );
+        tested.push(name);
+    }
+
+    // 33. ws-tilemap-2bit (16x16 = 256 words = 512 B; 64x32 = 2048 words = 4096 B)
+    {
+        let name = "ws-tilemap-2bit";
+        let map_512 = |mut data: Vec<u8>| {
+            // tilemap-2bit stores 10-bit tile indices + flags (mask to valid u16 entries)
+            for pair in data.chunks_exact_mut(2) {
+                let w = u16::from_le_bytes([pair[0], pair[1]]) & 0x03FF;
+                let le = w.to_le_bytes();
+                pair[0] = le[0];
+                pair[1] = le[1];
+            }
+            data
+        };
+        let cases: Vec<(&str, u8, u8, Vec<u8>)> = vec![
+            ("all-0x00-512", 16, 16, vec![0x00; 512]),
+            ("all-0xFF-512", 16, 16, map_512(vec![0xFF; 512])),
+            ("alternating-512", 16, 16, map_512(alternating_bytes(512))),
+            ("prng-4k", 64, 32, map_512(prng_bytes(4096, 0xABCD_EF01_2345_6789))),
+        ];
+        let mut enc_512 = None;
+        for (label, w, h, payload) in cases {
+            let enc = tilemap_2bit::encode(w, h, &payload).unwrap();
+            let dec = tilemap_2bit::decode(&enc, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, tilemap_2bit::decode);
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        for bad in [&[][..], &[0x42], &[0x12, 0x34], &[1, 2, 3, 4, 5, 6, 7]] {
+            let _ = tilemap_2bit::encode(1, 1, bad);
+            let _ = tilemap_2bit::decode(bad, MAX_DECODED);
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), tilemap_2bit::decode);
+        tested.push(name);
+    }
+
+    // 34. ws-huffman-static (external 16-symbol tree)
+    {
+        let name = "ws-huffman-static";
+        let tree = build_huffman_16_tree();
+        let quantize = |v: Vec<u8>| -> Vec<u8> {
+            v.into_iter()
+                .map(|b| {
+                    let n = b & 0x0F;
+                    (n << 4) | n
+                })
+                .collect()
+        };
+        let mut enc_512 = None;
+        for (label, raw) in adversarial_payloads() {
+            let payload = quantize(raw);
+            let enc = huffman_static::encode(&payload, &tree).unwrap();
+            let dec = huffman_static::decode(&enc, &tree, Some(payload.len()), MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, |s, m| {
+                huffman_static::decode(s, &tree, Some(payload.len()), m)
+            });
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        let enc_512 = enc_512.unwrap();
+        check_max_output_cap(name, &enc_512, |s, m| {
+            huffman_static::decode(s, &tree, Some(512), m)
+        });
+        check_max_output_cap(name, &enc_512, |s, m| {
+            huffman_static::decode(s, &tree, None, m)
+        });
+        tested.push(name);
+    }
+
+    // --- Group 3: Lossy / quantized audio codecs (4 codecs) ---
+
+    // 35. ws-dpcm-4bit-nibble
+    {
+        let name = "ws-dpcm-4bit-nibble";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            let enc = dpcm_4bit_nibble::encode(&payload).unwrap();
+            let dec = dpcm_4bit_nibble::decode(&enc, MAX_STREAM_DECODED).unwrap();
+            assert_eq!(dec.bytes.len(), payload.len(), "{name} [{label}]: length mismatch");
+            check_truncation_no_panic(name, &enc, dpcm_4bit_nibble::decode);
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), dpcm_4bit_nibble::decode);
+        tested.push(name);
+    }
+
+    // 36. ws-dpcm-4bit-sm (requires empty or odd sample count)
+    {
+        let name = "ws-dpcm-4bit-sm";
+        let mut enc_513 = None;
+        for (label, payload) in adversarial_payloads() {
+            match dpcm_4bit_sm::encode(&payload) {
+                Ok(enc) => {
+                    let dec = dpcm_4bit_sm::decode(&enc, MAX_STREAM_DECODED).unwrap();
+                    assert_eq!(dec.bytes.len(), payload.len(), "{name} [{label}]");
+                    check_truncation_no_panic(name, &enc, dpcm_4bit_sm::decode);
+                }
+                Err(_) => {
+                    // Must reject non-empty even sample counts cleanly
+                    assert!(!payload.is_empty() && payload.len() % 2 == 0);
+                }
+            }
+            if label == "alternating-512" {
+                let mut odd = payload;
+                odd.push(0xAA);
+                let enc = dpcm_4bit_sm::encode(&odd).unwrap();
+                let dec = dpcm_4bit_sm::decode(&enc, MAX_STREAM_DECODED).unwrap();
+                assert_eq!(dec.bytes.len(), odd.len());
+                check_truncation_no_panic(name, &enc, dpcm_4bit_sm::decode);
+                enc_513 = Some(enc);
+            }
+        }
+        // Also test 4097 B PRNG
+        let prng_odd = prng_bytes(4097, 0x5555_6666_7777_8888);
+        let enc_4k = dpcm_4bit_sm::encode(&prng_odd).unwrap();
+        assert_eq!(
+            dpcm_4bit_sm::decode(&enc_4k, MAX_STREAM_DECODED)
+                .unwrap()
+                .bytes
+                .len(),
+            4097
+        );
+        check_max_output_cap(name, &enc_513.unwrap(), dpcm_4bit_sm::decode);
+        tested.push(name);
+    }
+
+    // 37. ws-dpcm-6bit (6 bits/sample packed into bytes -> sample count % 4 != 3)
+    {
+        let name = "ws-dpcm-6bit";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            match dpcm_6bit::encode(&payload) {
+                Ok(enc) => {
+                    let dec = dpcm_6bit::decode(&enc, MAX_STREAM_DECODED).unwrap();
+                    assert_eq!(dec.bytes.len(), payload.len(), "{name} [{label}]: length mismatch");
+                    check_truncation_no_panic(name, &enc, dpcm_6bit::decode);
+                    if label == "alternating-512" {
+                        enc_512 = Some(enc);
+                    }
+                }
+                Err(_) => {
+                    assert_eq!(payload.len() % 4, 3, "{name} [{label}]: unexpected error");
+                }
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), dpcm_6bit::decode);
+        tested.push(name);
+    }
+
+    // 38. ws-wave-4bit-packed (4-bit quantized, requires even sample count)
+    {
+        let name = "ws-wave-4bit-packed";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            match wave_4bit_packed::encode(&payload) {
+                Ok(enc) => {
+                    let dec = wave_4bit_packed::decode(&enc, MAX_STREAM_DECODED).unwrap();
+                    let expected: Vec<u8> = payload.iter().map(|b| b & 0xF0).collect();
+                    assert_eq!(dec.bytes, expected, "{name} [{label}]");
+                    check_truncation_no_panic(name, &enc, wave_4bit_packed::decode);
+                    if label == "alternating-512" {
+                        enc_512 = Some(enc);
+                    }
+                }
+                Err(_) => {
+                    assert!(payload.len() % 2 == 1);
+                }
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), wave_4bit_packed::decode);
+        tested.push(name);
+    }
+
+    // --- Group 4: Decode-only codecs with synthetic literal streams (7 codecs) ---
+
+    // 39. ws-flag16-distance11
+    {
+        let name = "ws-flag16-distance11";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            let enc = encode_flag16_distance11_literal(&payload);
+            assert_eq!(flag16_distance11::decoded_size(&enc).unwrap(), payload.len());
+            let dec = flag16_distance11::decode(&enc, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, flag16_distance11::decode);
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), flag16_distance11::decode);
+        tested.push(name);
+    }
+
+    // 40. ws-lz-command16-lsb
+    {
+        let name = "ws-lz-command16-lsb";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            let enc = encode_lz_command16_lsb_literal(&payload);
+            let dec = lz_command16_lsb::decode(&enc, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, lz_command16_lsb::decode);
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), lz_command16_lsb::decode);
+        tested.push(name);
+    }
+
+    // 41. ws-lzs2
+    {
+        let name = "ws-lzs2";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            let enc = encode_lzs2_literal(&payload);
+            let dec = lzs2::decode(&enc, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, lzs2::decode);
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), lzs2::decode);
+        tested.push(name);
+    }
+
+    // 42. ws-lzss-12-ext
+    {
+        let name = "ws-lzss-12-ext";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            let enc = encode_lzss_12_ext_literal(&payload);
+            let dec = lzss_12_ext::decode(&enc, payload.len(), MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, |s, m| {
+                lzss_12_ext::decode(s, payload.len(), m)
+            });
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), |s, m| lzss_12_ext::decode(s, 512, m));
+        tested.push(name);
+    }
+
+    // 43. ws-lzss-be-units
+    {
+        let name = "ws-lzss-be-units";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            if payload.is_empty() || !payload.len().is_multiple_of(16) {
+                let _ = lzss_be_units::decode(&payload, 16, 16, MAX_DECODED);
+                continue;
+            }
+            let enc = encode_lzss_be_units_literal(&payload);
+            let dec = lzss_be_units::decode(&enc, 16, 16, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, |s, m| lzss_be_units::decode(s, 16, 16, m));
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), |s, m| {
+            lzss_be_units::decode(s, 16, 16, m)
+        });
+        tested.push(name);
+    }
+
+    // 44. ws-lzss-msb-distance12
+    {
+        let name = "ws-lzss-msb-distance12";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            let enc = encode_lzss_msb_distance12_literal(&payload);
+            let dec = lzss_msb_distance12::decode(&enc, payload.len(), MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, |s, m| {
+                lzss_msb_distance12::decode(s, payload.len(), m)
+            });
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), |s, m| {
+            lzss_msb_distance12::decode(s, 512, m)
+        });
+        tested.push(name);
+    }
+
+    // 45. ws-mask16-fill
+    {
+        let name = "ws-mask16-fill";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            if payload.is_empty() || !payload.len().is_multiple_of(16) || payload.len() > 255 * 16 {
+                let _ = mask16_fill::decode(&payload, MAX_DECODED);
+                continue;
+            }
+            let enc = encode_mask16_fill_literal(&payload);
+            assert_eq!(mask16_fill::decoded_size(&enc).unwrap(), payload.len());
+            let dec = mask16_fill::decode(&enc, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, mask16_fill::decode);
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        // 255 groups = 4080 B max for mask16-fill
+        let prng_max = prng_bytes(255 * 16, 0x9999_AAAA_BBBB_CCCC);
+        let enc_max = encode_mask16_fill_literal(&prng_max);
+        assert_eq!(mask16_fill::decode(&enc_max, MAX_DECODED).unwrap().bytes, prng_max);
+        check_truncation_no_panic(name, &enc_max, mask16_fill::decode);
+        check_max_output_cap(name, &enc_512.unwrap(), mask16_fill::decode);
+        tested.push(name);
+    }
+
+    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (45/45).
+    let mut catalog_ids: Vec<&str> = catalog::FORMATS.iter().map(|f| f.id.as_str()).collect();
+    catalog_ids.sort_unstable();
+    let mut tested_sorted: Vec<&str> = tested.clone();
+    tested_sorted.sort_unstable();
+    tested_sorted.dedup();
+    assert_eq!(
+        tested_sorted, catalog_ids,
+        "tested codec set must exactly match catalog::FORMATS (45/45)"
+    );
+    assert_eq!(tested_sorted.len(), 45);
+}
+
+#[test]
+fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_45_codecs() {
+    let tree = build_huffman_16_tree();
+    let lengths = [0usize, 1, 2, 3, 4, 7, 8, 15, 16, 17, 32, 64, 256];
+    let mut corpora: Vec<Vec<u8>> = Vec::new();
+    for &len in &lengths {
+        corpora.push(vec![0x00; len]);
+        corpora.push(vec![0xFF; len]);
+        corpora.push(alternating_bytes(len));
+        corpora.push(prng_bytes(len, 0xDEAD_BEEF_0000_0001u64.wrapping_add(len as u64)));
+    }
+
+    let check = |name: &str, src: &[u8], limit: usize, res: Result<DecodeOutcome>| {
+        if let Ok(out) = res {
+            assert!(
+                out.bytes.len() <= limit,
+                "{name}: decoded {} bytes exceeding max_output={limit} on len={}",
+                out.bytes.len(),
+                src.len()
+            );
+            assert!(
+                out.consumed <= src.len(),
+                "{name}: consumed {} bytes exceeding src.len()={}",
+                out.consumed,
+                src.len()
+            );
+        }
+    };
+
+    for src in &corpora {
+        for &limit in &[0usize, 8, 512] {
+            check("ws-byte-lzss-ring8", src, limit, byte_lzss_ring8::decode(src, limit));
+            check("ws-counted-word-lz", src, limit, counted_word_lz::decode(src, limit));
+            check("ws-dict16-rle", src, limit, dict16_rle::decode(src, limit));
+            check("ws-dpcm-4bit-nibble", src, limit, dpcm_4bit_nibble::decode(src, limit));
+            check("ws-dpcm-4bit-sm", src, limit, dpcm_4bit_sm::decode(src, limit));
+            check("ws-dpcm-6bit", src, limit, dpcm_6bit::decode(src, limit));
+            check("ws-flag16-distance11", src, limit, flag16_distance11::decode(src, limit));
+            check("ws-huffman-static", src, limit, huffman_static::decode(src, &tree, None, limit));
+            check("ws-huffman-static-sized", src, limit, huffman_static::decode(src, &tree, Some(limit.min(32)), limit));
+            check("ws-lz44", src, limit, lz44::decode(src, None, limit));
+            check("ws-lz-bits-16", src, limit, lz_bits_16::decode(src, limit));
+            check("ws-lz-command16-lsb", src, limit, lz_command16_lsb::decode(src, limit));
+            check("ws-lz-rle-7f", src, limit, lz_rle_7f::decode(src, limit));
+            check("ws-lz-rle-pat", src, limit, lz_rle_pat::decode(src, limit.min(32), limit));
+            check("ws-lz-tile-7b", src, limit, lz_tile_7b::decode(src, limit));
+            check("ws-lz-u8-zero", src, limit, lz_u8_zero::decode(src, limit));
+            check("ws-lz-word16-msb", src, limit, lz_word16_msb::decode(src, limit));
+            check("ws-lz-word-counted", src, limit, lz_word_counted::decode(src, limit));
+            check("ws-lzs2", src, limit, lzs2::decode(src, limit));
+            check("ws-lzss-11-5", src, limit, lzss_11_5::decode(src, limit));
+            check("ws-lzss-11-5-direct", src, limit, lzss_11_5_direct::decode(src, limit));
+            check("ws-lzss-12", src, limit, lzss_12::decode(src, limit.min(32), limit));
+            check("ws-lzss-12-4-msb", src, limit, lzss_12_4_msb::decode(src, limit));
+            check("ws-lzss-12-ext", src, limit, lzss_12_ext::decode(src, limit.min(32), limit));
+            check("ws-lzss-bandai-g", src, limit, lzss_bandai_g::decode(src, limit));
+            check("ws-lzss-bandai-g-2p", src, limit, lzss_bandai_g::decode_2plane(src, 0, limit));
+            check("ws-lzss-be-units", src, limit, lzss_be_units::decode(src, 16, 16, limit));
+            check("ws-lzss-msb-distance12", src, limit, lzss_msb_distance12::decode(src, limit.min(32), limit));
+            check("ws-lzss-token-be", src, limit, lzss_token_be::decode(src, limit));
+            check("ws-lzss-u16-zero", src, limit, lzss_u16_zero::decode(src, limit));
+            check("ws-mask16-fill", src, limit, mask16_fill::decode(src, limit));
+            check("ws-nibble-lzss-ring8", src, limit, nibble_lzss_ring8::decode(src, limit));
+            check("ws-okumura-lzss", src, limit, okumura::decode(src, limit.min(32), BitOrder::LsbFirst, 0, limit));
+            check("ws-planar-rle", src, limit, planar_rle::decode(src, limit));
+            check("ws-rle16-bit15", src, limit, rle16_bit15::decode(src, limit));
+            check("ws-rle2-double-byte", src, limit, rle2_double_byte::decode(src, 1, limit));
+            check("ws-rle-77ee", src, limit, rle_77ee::decode(src, limit));
+            check("ws-rle-lz4-cmd", src, limit, rle_lz4_cmd::decode(src, limit));
+            check("ws-rle-pcm-00", src, limit, rle_pcm_00::decode(src, limit));
+            check("ws-rle-word-7b", src, limit, rle_word_7b::decode(src, limit));
+            check("ws-strided-rle", src, limit, strided_rle::decode(src, 4, limit));
+            check("ws-tile-xor-pack", src, limit, tile_xor_pack::decode(src, limit));
+            check("ws-tilemap-2bit", src, limit, tilemap_2bit::decode(src, limit));
+            check("ws-wave-4bit-packed", src, limit, wave_4bit_packed::decode(src, limit));
+            check("ws-word-rle-00", src, limit, word_rle_00::decode(src, None, limit));
+            check("ws-word-rle-flag", src, limit, word_rle_flag::decode(src, limit));
+            check("ws-zero-rle16", src, limit, zero_rle16::decode(src, limit));
+        }
+    }
+}
