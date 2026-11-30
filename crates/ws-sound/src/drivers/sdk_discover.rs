@@ -38,6 +38,24 @@ pub struct SdkDiscovery {
     pub start_voice_offset: Option<u16>,
 }
 
+impl SdkDiscovery {
+    /// File offset of the 64 KiB `ES:` segment holding `track_table` and
+    /// sequence cells. Matches `segment_file_offset` when code and data share
+    /// a segment, and resolves the separate linear ROM segment when
+    /// `data_segment >= 0x4000` points elsewhere.
+    pub fn sequence_segment_offset(&self, rom_len: usize) -> usize {
+        if self.data_segment >= 0x4000 {
+            let tail = (0x10000usize - usize::from(self.data_segment)) << 4;
+            if let Some(cand) = rom_len.checked_sub(tail) {
+                if cand < rom_len {
+                    return cand;
+                }
+            }
+        }
+        self.segment_file_offset
+    }
+}
+
 /// Byte pattern element for 16-bit x86 machine-code matching.
 #[derive(Clone, Copy)]
 enum Pat {
@@ -102,7 +120,32 @@ pub fn discover_sdk_link(rom: &[u8]) -> Result<SdkDiscovery> {
         Lit(0x43),
     ];
 
+    // Variant with XOR AX, AX (33 C0) before INC WORD [SI]:
+    const FETCH_PAT_XOR: &[Pat] = &[
+        Lit(0x8b),
+        Lit(0x1c),
+        Lit(0xd1),
+        Lit(0xe3),
+        Lit(0x03),
+        Lit(0x5c),
+        Lit(0x03),
+        Lit(0xb8),
+        Any,
+        Any,
+        Lit(0x8e),
+        Lit(0xc0),
+        Lit(0x33),
+        Lit(0xc0),
+        Lit(0xff),
+        Lit(0x04),
+        Lit(0x26),
+        Lit(0x8a),
+        Lit(0x07),
+        Lit(0x43),
+    ];
+
     let fetch_file = find_pattern(rom, FETCH_PAT)
+        .or_else(|| find_pattern(rom, FETCH_PAT_XOR))
         .ok_or_else(|| Error::Unsupported("no standard SDK sound fetcher found in ROM".into()))?;
     let data_segment = read_u16(rom, fetch_file + 8)
         .ok_or_else(|| Error::Malformed("truncated SDK fetch ES immediate".into()))?;
@@ -208,9 +251,22 @@ pub fn discover_sdk_link(rom: &[u8]) -> Result<SdkDiscovery> {
             (pos, read_u16(seg, pos + 4).unwrap())
         }
         _ => {
-            return Err(Error::Unsupported(
-                "standard SDK tick output-route header not found".into(),
-            ));
+            // Some builds factor the output-route check into a near helper called
+            // immediately before tick_scan (`CALL rel16` = E8 lo hi).
+            let factored = if tick_scan_off >= 3 && seg[tick_scan_off - 3] == 0xe8 {
+                let rel = read_u16(seg, tick_scan_off - 2).unwrap() as i16;
+                let target = (tick_scan_off as isize).wrapping_add(isize::from(rel));
+                usize::try_from(target).ok().and_then(|t| {
+                    let win = seg.get(t..seg.len().min(t.saturating_add(32)))?;
+                    let pos = find_pattern(win, TICK_HEAD_PAT)?;
+                    Some((tick_scan_off - 3, read_u16(win, pos + 4)?))
+                })
+            } else {
+                None
+            };
+            factored.ok_or_else(|| {
+                Error::Unsupported("standard SDK tick output-route header not found".into())
+            })?
         }
     };
 
@@ -543,8 +599,8 @@ pub fn discover_sdk_link(rom: &[u8]) -> Result<SdkDiscovery> {
     ];
     let mute_tail = if let Some(mute_pos) = find_pattern(tick_win, MUTE_PAT) {
         let rel = tick_win[mute_pos + 6] as i8;
-        let target_idx = (mute_pos as isize + 7 + isize::from(rel)) as usize;
-        match tick_win.get(target_idx).copied() {
+        let target_idx = usize::try_from(mute_pos as isize + 7 + isize::from(rel)).ok();
+        match target_idx.and_then(|idx| tick_win.get(idx).copied()) {
             Some(0x5e) => MuteTail::SavedPointer,
             Some(0xb8) => MuteTail::LivePointer,
             _ => {

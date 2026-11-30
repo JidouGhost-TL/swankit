@@ -226,11 +226,13 @@ pub struct VoiceTrigger {
     pub next: u16,
 }
 
-/// The model. `ram` is the driver's data segment; `data` its table segment.
+/// The model. `ram` is the driver's data segment; `data` its CS table segment;
+/// `seq_data` its ES sequence/track-table segment (same as `data` for single-segment builds).
 #[derive(Debug, Clone)]
 pub struct SdkDriver<'a> {
     pub link: SdkLink,
     data: &'a [u8],
+    seq_data: &'a [u8],
     pub ram: Vec<u8>,
     pub ports: PortLatch,
     pub writes: Vec<Write>,
@@ -246,12 +248,28 @@ pub const MAX_WRITES: usize = 4_000_000;
 impl<'a> SdkDriver<'a> {
     /// `data` is the 64 KiB segment holding tables and sequences (ES/CS).
     pub fn new(link: SdkLink, data: &'a [u8], headphones: bool) -> Result<Self> {
-        if data.is_empty() || data.len() > 0x10000 || link.slot_stride == 0 {
+        Self::with_sequence_segment(link, data, data, headphones)
+    }
+
+    /// Separate CS table segment (`code_data`) and ES track/sequence segment (`seq_data`).
+    pub fn with_sequence_segment(
+        link: SdkLink,
+        code_data: &'a [u8],
+        seq_data: &'a [u8],
+        headphones: bool,
+    ) -> Result<Self> {
+        if code_data.is_empty()
+            || code_data.len() > 0x10000
+            || seq_data.is_empty()
+            || seq_data.len() > 0x10000
+            || link.slot_stride == 0
+        {
             return Err(Error::Malformed("SDK driver segment/link shape".into()));
         }
         Ok(Self {
             link,
-            data,
+            data: code_data,
+            seq_data,
             ram: vec![0; 0x10000],
             ports: PortLatch::new(headphones),
             writes: Vec::new(),
@@ -327,6 +345,27 @@ impl<'a> SdkDriver<'a> {
     fn dw(&self, at: u16) -> Result<u16> {
         Ok(u16::from(self.db(at)?) | u16::from(self.db(at.wrapping_add(1))?) << 8)
     }
+    fn sb(&self, at: u16) -> Result<u8> {
+        self.seq_data
+            .get(usize::from(at))
+            .copied()
+            .ok_or_else(|| Error::Malformed(format!("SDK sequence read {at:04x} outside segment")))
+    }
+    fn sw(&self, at: u16) -> Result<u16> {
+        Ok(u16::from(self.sb(at)?) | u16::from(self.sb(at.wrapping_add(1))?) << 8)
+    }
+    fn slot_rb(&self, slot: u16, field_off: u16) -> u8 {
+        self.rb(slot.wrapping_add(field_off))
+    }
+    fn slot_wb(&mut self, slot: u16, field_off: u16, value: u8) {
+        self.wb(slot.wrapping_add(field_off), value);
+    }
+    fn slot_rw(&self, slot: u16, field_off: u16) -> u16 {
+        self.rw(slot.wrapping_add(field_off))
+    }
+    fn slot_ww(&mut self, slot: u16, field_off: u16, value: u16) {
+        self.ww(slot.wrapping_add(field_off), value);
+    }
     fn g(&self, at: fn(&SdkGlobals) -> u16) -> u8 {
         self.rb(at(&self.link.globals))
     }
@@ -359,7 +398,7 @@ impl<'a> SdkDriver<'a> {
         self.out8(port.wrapping_add(1), (value >> 8) as u8)
     }
     fn in16(&self, port: u8) -> Result<u16> {
-        Ok(u16::from(self.ports.read(port)?) | u16::from(self.ports.read(port + 1)?) << 8)
+        Ok(u16::from(self.ports.read(port)?) | u16::from(self.ports.read(port.wrapping_add(1))?) << 8)
     }
     fn taken(&self) -> bool {
         self.g(|g| g.channel_bits) & self.g(|g| g.taken_mask) != 0
@@ -525,9 +564,9 @@ impl<'a> SdkDriver<'a> {
             let at = self.link.globals.play_index;
             self.ww(at, index);
             let entry = self.link.track_table.wrapping_add(index.wrapping_mul(6));
-            let slot = self.link.slots.wrapping_add(self.dw(entry)?);
+            let slot = self.link.slots.wrapping_add(self.sw(entry)?);
             if self.rw(slot) != 0xffff {
-                let mask = [0xee, 0xdd, 0xbb, 0x77][usize::from(self.rb(slot + 2) & 3)];
+                let mask = [0xee, 0xdd, 0xbb, 0x77][usize::from(self.slot_rb(slot, 2) & 3)];
                 let shadow = self.g(|g| g.control_shadow) & mask;
                 self.set_g(|g| g.control_shadow, shadow);
                 if self.link.extended_opcodes {
@@ -536,18 +575,18 @@ impl<'a> SdkDriver<'a> {
                 }
             }
             self.ww(slot, 0);
-            self.wb(slot + 2, self.dw(entry + 2)? as u8);
-            self.ww(slot + 3, self.dw(entry + 4)?);
-            self.wb(slot + 0x0a, 0);
-            self.ww(slot + 0x15, 0);
+            self.slot_wb(slot, 2, self.sw(entry.wrapping_add(2))? as u8);
+            self.slot_ww(slot, 3, self.sw(entry.wrapping_add(4))?);
+            self.slot_wb(slot, 0x0a, 0);
+            self.slot_ww(slot, 0x15, 0);
             for offset in [0x18, 0x1b, 0x1e] {
-                self.wb(slot + offset, 0);
+                self.slot_wb(slot, offset, 0);
             }
             for offset in [0x21, 0x23, 0x25] {
-                self.ww(slot + offset, 0);
+                self.slot_ww(slot, offset, 0);
             }
             if self.link.extended_opcodes && self.link.slot_stride >= 0x2c {
-                self.ww(slot + 0x27, 0);
+                self.slot_ww(slot, 0x27, 0);
             }
             index = index.wrapping_add(1);
         }
@@ -575,11 +614,11 @@ impl<'a> SdkDriver<'a> {
         let mut slot = self.link.slots;
         loop {
             self.si = slot;
-            if self.rw(slot + POSITION) != 0xffff {
-                let channel = self.rb(slot + CHANNEL_FLAGS) & 3;
+            if self.slot_rw(slot, POSITION) != 0xffff {
+                let channel = self.slot_rb(slot, CHANNEL_FLAGS) & 3;
                 self.set_g(|g| g.channel_index, channel);
                 self.set_g(|g| g.channel_bits, 0x11u8 << channel);
-                let continue_with = if self.rw(slot + POSITION) == 0 {
+                let continue_with = if self.slot_rw(slot, POSITION) == 0 {
                     self.initialize(slot)?;
                     self.fetch_next_note(slot)?
                 } else {
@@ -612,38 +651,38 @@ impl<'a> SdkDriver<'a> {
 
     fn initialize(&mut self, slot: u16) -> Result<()> {
         use field::*;
-        let header = self.rw(slot + SEQUENCE);
-        self.wb(slot + TEMPO_ACCUMULATOR, 0);
-        let flags = self.db(header)?;
-        self.wb(slot + HEADER_FLAGS, flags);
+        let header = self.slot_rw(slot, SEQUENCE);
+        self.slot_wb(slot, TEMPO_ACCUMULATOR, 0);
+        let flags = self.sb(header)?;
+        self.slot_wb(slot, HEADER_FLAGS, flags);
         let channel = self.channel();
-        let wave = self.db(header.wrapping_add(1))?;
+        let wave = self.sb(header.wrapping_add(1))?;
         let offset;
-        if channel == 1 && self.db(header.wrapping_add(3))? == 1 {
-            self.wb(slot + NOISE_OR_SAMPLE, wave);
+        if channel == 1 && self.sb(header.wrapping_add(3))? == 1 {
+            self.slot_wb(slot, NOISE_OR_SAMPLE, wave);
             offset = wave;
         } else {
             offset = wave << 4;
-            self.wb(slot + WAVE_OFFSET, offset);
+            self.slot_wb(slot, WAVE_OFFSET, offset);
             let shadow = self.link.wave_shadow.wrapping_add(channel.into());
             self.wb(shadow, offset);
         }
         // The copy uses AX as left by the branch taken above.
         self.copy_wave(channel, offset)?;
-        self.wb(slot + VOLUME, self.db(header.wrapping_add(2))?);
-        let mode = self.db(header.wrapping_add(3))?;
+        self.slot_wb(slot, VOLUME, self.sb(header.wrapping_add(2))?);
+        let mode = self.sb(header.wrapping_add(3))?;
         if channel & 1 == 0 {
-            self.wb(slot + SWEEP, mode);
+            self.slot_wb(slot, SWEEP, mode);
         } else {
-            self.wb(slot + MODE, mode);
+            self.slot_wb(slot, MODE, mode);
             if !self.link.extended_opcodes && mode != 0 && channel == 3 {
                 let control = self.ports.read(0x90)? | 0x80;
                 self.out8(0x90, control)?;
             }
         }
-        self.wb(slot + ENVELOPE_GROUP, 0);
-        self.wb(slot + VOLUME_CAP, 0xff);
-        self.ww(slot + POSITION, 2);
+        self.slot_wb(slot, ENVELOPE_GROUP, 0);
+        self.slot_wb(slot, VOLUME_CAP, 0xff);
+        self.slot_ww(slot, POSITION, 2);
         Ok(())
     }
 
@@ -664,8 +703,8 @@ impl<'a> SdkDriver<'a> {
     /// track volume through the volume table.
     fn envelope_volume(&self, slot: u16) -> Result<u8> {
         use field::*;
-        let period = self.rb(slot + ENVELOPE_PERIOD);
-        let mut position = self.rb(slot + ENVELOPE_POSITION);
+        let period = self.slot_rb(slot, ENVELOPE_PERIOD);
+        let mut position = self.slot_rb(slot, ENVELOPE_POSITION);
         let mut fraction = 0u8;
         for _ in 0..4 {
             position = position.wrapping_add(position);
@@ -677,15 +716,15 @@ impl<'a> SdkDriver<'a> {
             };
             fraction = (fraction << 1) | bit;
         }
-        let index = u16::from(self.rb(slot + ENVELOPE_GROUP) | fraction);
+        let index = u16::from(self.slot_rb(slot, ENVELOPE_GROUP) | fraction);
         let group_base = if let Some(table) = self.link.envelope_group_table {
-            let bank_off = u16::from(self.rb(slot + ENVELOPE_BANK).wrapping_shl(1));
+            let bank_off = u16::from(self.slot_rb(slot, ENVELOPE_BANK).wrapping_shl(1));
             self.dw(table.wrapping_add(bank_off))?
         } else {
             self.link.envelope_groups
         };
         let step = self.db(group_base.wrapping_sub(0x10).wrapping_add(index))?;
-        let combined = (step & 0xf0) | self.rb(slot + VOLUME);
+        let combined = (step & 0xf0) | self.slot_rb(slot, VOLUME);
         self.db(self.link.envelope_volumes.wrapping_add(combined.into()))
     }
 
@@ -693,26 +732,26 @@ impl<'a> SdkDriver<'a> {
     fn step_slot(&mut self, slot: u16) -> Result<bool> {
         use field::*;
         let channel = self.channel();
-        let flags = self.rb(slot + CHANNEL_FLAGS);
-        if !self.taken() && self.rb(slot + KEY_ON_COUNTER) == 0 && flags & 0xf0 != 0 {
+        let flags = self.slot_rb(slot, CHANNEL_FLAGS);
+        if !self.taken() && self.slot_rb(slot, KEY_ON_COUNTER) == 0 && flags & 0xf0 != 0 {
             let index = (flags & 0xf0).wrapping_sub(0x10) | (self.g(|g| g.phase_counter) & 0xf);
             let delta = self.db(self.link.vibrato_table.wrapping_add(index.into()))? as i8;
-            let value = (i16::from(delta) as u16).wrapping_add(self.rw(slot + FREQUENCY));
+            let value = (i16::from(delta) as u16).wrapping_add(self.slot_rw(slot, FREQUENCY));
             self.out16(0x80 + channel * 2, value)?;
         }
         if !self.taken() {
-            if self.rw(slot + FREQUENCY) == 0 {
-                self.wb(slot + VOLUME_MIRROR, 0);
+            if self.slot_rw(slot, FREQUENCY) == 0 {
+                self.slot_wb(slot, VOLUME_MIRROR, 0);
             }
-            if self.rb(slot + ENVELOPE_GROUP) != 0 && self.rb(slot + ENVELOPE_PERIOD) != 0 {
+            if self.slot_rb(slot, ENVELOPE_GROUP) != 0 && self.slot_rb(slot, ENVELOPE_PERIOD) != 0 {
                 let value = self.envelope_volume(slot)?;
-                self.wb(slot + VOLUME_MIRROR, value);
+                self.slot_wb(slot, VOLUME_MIRROR, value);
             }
         }
         let voice_holds_channel = channel == 1 && self.g(|g| g.voice_active) != 0;
         if !self.taken() && !voice_holds_channel {
-            let mirror = self.rb(slot + VOLUME_MIRROR);
-            let cap = self.rb(slot + VOLUME_CAP);
+            let mirror = self.slot_rb(slot, VOLUME_MIRROR);
+            let cap = self.slot_rb(slot, VOLUME_CAP);
             let mut high = mirror;
             let mut low = mirror >> 4;
             if high >= cap & 0xf0 {
@@ -723,26 +762,26 @@ impl<'a> SdkDriver<'a> {
             }
             self.out8(0x88 + channel, low | high)?;
         }
-        let period = self.rb(slot + ENVELOPE_PERIOD);
-        let mut position = self.rb(slot + ENVELOPE_POSITION).wrapping_add(1);
+        let period = self.slot_rb(slot, ENVELOPE_PERIOD);
+        let mut position = self.slot_rb(slot, ENVELOPE_POSITION).wrapping_add(1);
         if position >= period {
             position = period;
         }
-        self.wb(slot + ENVELOPE_POSITION, position);
-        let tempo =
-            (self.rb(slot + HEADER_FLAGS) & 0xf).wrapping_add(self.rb(slot + TEMPO_ACCUMULATOR));
+        self.slot_wb(slot, ENVELOPE_POSITION, position);
+        let tempo = (self.slot_rb(slot, HEADER_FLAGS) & 0xf)
+            .wrapping_add(self.slot_rb(slot, TEMPO_ACCUMULATOR));
         if tempo >= 0x10 {
-            self.wb(slot + TEMPO_ACCUMULATOR, tempo - 0x10);
+            self.slot_wb(slot, TEMPO_ACCUMULATOR, tempo - 0x10);
             return Ok(true);
         }
-        self.wb(slot + TEMPO_ACCUMULATOR, tempo);
+        self.slot_wb(slot, TEMPO_ACCUMULATOR, tempo);
         self.volume_slide(slot);
-        let counter = self.rb(slot + KEY_ON_COUNTER);
+        let counter = self.slot_rb(slot, KEY_ON_COUNTER);
         if counter != 0 {
-            self.wb(slot + KEY_ON_COUNTER, counter - 1);
+            self.slot_wb(slot, KEY_ON_COUNTER, counter - 1);
         }
-        let duration = self.rb(slot + DURATION).wrapping_sub(1);
-        self.wb(slot + DURATION, duration);
+        let duration = self.slot_rb(slot, DURATION).wrapping_sub(1);
+        self.slot_wb(slot, DURATION, duration);
         if duration != 0 {
             return Ok(true);
         }
@@ -754,8 +793,8 @@ impl<'a> SdkDriver<'a> {
     }
 
     fn fetch_next_note(&mut self, slot: u16) -> Result<bool> {
-        let reload = self.rb(slot + field::KEY_ON_RELOAD);
-        self.wb(slot + field::KEY_ON_COUNTER, reload);
+        let reload = self.slot_rb(slot, field::KEY_ON_RELOAD);
+        self.slot_wb(slot, field::KEY_ON_COUNTER, reload);
         self.si = slot;
         self.fetch()?;
         Ok(true)
@@ -812,34 +851,35 @@ impl<'a> SdkDriver<'a> {
     /// Volume slide (signed budget, period and divider at +22h..+24h).
     fn volume_slide(&mut self, slot: u16) {
         use field::*;
-        let budget = self.rb(slot + SLIDE_BUDGET);
+        let budget = self.slot_rb(slot, SLIDE_BUDGET);
         if budget == 0 {
             return;
         }
-        let divider = self.rb(slot + SLIDE_DIVIDER).wrapping_sub(1);
-        self.wb(slot + SLIDE_DIVIDER, divider);
+        let divider = self.slot_rb(slot, SLIDE_DIVIDER).wrapping_sub(1);
+        self.slot_wb(slot, SLIDE_DIVIDER, divider);
         if divider != 0 {
             return;
         }
-        let swapped = self.rb(slot + VOLUME).rotate_right(4);
+        let swapped = self.slot_rb(slot, VOLUME).rotate_right(4);
         if swapped >= 0x10 {
             return;
         }
         let level = swapped & 0xf;
-        self.wb(slot + SLIDE_DIVIDER, self.rb(slot + SLIDE_PERIOD));
+        let slide_period = self.slot_rb(slot, SLIDE_PERIOD);
+        self.slot_wb(slot, SLIDE_DIVIDER, slide_period);
         if budget & 0x80 == 0 {
-            self.wb(slot + SLIDE_BUDGET, budget.wrapping_sub(1));
+            self.slot_wb(slot, SLIDE_BUDGET, budget.wrapping_sub(1));
             if level != 0xf {
-                let volume = self.rb(slot + VOLUME).wrapping_add(0x10);
-                self.wb(slot + VOLUME, volume);
-                self.wb(slot + VOLUME_MIRROR, volume);
+                let volume = self.slot_rb(slot, VOLUME).wrapping_add(0x10);
+                self.slot_wb(slot, VOLUME, volume);
+                self.slot_wb(slot, VOLUME_MIRROR, volume);
             }
         } else {
-            self.wb(slot + SLIDE_BUDGET, budget.wrapping_add(1));
+            self.slot_wb(slot, SLIDE_BUDGET, budget.wrapping_add(1));
             if level != 0 {
-                let volume = self.rb(slot + VOLUME).wrapping_sub(0x10);
-                self.wb(slot + VOLUME, volume);
-                self.wb(slot + VOLUME_MIRROR, volume);
+                let volume = self.slot_rb(slot, VOLUME).wrapping_sub(0x10);
+                self.slot_wb(slot, VOLUME, volume);
+                self.slot_wb(slot, VOLUME_MIRROR, volume);
             }
         }
     }
@@ -872,9 +912,9 @@ impl<'a> SdkDriver<'a> {
         let mut cells = 0usize;
         'restart: loop {
             let mut bx = self
-                .rw(slot + POSITION)
+                .slot_rw(slot, POSITION)
                 .wrapping_mul(2)
-                .wrapping_add(self.rw(slot + SEQUENCE));
+                .wrapping_add(self.slot_rw(slot, SEQUENCE));
             loop {
                 cells += 1;
                 if cells > super::MAX_RECORDS {
@@ -884,46 +924,46 @@ impl<'a> SdkDriver<'a> {
                         limit: super::MAX_RECORDS as u64,
                     });
                 }
-                let position = self.rw(slot + POSITION).wrapping_add(1);
-                self.ww(slot + POSITION, position);
-                let opcode = self.db(bx)?;
+                let position = self.slot_rw(slot, POSITION).wrapping_add(1);
+                self.slot_ww(slot, POSITION, position);
+                let opcode = self.sb(bx)?;
                 bx = bx.wrapping_add(1);
-                let operand = self.db(bx)?;
+                let operand = self.sb(bx)?;
                 match opcode {
                     0x00..=0x9f => return self.note(slot, opcode, operand),
                     0xa0 => {
-                        self.wb(slot + VOLUME, operand);
+                        self.slot_wb(slot, VOLUME, operand);
                         if !self.taken() {
-                            self.wb(slot + VOLUME_MIRROR, 0);
+                            self.slot_wb(slot, VOLUME_MIRROR, 0);
                         }
                     }
                     0xa1 => {
-                        self.wb(slot + SWEEP, operand);
+                        self.slot_wb(slot, SWEEP, operand);
                         if operand == 0 {
                             self.out8(0x8c, 0)?;
                         }
                     }
                     0xa2 => {
-                        if self.rb(slot + MODE) != 0 && self.channel() & 1 != 0 {
-                            self.wb(slot + NOISE_OR_SAMPLE, operand);
+                        if self.slot_rb(slot, MODE) != 0 && self.channel() & 1 != 0 {
+                            self.slot_wb(slot, NOISE_OR_SAMPLE, operand);
                         } else {
-                            self.wb(slot + WAVE_OFFSET, operand << 4);
+                            self.slot_wb(slot, WAVE_OFFSET, operand << 4);
                         }
                     }
                     0xa3 => {
-                        let flags = self.rb(slot + CHANNEL_FLAGS) & 0x0f;
+                        let flags = self.slot_rb(slot, CHANNEL_FLAGS) & 0x0f;
                         if operand == 0xfe {
-                            self.wb(slot + CHANNEL_FLAGS, flags);
+                            self.slot_wb(slot, CHANNEL_FLAGS, flags);
                         } else {
                             let reload = (operand & 0xf) << 1;
-                            self.wb(slot + KEY_ON_RELOAD, reload);
-                            self.wb(slot + KEY_ON_COUNTER, reload);
+                            self.slot_wb(slot, KEY_ON_RELOAD, reload);
+                            self.slot_wb(slot, KEY_ON_COUNTER, reload);
                             let high = operand.wrapping_add(0x10) & 0xf0;
-                            self.wb(slot + CHANNEL_FLAGS, flags | high);
+                            self.slot_wb(slot, CHANNEL_FLAGS, flags | high);
                         }
                     }
                     0xa4 => {
-                        self.wb(slot + MODE, operand);
+                        self.slot_wb(slot, MODE, operand);
                         if !self.link.extended_opcodes && self.channel() == 3 {
                             let control = self.ports.read(0x90)?;
                             let control = if operand != 0 {
@@ -934,13 +974,13 @@ impl<'a> SdkDriver<'a> {
                             self.out8(0x90, control)?;
                         }
                     }
-                    0xa5 => self.wb(slot + VOLUME_CAP, operand),
+                    0xa5 => self.slot_wb(slot, VOLUME_CAP, operand),
                     0xa6 if self.link.extended_opcodes => {
                         let control = (self.ports.read(0x91)? & 0xf9) | operand.wrapping_shl(1);
                         self.out8(0x91, control)?;
                     }
                     0xa7 => {
-                        self.wb(slot + DURATION, operand);
+                        self.slot_wb(slot, DURATION, operand);
                         self.enable_shadow();
                         if self.link.extended_opcodes && self.channel() == 3 {
                             self.apply_extended_ch3_noise(slot)?;
@@ -948,81 +988,88 @@ impl<'a> SdkDriver<'a> {
                         return Ok(());
                     }
                     0xa8 if self.link.extended_opcodes => {
-                        self.wb(slot + ENVELOPE_BANK, operand);
+                        self.slot_wb(slot, ENVELOPE_BANK, operand);
                     }
                     0xa9 if self.link.extended_opcodes => match operand {
                         0xf0 => {
-                            let v = self.rb(slot + BRANCH_INDEX).wrapping_add(1);
-                            self.wb(slot + BRANCH_INDEX, v);
+                            let v = self.slot_rb(slot, BRANCH_INDEX).wrapping_add(1);
+                            self.slot_wb(slot, BRANCH_INDEX, v);
                         }
                         0xf1 => {
-                            let v = self.rb(slot + BRANCH_INDEX).wrapping_sub(1);
-                            self.wb(slot + BRANCH_INDEX, v);
+                            let v = self.slot_rb(slot, BRANCH_INDEX).wrapping_sub(1);
+                            self.slot_wb(slot, BRANCH_INDEX, v);
                         }
                         0xfe | 0xff => {
                             let sel = if operand == 0xfe {
-                                self.rb(slot + BRANCH_INDEX)
+                                self.slot_rb(slot, BRANCH_INDEX)
                             } else {
                                 self.link.branch_selector.map_or(0, |a| self.rb(a))
                             };
                             let table_off = bx.wrapping_add(1).wrapping_add(u16::from(sel) << 1);
-                            let target = self.dw(table_off)?;
-                            self.ww(slot + POSITION, target);
+                            let target = self.sw(table_off)?;
+                            self.slot_ww(slot, POSITION, target);
                             continue 'restart;
                         }
                         _ => {
-                            self.wb(slot + BRANCH_INDEX, operand);
+                            self.slot_wb(slot, BRANCH_INDEX, operand);
                         }
                     },
                     0xac if self.link.extended_opcodes => {
-                        let count = self.rb(slot + SUB_COUNTER);
+                        let count = self.slot_rb(slot, SUB_COUNTER);
                         let next = count.wrapping_sub(1);
                         if next == 0 {
-                            self.wb(slot + SUB_COUNTER, 0);
-                            let pos = self.rw(slot + POSITION).wrapping_add(1);
-                            self.ww(slot + POSITION, pos);
+                            self.slot_wb(slot, SUB_COUNTER, 0);
+                            let pos = self.slot_rw(slot, POSITION).wrapping_add(1);
+                            self.slot_ww(slot, POSITION, pos);
                             continue 'restart;
                         }
                         if count == 0 {
-                            self.wb(slot + SUB_COUNTER, operand);
+                            self.slot_wb(slot, SUB_COUNTER, operand);
                         } else {
-                            self.wb(slot + SUB_COUNTER, next);
+                            self.slot_wb(slot, SUB_COUNTER, next);
                         }
-                        let ret_pos = self.rw(slot + POSITION).wrapping_sub(1);
-                        self.ww(slot + SUB_RETURN, ret_pos);
-                        let target = self.dw(bx.wrapping_add(1))? >> 1;
-                        self.ww(slot + POSITION, target);
+                        let ret_pos = self.slot_rw(slot, POSITION).wrapping_sub(1);
+                        self.slot_ww(slot, SUB_RETURN, ret_pos);
+                        let target = self.sw(bx.wrapping_add(1))? >> 1;
+                        self.slot_ww(slot, POSITION, target);
                         continue 'restart;
                     }
                     0xad if self.link.extended_opcodes => {
-                        let ret_pos = self.rw(slot + SUB_RETURN);
-                        self.ww(slot + POSITION, ret_pos);
+                        let ret_pos = self.slot_rw(slot, SUB_RETURN);
+                        self.slot_ww(slot, POSITION, ret_pos);
                         continue 'restart;
                     }
                     0xae => {
-                        let flags = (self.rb(slot + HEADER_FLAGS) & 0xef) | (operand & 0x10);
-                        self.wb(slot + HEADER_FLAGS, flags);
+                        let flags = (self.slot_rb(slot, HEADER_FLAGS) & 0xef) | (operand & 0x10);
+                        self.slot_wb(slot, HEADER_FLAGS, flags);
                     }
                     0xaf => {
                         let low = operand & 0xf;
-                        self.wb(slot + TEMPO_ACCUMULATOR, low);
-                        let flags = (self.rb(slot + HEADER_FLAGS) & 0xf0) | low;
-                        self.wb(slot + HEADER_FLAGS, flags);
+                        self.slot_wb(slot, TEMPO_ACCUMULATOR, low);
+                        let flags = (self.slot_rb(slot, HEADER_FLAGS) & 0xf0) | low;
+                        self.slot_wb(slot, HEADER_FLAGS, flags);
                     }
                     0xb0 => {
                         if operand & 0xf0 == 0xf0 {
-                            let area = slot + LOOP_AREA + u16::from((operand & 0xf) * 3);
-                            let target = self.rw(area + 1);
-                            self.ww(slot + POSITION, target);
+                            let area = slot
+                                .wrapping_add(LOOP_AREA)
+                                .wrapping_add(u16::from((operand & 0xf) * 3));
+                            let target = self.rw(area.wrapping_add(1));
+                            self.slot_ww(slot, POSITION, target);
                             continue 'restart;
                         }
                         let index = (operand >> 4)
                             .wrapping_add(operand >> 4)
                             .wrapping_add(operand);
-                        self.wb(slot + LOOP_AREA + u16::from(index), operand & 0xf);
+                        self.wb(
+                            slot.wrapping_add(LOOP_AREA).wrapping_add(u16::from(index)),
+                            operand & 0xf,
+                        );
                     }
                     0xb1..=0xbf => {
-                        let area = slot + LOOP_AREA + u16::from((operand & 0xf).wrapping_mul(3));
+                        let area = slot
+                            .wrapping_add(LOOP_AREA)
+                            .wrapping_add(u16::from((operand & 0xf).wrapping_mul(3)));
                         let mut count = self.rb(area);
                         if count == 0 {
                             count = (opcode & 0xf) + 1;
@@ -1030,14 +1077,14 @@ impl<'a> SdkDriver<'a> {
                         count = count.wrapping_sub(1);
                         self.wb(area, count);
                         if count != 0 {
-                            let target = self.rw(area + 1);
-                            self.ww(slot + POSITION, target);
+                            let target = self.rw(area.wrapping_add(1));
+                            self.slot_ww(slot, POSITION, target);
                         }
                         continue 'restart;
                     }
                     0xc0..=0xcf => {
-                        self.wb(slot + ENVELOPE_PERIOD, operand);
-                        self.wb(slot + ENVELOPE_GROUP, (opcode & 0xf) << 4);
+                        self.slot_wb(slot, ENVELOPE_PERIOD, operand);
+                        self.slot_wb(slot, ENVELOPE_GROUP, (opcode & 0xf) << 4);
                     }
                     0xd0..=0xef => {
                         let amount = if opcode >= 0xe0 {
@@ -1045,17 +1092,20 @@ impl<'a> SdkDriver<'a> {
                         } else {
                             opcode & 0xf
                         };
-                        self.wb(slot + SLIDE_BUDGET, amount);
-                        self.wb(slot + SLIDE_PERIOD, operand);
-                        self.wb(slot + SLIDE_DIVIDER, operand);
+                        self.slot_wb(slot, SLIDE_BUDGET, amount);
+                        self.slot_wb(slot, SLIDE_PERIOD, operand);
+                        self.slot_wb(slot, SLIDE_DIVIDER, operand);
                     }
                     0xfd => {
-                        let area = slot + LOOP_AREA + u16::from((operand & 0xf) * 3) + 1;
-                        let position = self.rw(slot + POSITION);
+                        let area = slot
+                            .wrapping_add(LOOP_AREA)
+                            .wrapping_add(u16::from((operand & 0xf) * 3))
+                            .wrapping_add(1);
+                        let position = self.slot_rw(slot, POSITION);
                         self.ww(area, position);
                     }
                     0xff => {
-                        self.ww(slot + POSITION, 0xffff);
+                        self.slot_ww(slot, POSITION, 0xffff);
                         return self.channel_off();
                     }
                     _ => {}
@@ -1068,22 +1118,22 @@ impl<'a> SdkDriver<'a> {
     fn note(&mut self, slot: u16, opcode: u8, duration: u8) -> Result<()> {
         use field::*;
         let channel = self.channel();
-        if self.rb(slot + MODE) != 0 && channel == 1 {
-            let sample_id = u16::from(self.rb(slot + NOISE_OR_SAMPLE));
+        if self.slot_rb(slot, MODE) != 0 && channel == 1 {
+            let sample_id = u16::from(self.slot_rb(slot, NOISE_OR_SAMPLE));
             self.clear_voice();
             return self.start_voice(sample_id, opcode);
         }
-        self.wb(slot + DURATION, duration);
+        self.slot_wb(slot, DURATION, duration);
         let class = opcode & 0xf;
         if class >= 0xc {
-            self.ww(slot + FREQUENCY, 0);
+            self.slot_ww(slot, FREQUENCY, 0);
             if self.link.extended_opcodes || !self.taken() {
-                self.wb(slot + VOLUME_MIRROR, 0);
+                self.slot_wb(slot, VOLUME_MIRROR, 0);
             }
             return Ok(());
         }
         let mut index = class << 1;
-        if self.rb(slot + HEADER_FLAGS) & 0x10 != 0 {
+        if self.slot_rb(slot, HEADER_FLAGS) & 0x10 != 0 {
             index = index.wrapping_add(0x18);
         }
         let mut period = self.dw(self.link.pitch_table.wrapping_add(index.into()))?;
@@ -1092,28 +1142,29 @@ impl<'a> SdkDriver<'a> {
             period >>= 1;
         }
         let divisor = 0x800u16.wrapping_sub(period);
-        self.wb(slot + ENVELOPE_POSITION, 0);
+        self.slot_wb(slot, ENVELOPE_POSITION, 0);
         if self.taken() {
             return Ok(());
         }
         let shadow = self.link.wave_shadow.wrapping_add(channel.into());
-        let offset = self.rb(slot + WAVE_OFFSET);
+        let offset = self.slot_rb(slot, WAVE_OFFSET);
         if offset != self.rb(shadow) {
             self.wb(shadow, offset);
             self.copy_wave(channel, offset)?;
         }
-        if self.rb(slot + ENVELOPE_GROUP) != 0 && self.rb(slot + ENVELOPE_PERIOD) != 0 {
+        if self.slot_rb(slot, ENVELOPE_GROUP) != 0 && self.slot_rb(slot, ENVELOPE_PERIOD) != 0 {
             let value = self.envelope_volume(slot)?;
-            self.wb(slot + VOLUME_MIRROR, value);
+            self.slot_wb(slot, VOLUME_MIRROR, value);
         }
-        self.wb(slot + VOLUME_MIRROR, self.rb(slot + VOLUME).rotate_right(4));
-        if !self.link.extended_opcodes && channel == 3 && self.rb(slot + MODE) != 0 {
-            self.out8(0x8e, self.rb(slot + NOISE_OR_SAMPLE) | 0x18)?;
+        let rotated_vol = self.slot_rb(slot, VOLUME).rotate_right(4);
+        self.slot_wb(slot, VOLUME_MIRROR, rotated_vol);
+        if !self.link.extended_opcodes && channel == 3 && self.slot_rb(slot, MODE) != 0 {
+            self.out8(0x8e, self.slot_rb(slot, NOISE_OR_SAMPLE) | 0x18)?;
         }
         self.out16(0x80 + channel * 2, divisor)?;
-        self.ww(slot + FREQUENCY, divisor);
+        self.slot_ww(slot, FREQUENCY, divisor);
         if channel == 2 {
-            let sweep = self.rb(slot + SWEEP);
+            let sweep = self.slot_rb(slot, SWEEP);
             let mut amount = 0;
             if sweep != 0 {
                 self.out8(0x8d, sweep >> 4)?;
@@ -1140,8 +1191,8 @@ impl<'a> SdkDriver<'a> {
     }
 
     fn apply_extended_ch3_noise(&mut self, slot: u16) -> Result<()> {
-        if self.rb(slot + field::MODE) != 0 {
-            self.out8(0x8e, self.rb(slot + field::NOISE_OR_SAMPLE) | 0x18)?;
+        if self.slot_rb(slot, field::MODE) != 0 {
+            self.out8(0x8e, self.slot_rb(slot, field::NOISE_OR_SAMPLE) | 0x18)?;
             let control = self.ports.read(0x90)? | 0x80;
             self.out8(0x90, control)
         } else {

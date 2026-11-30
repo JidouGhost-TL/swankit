@@ -398,3 +398,89 @@ fn discovers_jump_table_indirect_envelope_and_no_voice_merge_variant() {
     assert_eq!(disc.fetch_variant, FetchVariant::JumpTable);
     assert_eq!(disc.link, expected);
 }
+
+#[test]
+fn discovers_factored_call_tick_head_and_xor_fetch_variant() {
+    let expected = sample_link(MuteTail::SavedPointer, None);
+    let mut rom = build_synthetic_sdk_rom(&expected, 0xf000, false, false);
+
+    // Move TICK_HEAD_PAT out of 0x0200 into a helper at 0x0700 and replace
+    // the 3 bytes immediately before tick_scan (0x020f - 3 = 0x020c) with
+    // `CALL 0x0700` (E8 rel16).
+    let tick_head = rom[0x0200..0x020d].to_vec();
+    rom[0x0200..0x020f].fill(0x90);
+    let helper_off = 0x0700usize;
+    rom[helper_off..helper_off + tick_head.len()].copy_from_slice(&tick_head);
+    rom[helper_off + tick_head.len()] = 0xc3; // RET
+    let call_from = 0x020fusize;
+    let rel = (helper_off as isize - call_from as isize) as i16;
+    rom[call_from - 3] = 0xe8;
+    rom[call_from - 2..call_from].copy_from_slice(&rel.to_le_bytes());
+
+    // Patch FETCH_PAT at 0x0580 to insert `XOR AX, AX` (33 C0) before `INC WORD [SI]`.
+    let fetch_xor = [
+        0x8b, 0x1c, 0xd1, 0xe3, 0x03, 0x5c, 0x03, 0xb8, 0x00, 0xf0, 0x8e, 0xc0, 0x33, 0xc0, 0xff,
+        0x04, 0x26, 0x8a, 0x07, 0x43,
+    ];
+    rom[0x0580..0x0580 + fetch_xor.len()].copy_from_slice(&fetch_xor);
+
+    let disc = discover_sdk_link(&rom).unwrap();
+    assert_eq!(disc.tick_offset, (call_from - 3) as u16);
+    assert_eq!(disc.link, expected);
+}
+
+#[test]
+fn preview_discovers_tracks_and_synthesizes_wav() {
+    use ws_sound::preview::{clamp_render_seconds, discover_rom_sound, render_rom_track_wav};
+
+    let expected = sample_link(MuteTail::SavedPointer, None);
+    let mut rom = build_synthetic_sdk_rom(&expected, 0xf000, false, false);
+
+    // Populate pitch table (12 note periods at pitch_table = 0x0800)
+    for class in 0..12u16 {
+        let period = 1024u16.saturating_sub(class * 40);
+        let at = usize::from(expected.pitch_table) + usize::from(class) * 2;
+        rom[at..at + 2].copy_from_slice(&period.to_le_bytes());
+    }
+    // Populate wave 0 (16 bytes of square-ish wave at wave_bank = 0x0900)
+    let wb = usize::from(expected.wave_bank);
+    rom[wb..wb + 8].fill(0x00);
+    rom[wb + 8..wb + 16].fill(0xff);
+
+    // Populate 2-track BGM at track_table = 0x0b00:
+    //   track 0: slot 0 (offset 0), channel 0, sequence at 0x2000
+    //   track 1: slot 1 (offset 42), channel 1, sequence at 0x2020
+    //   sentinel: invalid slot_offset 0xffff
+    let tt = usize::from(expected.track_table);
+    rom[tt..tt + 6].copy_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x20]);
+    rom[tt + 6..tt + 12].copy_from_slice(&[42, 0x00, 0x01, 0x00, 0x20, 0x20]);
+    rom[tt + 12..tt + 18].fill(0xff);
+
+    // Sequence 0 at 0x2000: header [flags=0, wave=0, vol=0x0f, mode=0], note C4 dur 8, end
+    rom[0x2000..0x2008].copy_from_slice(&[0x00, 0x00, 0x0f, 0x00, 0x40, 0x08, 0xff, 0x00]);
+    // Sequence 1 at 0x2020: header [flags=0, wave=0, vol=0x0f, mode=0], note E4 dur 8, end
+    rom[0x2020..0x2028].copy_from_slice(&[0x00, 0x00, 0x0f, 0x00, 0x44, 0x08, 0xff, 0x00]);
+
+    let report = discover_rom_sound(&rom).expect("discover sound");
+    assert_eq!(report.driver, "ws.sound.sdk");
+    assert_eq!(report.tracks.len(), 1);
+    assert_eq!(report.tracks[0].channels, vec![0, 1]);
+    assert_eq!(report.tracks[0].kind, "bgm");
+    assert_eq!(report.tracks[0].offset, 0x2000);
+
+    let wav = render_rom_track_wav(&rom, 0, 2.0).expect("render wav");
+    assert!(wav.len() > 44);
+    assert_eq!(&wav[0..4], b"RIFF");
+    assert_eq!(&wav[8..12], b"WAVE");
+
+    // Clamping & OOB track error checks
+    assert_eq!(clamp_render_seconds(0.0), 30.0);
+    assert_eq!(clamp_render_seconds(-5.0), 30.0);
+    assert_eq!(clamp_render_seconds(f32::NAN), 30.0);
+    assert_eq!(clamp_render_seconds(0.2), 1.0);
+    assert_eq!(clamp_render_seconds(999.0), 180.0);
+    assert!(render_rom_track_wav(&rom, 99, 2.0).is_err());
+    assert!(discover_rom_sound(&[]).is_err());
+    assert!(discover_rom_sound(&[0x55; 256]).is_err());
+    assert!(render_rom_track_wav(&[0x55; 256], 0, 2.0).is_err());
+}

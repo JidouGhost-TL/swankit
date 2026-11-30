@@ -5,6 +5,7 @@
 pub mod drivers;
 pub mod hardware;
 pub mod instrument;
+pub mod preview;
 pub mod render;
 pub mod wave;
 

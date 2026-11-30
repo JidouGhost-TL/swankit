@@ -85,7 +85,7 @@ impl Synth {
     fn frame_inner(&mut self, reference_phase: bool) -> Result<[i16; 2]> {
         let control = self.registers.control();
         if control & 0x44 == 0x44 {
-            self.sweep_cycles += 128;
+            self.sweep_cycles = self.sweep_cycles.saturating_add(128);
             if self.sweep_cycles >= 8192 {
                 self.sweep_cycles -= 8192;
                 self.sweep_step()?;
@@ -102,7 +102,7 @@ impl Synth {
                         steps += 1;
                     }
                 } else {
-                    self.elapsed[channel] += 128;
+                    self.elapsed[channel] = self.elapsed[channel].saturating_add(128);
                     steps = self.elapsed[channel] / period;
                     self.elapsed[channel] %= period;
                 }
@@ -138,7 +138,7 @@ impl Synth {
     pub fn advance_cycles(&mut self, cycles: u32, reload: CounterReload) -> Result<()> {
         let control = self.registers.control();
         if control & 0x44 == 0x44 {
-            self.sweep_cycles += cycles;
+            self.sweep_cycles = self.sweep_cycles.saturating_add(cycles);
             while self.sweep_cycles >= 8192 {
                 self.sweep_cycles -= 8192;
                 self.sweep_step()?;
@@ -151,7 +151,7 @@ impl Synth {
             let period = u32::from(self.registers.period(channel)?);
             match reload {
                 CounterReload::Remainder => {
-                    self.elapsed[channel] += cycles;
+                    self.elapsed[channel] = self.elapsed[channel].saturating_add(cycles);
                     let steps = self.elapsed[channel] / period;
                     self.elapsed[channel] %= period;
                     for _ in 0..steps {

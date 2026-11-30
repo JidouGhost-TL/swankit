@@ -3,26 +3,33 @@
 //! byte buffers with zero network or filesystem access.
 #![forbid(unsafe_code)]
 
-use formatkit_core::Error;
+use formatkit_core::{Error, Image};
+use formatkit_pixel::grayscale_palette;
 use js_sys::{Object, Reflect, Uint8Array};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use ws_assets::formatkit::format_id_for;
-use ws_assets::map::{AssetMap, Kind};
+use ws_assets::map::{Asset, AssetMap, Kind};
 use ws_assets::{
     decode_asset, extract_audio_wav, is_audio_codec, palette_colors, render_font_with_options,
     render_palette_swatch, render_sprites, render_tilemap, render_tiles_with_options, replace,
     sha256_hex, Charmaps, LoadedAssetMap, ReplaceInput, Replacement,
 };
+use ws_gfx::{decode_tile, Arrangement, Order, TileFormat};
 use ws_patch::{ApplyOptions, Patch};
 use ws_rom::{publisher_name, Orientation, RomFacts};
 use ws_saves::{DecodeContext, Format as SaveFormat};
+use ws_sound::preview::{discover_rom_sound, render_rom_track_wav};
 
 const DEFAULT_PCM_SAMPLE_RATE: u32 = 12_000;
+/// Maximum RGBA image buffer allowed in WASM preview/composite rendering (16 MiB).
+const MAX_WASM_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum width or height in tiles for composite tilemap / sheet overrides (128 * 8 = 1024 px).
+const MAX_TILES_DIM: u32 = 128;
 
 /// Internal preview representation converted to a JS object at the WASM boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -896,6 +903,578 @@ pub fn edit_save(save: &[u8], title_id: &str, edits_json: &str) -> Result<Vec<u8
     edit_save_impl(save, title_id, edits_json).map_err(|e| JsValue::from_str(&e))
 }
 
+// ---------------------------------------------------------------------------
+// Sound discovery & synthesis (ws-sound)
+// ---------------------------------------------------------------------------
+
+/// Pure-Rust core implementation of [`discover_sound_tracks`].
+pub fn discover_sound_tracks_impl(rom: &[u8]) -> Result<String, String> {
+    let report = discover_rom_sound(rom).map_err(|e| e.to_string())?;
+    serde_json::to_string(&report).map_err(|e| e.to_string())
+}
+
+/// Pure-Rust core implementation of [`render_sound_track_wav`].
+pub fn render_sound_track_wav_impl(
+    rom: &[u8],
+    track_index: usize,
+    max_seconds: f32,
+) -> Result<Vec<u8>, String> {
+    render_rom_track_wav(rom, track_index, max_seconds).map_err(|e| e.to_string())
+}
+
+/// Auto-detect a supported WonderSwan sound driver in `rom` and return JSON
+/// `{ driver, driver_label, segment_file_offset, data_segment, tracks: [...] }`.
+#[wasm_bindgen]
+pub fn discover_sound_tracks(rom: &[u8]) -> Result<String, JsValue> {
+    discover_sound_tracks_impl(rom).map_err(|e| JsValue::from_str(&e))
+}
+
+/// Synthesize a discovered sound track from `rom` to a 16-bit stereo 24 kHz
+/// PCM WAV buffer (`max_seconds` clamped to `1.0..=180.0`, default `30.0`).
+#[wasm_bindgen]
+pub fn render_sound_track_wav(
+    rom: &[u8],
+    track_index: usize,
+    max_seconds: f32,
+) -> Result<Vec<u8>, JsValue> {
+    render_sound_track_wav_impl(rom, track_index, max_seconds).map_err(|e| JsValue::from_str(&e))
+}
+
+// ---------------------------------------------------------------------------
+// Enhanced PNG asset preview & composite tilemap rendering
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PixelFormat {
+    Bpp1,
+    Bpp2Planar,
+    Bpp4Planar,
+    Bpp4Packed,
+}
+
+impl PixelFormat {
+    fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim() {
+            "ws.tiles.2bpp-planar" | "2bpp-planar" | "2bpp" => Ok(Self::Bpp2Planar),
+            "ws.tiles.4bpp-planar" | "4bpp-planar" => Ok(Self::Bpp4Planar),
+            "ws.tiles.4bpp-packed" | "4bpp-packed" => Ok(Self::Bpp4Packed),
+            "ws.tiles.1bpp" | "1bpp" => Ok(Self::Bpp1),
+            other => Err(format!(
+                "unsupported pixel_format {other:?}; expected 1bpp, 2bpp-planar, 4bpp-planar, or 4bpp-packed"
+            )),
+        }
+    }
+
+    fn from_asset(asset: &Asset) -> Result<Self, String> {
+        match (
+            asset.format.bpp.unwrap_or(2),
+            asset.format.layout.as_deref().unwrap_or("planar"),
+        ) {
+            (1, _) => Ok(Self::Bpp1),
+            (2, "planar") => Ok(Self::Bpp2Planar),
+            (4, "planar") => Ok(Self::Bpp4Planar),
+            (4, "packed") => Ok(Self::Bpp4Packed),
+            (bpp, layout) => Err(format!(
+                "{}: unsupported tile format {bpp}bpp {layout}",
+                asset.id
+            )),
+        }
+    }
+
+    const fn bytes_per_tile(self) -> usize {
+        match self {
+            Self::Bpp1 => 8,
+            Self::Bpp2Planar => 16,
+            Self::Bpp4Planar | Self::Bpp4Packed => 32,
+        }
+    }
+
+    const fn colors(self) -> usize {
+        match self {
+            Self::Bpp1 => 2,
+            Self::Bpp2Planar => 4,
+            Self::Bpp4Planar | Self::Bpp4Packed => 16,
+        }
+    }
+
+    fn decode_tiles(self, data: &[u8]) -> Result<Vec<[u8; 64]>, String> {
+        let bpt = self.bytes_per_tile();
+        let count = data.len() / bpt;
+        if count == 0 {
+            return Err(format!(
+                "decoded tile data ({} bytes) is shorter than one {bpt}-byte tile",
+                data.len()
+            ));
+        }
+        let mut tiles = Vec::with_capacity(count);
+        for i in 0..count {
+            let off = i * bpt;
+            let tile = match self {
+                Self::Bpp1 => {
+                    let mut px = [0u8; 64];
+                    for row in 0..8 {
+                        let byte = data[off + row];
+                        for col in 0..8 {
+                            px[row * 8 + col] = (byte >> (7 - col)) & 1;
+                        }
+                    }
+                    px
+                }
+                Self::Bpp2Planar => {
+                    decode_tile(data, off, TileFormat::Bpp2).map_err(|e| e.to_string())?
+                }
+                Self::Bpp4Planar => {
+                    decode_tile(data, off, TileFormat::Bpp4Planar).map_err(|e| e.to_string())?
+                }
+                Self::Bpp4Packed => {
+                    decode_tile(data, off, TileFormat::Bpp4Packed).map_err(|e| e.to_string())?
+                }
+            };
+            tiles.push(tile);
+        }
+        Ok(tiles)
+    }
+}
+
+fn parse_tile_order(raw: Option<&str>) -> Result<Arrangement, String> {
+    match raw.map(str::trim) {
+        None | Some("") | Some("linear") => Ok(Arrangement::PLAIN),
+        Some("1x2") => Ok(Arrangement::TALL),
+        Some("2x2") => Ok(Arrangement::GLYPH_ROW),
+        Some("2x2-col") => Ok(Arrangement::GLYPH_COLUMN),
+        Some(other) => Err(format!(
+            "unsupported tile_order {other:?}; expected linear, 1x2, 2x2, or 2x2-col"
+        )),
+    }
+}
+
+fn grayscale_rgba(colors: usize) -> [[u8; 4]; 16] {
+    let mut out = [[0, 0, 0, 255]; 16];
+    for (dst, color) in out
+        .iter_mut()
+        .zip(grayscale_palette(colors).into_iter().rev())
+    {
+        *dst = color;
+    }
+    out
+}
+
+fn encode_rgba_png(image: &Image) -> Result<Vec<u8>, String> {
+    let required = Image::rgba_len(image.width, image.height).map_err(|e| e.to_string())?;
+    if image.width == 0
+        || image.height == 0
+        || image.rgba.len() != required
+        || required > MAX_WASM_IMAGE_BYTES
+    {
+        return Err("invalid or oversized PNG image".into());
+    }
+    let raw_len = required.saturating_add(image.height as usize);
+    let max_png_bytes = raw_len
+        .saturating_add(raw_len.div_ceil(u16::MAX as usize).saturating_mul(5))
+        .saturating_add(63);
+    formatkit_codec::encode_rgba_png(image, max_png_bytes).map_err(|e| e.to_string())
+}
+
+fn decode_entry_bytes<'a>(
+    bundle: &'a ParsedMapBundle,
+    rom: &[u8],
+    entry_id: &str,
+) -> Result<(Option<&'a Asset>, Vec<u8>), String> {
+    if let Ok(asset) = bundle.asset_map.asset(entry_id) {
+        let stored = decode_asset(&bundle.asset_map, &bundle.charmaps, rom, entry_id)
+            .map_err(|e| e.to_string())?;
+        return Ok((Some(asset), stored.decoded));
+    }
+    if let LoadedAssetMap::FormatkitV1(doc) = &bundle.loaded {
+        if let Some(entry) = doc.entries.iter().find(|e| e.id == entry_id) {
+            let start = entry
+                .offset
+                .and_then(|o| usize::try_from(o).ok())
+                .ok_or_else(|| format!("{entry_id}: entry has no valid offset"))?;
+            let size = usize::try_from(entry.size)
+                .map_err(|_| format!("{entry_id}: entry size overflows usize"))?;
+            let end = start
+                .checked_add(size)
+                .filter(|&end| end <= rom.len())
+                .ok_or_else(|| format!("{entry_id}: entry range exceeds ROM length"))?;
+            return Ok((None, rom[start..end].to_vec()));
+        }
+    }
+    Err(format!("unknown asset entry {entry_id:?}"))
+}
+
+fn render_tiles_arranged(
+    tiles: &[[u8; 64]],
+    palette: &[[u8; 4]; 16],
+    arrangement: Arrangement,
+    columns: u32,
+    transparent_zero: bool,
+) -> Result<Image, String> {
+    let tw = arrangement.tiles_wide as usize;
+    let th = arrangement.tiles_high as usize;
+    let group = tw * th;
+    let cell_count = tiles.len().div_ceil(group);
+    let cols = (columns.clamp(1, MAX_TILES_DIM) as usize).min(cell_count.max(1));
+    let rows = cell_count.div_ceil(cols);
+    let width = u32::try_from(
+        cols.checked_mul(tw)
+            .and_then(|n| n.checked_mul(8))
+            .ok_or_else(|| "tile sheet width overflow".to_owned())?,
+    )
+    .map_err(|_| "tile sheet width overflow".to_owned())?;
+    let height = u32::try_from(
+        rows.checked_mul(th)
+            .and_then(|n| n.checked_mul(8))
+            .ok_or_else(|| "tile sheet height overflow".to_owned())?,
+    )
+    .map_err(|_| "tile sheet height overflow".to_owned())?;
+
+    let mut rgba = Image::try_rgba_buffer(width, height, MAX_WASM_IMAGE_BYTES, "tile sheet")
+        .map_err(|e| e.to_string())?;
+    let total_bytes = Image::rgba_len(width, height).map_err(|e| e.to_string())?;
+    rgba.resize(total_bytes, 0);
+
+    let stride = width as usize;
+    for cell_idx in 0..cell_count {
+        let cell_x = (cell_idx % cols) * tw * 8;
+        let cell_y = (cell_idx / cols) * th * 8;
+        for sub in 0..group {
+            let Some(tile) = tiles.get(cell_idx * group + sub) else {
+                break;
+            };
+            let (tx, ty) = match arrangement.order {
+                Order::RowMajor => (sub % tw, sub / tw),
+                Order::ColumnMajor => (sub / th, sub % th),
+            };
+            let bx = cell_x + tx * 8;
+            let by = cell_y + ty * 8;
+            for py in 0..8 {
+                for px in 0..8 {
+                    let ci = usize::from(tile[py * 8 + px]);
+                    let color = if transparent_zero && ci == 0 {
+                        [0, 0, 0, 0]
+                    } else {
+                        palette[ci & 0x0f]
+                    };
+                    let at = ((by + py) * stride + (bx + px)) * 4;
+                    rgba[at..at + 4].copy_from_slice(&color);
+                }
+            }
+        }
+    }
+    Image::try_new(width, height, rgba).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PreviewOptions {
+    #[serde(default)]
+    pixel_format: Option<String>,
+    #[serde(default)]
+    tile_order: Option<String>,
+    #[serde(default)]
+    transparent_zero: Option<bool>,
+    #[serde(default)]
+    tiles_per_row: Option<u32>,
+    #[serde(default)]
+    palette_id: Option<String>,
+    #[serde(default)]
+    palette_index: Option<u8>,
+}
+
+/// Pure-Rust core implementation of [`preview_asset_with_options`].
+pub fn preview_asset_with_options_impl(
+    rom: &[u8],
+    map_json: &str,
+    asset_id: &str,
+    options_json: &str,
+) -> Result<Vec<u8>, String> {
+    let opts: PreviewOptions = if options_json.trim().is_empty() {
+        PreviewOptions::default()
+    } else {
+        serde_json::from_str(options_json).map_err(|e| format!("invalid options_json: {e}"))?
+    };
+    let bundle = load_map_and_charmaps(map_json)?;
+    check_identity_cached(&bundle.asset_map, rom)?;
+
+    let (asset_opt, decoded) = decode_entry_bytes(&bundle, rom, asset_id)?;
+    let explicit_tile_opts = opts.pixel_format.is_some()
+        || opts.tile_order.is_some()
+        || opts.transparent_zero.is_some()
+        || opts.tiles_per_row.is_some()
+        || opts.palette_id.is_some()
+        || opts.palette_index.is_some();
+
+    let kind = asset_opt.map(|a| a.kind);
+    let treat_as_tiles = matches!(kind, Some(Kind::Tiles | Kind::Font))
+        || (opts.pixel_format.is_some() && !matches!(kind, Some(Kind::Palette)));
+
+    let image = if treat_as_tiles {
+        let format = if let Some(ref raw) = opts.pixel_format {
+            PixelFormat::parse(raw)?
+        } else if let Some(asset) = asset_opt {
+            PixelFormat::from_asset(asset)?
+        } else {
+            PixelFormat::Bpp2Planar
+        };
+        let arrangement = parse_tile_order(opts.tile_order.as_deref())?;
+        let tiles = format.decode_tiles(&decoded)?;
+
+        let pal_name = opts
+            .palette_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| asset_opt.and_then(|a| a.relations.palette.as_deref()));
+        let palette = if let Some(name) = pal_name {
+            let set = palette_colors(&bundle.asset_map, &bundle.charmaps, rom, &[name])
+                .map_err(|e| e.to_string())?;
+            let idx = if let Some(i) = opts.palette_index {
+                usize::from(i.min(15))
+            } else if let Some(asset) = asset_opt {
+                asset
+                    .format
+                    .palette_index
+                    .unwrap_or_default()
+                    .usize()
+                    .unwrap_or(0)
+                    .min(15)
+            } else {
+                0
+            };
+            set.get(idx)
+                .copied()
+                .flatten()
+                .or_else(|| set.iter().copied().flatten().next())
+                .unwrap_or_else(|| grayscale_rgba(format.colors()))
+        } else {
+            grayscale_rgba(format.colors())
+        };
+
+        let default_cols = asset_opt
+            .and_then(|a| a.format.width)
+            .and_then(|w| w.usize().ok())
+            .and_then(|w| u32::try_from(w).ok())
+            .filter(|&w| w > 0)
+            .unwrap_or(16);
+        let columns = opts.tiles_per_row.unwrap_or(default_cols).clamp(1, MAX_TILES_DIM);
+        let transparent_zero = opts.transparent_zero.unwrap_or(false);
+        render_tiles_arranged(&tiles, &palette, arrangement, columns, transparent_zero)?
+    } else if let Some(asset) = asset_opt {
+        match asset.kind {
+            Kind::Palette => {
+                let set = palette_colors(&bundle.asset_map, &bundle.charmaps, rom, &[asset_id])
+                    .map_err(|e| e.to_string())?;
+                render_palette_swatch(&set).map_err(|e| e.to_string())?
+            }
+            Kind::Tilemap if !asset.relations.tiles.is_empty() && !explicit_tile_opts => {
+                render_tilemap(&bundle.asset_map, &bundle.charmaps, rom, asset_id)
+                    .map_err(|e| e.to_string())?
+            }
+            Kind::SpriteTable if !asset.relations.tiles.is_empty() => {
+                render_sprites(&bundle.asset_map, &bundle.charmaps, rom, asset_id)
+                    .map_err(|e| e.to_string())?
+            }
+            _ => {
+                return Err(format!(
+                    "{asset_id}: asset kind {:?} cannot be rendered as PNG without explicit pixel_format",
+                    asset.kind
+                ));
+            }
+        }
+    } else {
+        return Err(format!(
+            "{asset_id}: raw entry requires explicit pixel_format to render as PNG"
+        ));
+    };
+
+    encode_rgba_png(&image)
+}
+
+/// Decode and preview a mapped asset as RGBA PNG bytes with optional overrides
+/// (`pixel_format`, `tile_order`, `transparent_zero`, `tiles_per_row`,
+/// `palette_id`, `palette_index`).
+#[wasm_bindgen]
+pub fn preview_asset_with_options(
+    rom: &[u8],
+    map_json: &str,
+    asset_id: &str,
+    options_json: &str,
+) -> Result<Vec<u8>, JsValue> {
+    preview_asset_with_options_impl(rom, map_json, asset_id, options_json)
+        .map_err(|e| JsValue::from_str(&e))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct TilemapCompositeOptions {
+    #[serde(default)]
+    width_tiles: Option<u32>,
+    #[serde(default)]
+    height_tiles: Option<u32>,
+    #[serde(default)]
+    pixel_format: Option<String>,
+    #[serde(default)]
+    transparent_zero: Option<bool>,
+    #[serde(default)]
+    tile_base: Option<u32>,
+    #[serde(default)]
+    palette_offset: Option<u8>,
+}
+
+/// Pure-Rust core implementation of [`render_tilemap_composite`].
+pub fn render_tilemap_composite_impl(
+    rom: &[u8],
+    map_json: &str,
+    tilemap_id: &str,
+    tileset_id: &str,
+    palette_id: Option<&str>,
+    options_json: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let opts: TilemapCompositeOptions = match options_json.map(str::trim) {
+        None | Some("") => TilemapCompositeOptions::default(),
+        Some(raw) => {
+            serde_json::from_str(raw).map_err(|e| format!("invalid options_json: {e}"))?
+        }
+    };
+    let bundle = load_map_and_charmaps(map_json)?;
+    check_identity_cached(&bundle.asset_map, rom)?;
+
+    let (tm_asset, tm_bytes) = decode_entry_bytes(&bundle, rom, tilemap_id)?;
+    let (ts_asset, ts_bytes) = decode_entry_bytes(&bundle, rom, tileset_id)?;
+
+    if tm_bytes.len() < 2 {
+        return Err(format!(
+            "{tilemap_id}: tilemap data ({} bytes) has no 16-bit entries",
+            tm_bytes.len()
+        ));
+    }
+    let word_count = tm_bytes.len() / 2;
+
+    let format = if let Some(ref raw) = opts.pixel_format {
+        PixelFormat::parse(raw)?
+    } else if let Some(asset) = ts_asset {
+        PixelFormat::from_asset(asset)?
+    } else {
+        PixelFormat::Bpp2Planar
+    };
+    let tiles = format.decode_tiles(&ts_bytes)?;
+
+    let default_w = tm_asset
+        .and_then(|a| a.format.width)
+        .and_then(|w| w.usize().ok())
+        .and_then(|w| u32::try_from(w).ok())
+        .filter(|&w| w > 0)
+        .unwrap_or(32);
+    let width_tiles = opts.width_tiles.unwrap_or(default_w).clamp(1, MAX_TILES_DIM);
+
+    let default_h = tm_asset
+        .and_then(|a| a.format.height)
+        .and_then(|h| h.usize().ok())
+        .and_then(|h| u32::try_from(h).ok())
+        .filter(|&h| h > 0)
+        .unwrap_or_else(|| (word_count.div_ceil(width_tiles as usize) as u32).max(1));
+    let height_tiles = opts
+        .height_tiles
+        .unwrap_or(default_h)
+        .clamp(1, MAX_TILES_DIM);
+
+    // Resolve palettes (explicit palette_id -> tilemap relations -> tileset relation -> grayscale).
+    let mut palettes: [Option<[[u8; 4]; 16]>; 16] = [None; 16];
+    let pal_names: Vec<&str> = if let Some(id) = palette_id.filter(|s| !s.is_empty()) {
+        vec![id]
+    } else if let Some(asset) = tm_asset.filter(|a| !a.relations.palettes.is_empty()) {
+        asset.relations.palettes.iter().map(String::as_str).collect()
+    } else if let Some(p) = tm_asset.and_then(|a| a.relations.palette.as_deref()) {
+        vec![p]
+    } else if let Some(p) = ts_asset.and_then(|a| a.relations.palette.as_deref()) {
+        vec![p]
+    } else {
+        Vec::new()
+    };
+
+    if !pal_names.is_empty() {
+        let loaded_pals = palette_colors(&bundle.asset_map, &bundle.charmaps, rom, &pal_names)
+            .map_err(|e| e.to_string())?;
+        for (dst, src) in palettes.iter_mut().zip(loaded_pals.into_iter()) {
+            *dst = src;
+        }
+    }
+    let fallback_pal = palettes
+        .iter()
+        .copied()
+        .flatten()
+        .next()
+        .unwrap_or_else(|| grayscale_rgba(format.colors()));
+
+    let px_w = width_tiles * 8;
+    let px_h = height_tiles * 8;
+    let max_composite_bytes = (MAX_TILES_DIM as usize * 8) * (MAX_TILES_DIM as usize * 8) * 4;
+    let mut rgba = Image::try_rgba_buffer(px_w, px_h, max_composite_bytes, "tilemap composite")
+        .map_err(|e| e.to_string())?;
+    let total_bytes = Image::rgba_len(px_w, px_h).map_err(|e| e.to_string())?;
+    rgba.resize(total_bytes, 0);
+
+    let tile_base = opts.tile_base.unwrap_or(0) as usize;
+    let pal_offset = opts.palette_offset.unwrap_or(0) & 0x0f;
+    let transparent_zero = opts.transparent_zero.unwrap_or(false);
+    let stride = px_w as usize;
+    let total_cells = (width_tiles as usize) * (height_tiles as usize);
+
+    for cell in 0..total_cells.min(word_count) {
+        let word = u16::from_le_bytes([tm_bytes[cell * 2], tm_bytes[cell * 2 + 1]]);
+        let base_tile = usize::from(word & 0x01ff);
+        let pal_idx = ((((word >> 9) & 0x0f) as u8).wrapping_add(pal_offset)) & 0x0f;
+        let bank = (word & 0x2000) != 0;
+        let h_flip = (word & 0x4000) != 0;
+        let v_flip = (word & 0x8000) != 0;
+
+        let raw_idx = base_tile + if bank && tiles.len() > 512 { 512 } else { 0 };
+        let tile_idx = raw_idx.saturating_sub(tile_base).min(tiles.len() - 1);
+        let tile = &tiles[tile_idx];
+        let pal = palettes[usize::from(pal_idx)].unwrap_or(fallback_pal);
+
+        let bx = (cell % width_tiles as usize) * 8;
+        let by = (cell / width_tiles as usize) * 8;
+        for py in 0..8 {
+            let sy = if v_flip { 7 - py } else { py };
+            for px in 0..8 {
+                let sx = if h_flip { 7 - px } else { px };
+                let ci = usize::from(tile[sy * 8 + sx]);
+                let color = if transparent_zero && ci == 0 {
+                    [0, 0, 0, 0]
+                } else {
+                    pal[ci & 0x0f]
+                };
+                let at = ((by + py) * stride + (bx + px)) * 4;
+                rgba[at..at + 4].copy_from_slice(&color);
+            }
+        }
+    }
+
+    let image = Image::try_new(px_w, px_h, rgba).map_err(|e| e.to_string())?;
+    encode_rgba_png(&image)
+}
+
+/// Composite a WonderSwan tilemap (raw or compressed) with a tileset (raw or
+/// compressed) and optional palette, returning RGBA PNG bytes.
+#[wasm_bindgen]
+pub fn render_tilemap_composite(
+    rom: &[u8],
+    map_json: &str,
+    tilemap_id: &str,
+    tileset_id: &str,
+    palette_id: Option<String>,
+    options_json: Option<String>,
+) -> Result<Vec<u8>, JsValue> {
+    render_tilemap_composite_impl(
+        rom,
+        map_json,
+        tilemap_id,
+        tileset_id,
+        palette_id.as_deref(),
+        options_json.as_deref(),
+    )
+    .map_err(|e| JsValue::from_str(&e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1407,5 +1986,450 @@ mod tests {
                 .expect("read member");
             assert_eq!(read_back, new_val);
         }
+    }
+
+    fn png_dims(png: &[u8]) -> (u32, u32) {
+        assert!(png.len() >= 24, "PNG too short");
+        assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+        let w = u32::from_be_bytes([png[16], png[17], png[18], png[19]]);
+        let h = u32::from_be_bytes([png[20], png[21], png[22], png[23]]);
+        (w, h)
+    }
+
+    fn synthetic_sdk_sound_rom() -> Vec<u8> {
+        // Minimal 64 KiB ROM containing a valid standard SDK driver + 1 playable BGM track.
+        let mut rom = vec![0x90u8; 0x10000];
+        let put = |buf: &mut [u8], pos: &mut usize, bytes: &[u8]| {
+            buf[*pos..*pos + bytes.len()].copy_from_slice(bytes);
+            *pos += bytes.len();
+        };
+        let put16 = |buf: &mut [u8], pos: &mut usize, val: u16| {
+            buf[*pos..*pos + 2].copy_from_slice(&val.to_le_bytes());
+            *pos += 2;
+        };
+
+        let slots = 0x0400u16;
+        let stride = 42u16;
+        let pitch_table = 0x0800u16;
+        let wave_bank = 0x0900u16;
+        let vibrato_table = 0x0a00u16;
+        let track_table = 0x0b00u16;
+        let sweep_table = 0x0c00u16;
+        let env_groups = 0x0c50u16;
+        let env_volumes = 0x0830u16;
+
+        let mut p = 0x0100usize;
+        // Play loop
+        put(&mut rom, &mut p, &[0x51, 0xa3]);
+        put16(&mut rom, &mut p, 0x0560); // play_index
+        put(&mut rom, &mut p, &[0xbf]);
+        put16(&mut rom, &mut p, track_table);
+        put(
+            &mut rom,
+            &mut p,
+            &[0xd1, 0xe0, 0x8b, 0xc8, 0xd1, 0xe0, 0x03, 0xc1, 0x03, 0xf8],
+        );
+
+        // Tick output-route head + scan
+        p = 0x0200;
+        put(&mut rom, &mut p, &[0xe4, 0x91, 0x3a, 0x06]);
+        put16(&mut rom, &mut p, 0x055c); // route_last
+        put(&mut rom, &mut p, &[0x74, 0x10, 0xa2]);
+        put16(&mut rom, &mut p, 0x055c);
+        put(&mut rom, &mut p, &[0xa8, 0x80, 0x90, 0x90]);
+
+        put(&mut rom, &mut p, &[0xa0]);
+        put16(&mut rom, &mut p, 0x055b); // first_track
+        put(&mut rom, &mut p, &[0xa2]);
+        put16(&mut rom, &mut p, 0x0555); // track_index
+        put(&mut rom, &mut p, &[0xc6, 0x06]);
+        put16(&mut rom, &mut p, 0x0550); // taken_mask
+        put(&mut rom, &mut p, &[0x00, 0xfe, 0x06]);
+        put16(&mut rom, &mut p, 0x0554); // phase_counter
+        put(&mut rom, &mut p, &[0xbe]);
+        put16(&mut rom, &mut p, slots);
+
+        // Channel index + bits
+        put(
+            &mut rom,
+            &mut p,
+            &[0x8a, 0x4c, 0x02, 0x80, 0xe1, 0x03, 0x88, 0x0e],
+        );
+        put16(&mut rom, &mut p, 0x0552);
+        put(
+            &mut rom,
+            &mut p,
+            &[
+                0xfe, 0xc1, 0xb0, 0x88, 0xd0, 0xc0, 0xfe, 0xc9, 0x75, 0xfa, 0xa2,
+            ],
+        );
+        put16(&mut rom, &mut p, 0x0553);
+
+        // Vibrato
+        put(&mut rom, &mut p, &[0xbb]);
+        put16(&mut rom, &mut p, vibrato_table);
+        put(
+            &mut rom,
+            &mut p,
+            &[
+                0x03, 0xd8, 0x8b, 0x54, 0x10, 0x2e, 0x8a, 0x07, 0x98, 0x03, 0xc2, 0xba, 0x80, 0x00,
+            ],
+        );
+
+        // Envelope
+        put(&mut rom, &mut p, &[0xbf]);
+        put16(&mut rom, &mut p, env_groups);
+        put(
+            &mut rom,
+            &mut p,
+            &[
+                0x83, 0xef, 0x10, 0x03, 0xf8, 0x8a, 0x64, 0x08, 0x2e, 0x8a, 0x05, 0x24, 0xf0, 0x0a,
+                0xc4, 0xbf,
+            ],
+        );
+        put16(&mut rom, &mut p, env_volumes);
+        put(
+            &mut rom,
+            &mut p,
+            &[0x32, 0xe4, 0x03, 0xf8, 0x2e, 0x8a, 0x05, 0x88, 0x44, 0x26],
+        );
+
+        // Slot stride
+        put(&mut rom, &mut p, &[0x83, 0xc6, stride as u8, 0xfe, 0x06]);
+        put16(&mut rom, &mut p, 0x0555);
+        put(&mut rom, &mut p, &[0x80, 0x3e]);
+        put16(&mut rom, &mut p, 0x0555);
+        put(&mut rom, &mut p, &[0x08]);
+
+        // Control merge
+        put(&mut rom, &mut p, &[0xe4, 0x90, 0x8a, 0x26]);
+        put16(&mut rom, &mut p, 0x0551);
+        put(
+            &mut rom,
+            &mut p,
+            &[0x80, 0xe4, 0x0f, 0x0a, 0xc4, 0x80, 0x3e],
+        );
+        put16(&mut rom, &mut p, 0x055e);
+        put(
+            &mut rom,
+            &mut p,
+            &[0x00, 0x74, 0x02, 0x0c, 0x22, 0xe6, 0x90, 0xa0],
+        );
+        put16(&mut rom, &mut p, 0x055a);
+        put(&mut rom, &mut p, &[0x22, 0x06]);
+        put16(&mut rom, &mut p, 0x0558);
+        put(&mut rom, &mut p, &[0x74, 0x10, 0xbb]);
+        put16(&mut rom, &mut p, 0x0406);
+        put(&mut rom, &mut p, &[0x8a, 0x26]);
+        put16(&mut rom, &mut p, 0x0559);
+
+        // Fetch prefix at 0x0480
+        p = 0x0480;
+        put(&mut rom, &mut p, &[0x32, 0xe4, 0xbb]);
+        put16(&mut rom, &mut p, pitch_table);
+        put(&mut rom, &mut p, &[0x03, 0xd8, 0x2e, 0x8b, 0x1f]);
+
+        // Wave copy
+        put(&mut rom, &mut p, &[0xbf]);
+        put16(&mut rom, &mut p, 0x0564);
+        put(&mut rom, &mut p, &[0x8a, 0x0e]);
+        put16(&mut rom, &mut p, 0x0552);
+        put(
+            &mut rom,
+            &mut p,
+            &[
+                0x32, 0xed, 0x03, 0xf9, 0x8a, 0x44, 0x25, 0x3a, 0x05, 0x74, 0x10, 0x88, 0x05, 0x32,
+                0xe4, 0x56, 0xbe,
+            ],
+        );
+        put16(&mut rom, &mut p, wave_bank);
+        put(&mut rom, &mut p, &[0x32, 0xe4, 0x03, 0xf0, 0xbf]);
+        put16(&mut rom, &mut p, 0x0600); // wave_ram
+
+        // Sweep table
+        put(
+            &mut rom,
+            &mut p,
+            &[0xe6, 0x8d, 0x8a, 0xc4, 0x25, 0x0f, 0x00, 0x48, 0xbe],
+        );
+        put16(&mut rom, &mut p, sweep_table);
+        put(&mut rom, &mut p, &[0x03, 0xf0, 0x2e, 0x8a, 0x04, 0xe6, 0x8c]);
+
+        // Voice clear/start helper calls
+        let cv_off = 0x0680u16;
+        put(&mut rom, &mut p, &[0x9a]);
+        put16(&mut rom, &mut p, cv_off);
+        put16(&mut rom, &mut p, 0xf000);
+        put(
+            &mut rom,
+            &mut p,
+            &[0x8a, 0xc8, 0x32, 0xed, 0x8a, 0x44, 0x0c, 0x32, 0xe4],
+        );
+        put(&mut rom, &mut p, &[0x9a]);
+        put16(&mut rom, &mut p, 0x06a0);
+        put16(&mut rom, &mut p, 0xf000);
+
+        // Fetch prologue at 0x0580
+        p = 0x0580;
+        put(
+            &mut rom,
+            &mut p,
+            &[
+                0x8b, 0x1c, 0xd1, 0xe3, 0x03, 0x5c, 0x03, 0xb8, 0x00, 0xf0, 0x8e, 0xc0, 0xff, 0x04,
+                0x26, 0x8a, 0x07, 0x43,
+            ],
+        );
+        rom[0x0580 + 26] = 0xe9;
+
+        // clear_voice at 0x0680
+        p = usize::from(cv_off);
+        put(&mut rom, &mut p, &[0xc6, 0x06]);
+        put16(&mut rom, &mut p, 0x055e);
+        put(&mut rom, &mut p, &[0x00, 0xc7, 0x06]);
+        put16(&mut rom, &mut p, 0x0570); // voice_state
+        put(&mut rom, &mut p, &[0x00, 0x00]);
+
+        // Pitch table + wave 0
+        for class in 0..12u16 {
+            let period = 1000u16 - class * 30;
+            let at = usize::from(pitch_table) + usize::from(class) * 2;
+            rom[at..at + 2].copy_from_slice(&period.to_le_bytes());
+        }
+        rom[usize::from(wave_bank)..usize::from(wave_bank) + 8].fill(0x00);
+        rom[usize::from(wave_bank) + 8..usize::from(wave_bank) + 16].fill(0xff);
+
+        // Track table: 1 track (slot 0, ch 0, seq at 0x2000), sentinel 0xffff
+        let tt = usize::from(track_table);
+        rom[tt..tt + 6].copy_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x20]);
+        rom[tt + 6..tt + 12].fill(0xff);
+        rom[0x2000..0x2008].copy_from_slice(&[0x00, 0x00, 0x0f, 0x00, 0x40, 0x06, 0xff, 0x00]);
+        rom
+    }
+
+    #[test]
+    fn discover_and_render_sound_tracks_round_trip_and_errors() {
+        let rom = synthetic_sdk_sound_rom();
+        let disc_json = discover_sound_tracks_impl(&rom).expect("discover sound tracks");
+        let disc: Value = serde_json::from_str(&disc_json).unwrap();
+        assert_eq!(disc["driver"], "ws.sound.sdk");
+        let tracks = disc["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0]["index"], 0);
+        assert_eq!(tracks[0]["offset"], 0x2000);
+        assert_eq!(tracks[0]["kind"], "bgm");
+
+        let wav = render_sound_track_wav_impl(&rom, 0, 2.0).expect("render wav");
+        assert!(wav.len() > 44);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+
+        // Error handling on OOB track, empty ROM, garbage ROM
+        assert!(render_sound_track_wav_impl(&rom, 5, 2.0).is_err());
+        assert!(discover_sound_tracks_impl(&[]).is_err());
+        assert!(discover_sound_tracks_impl(&[0xab; 1024]).is_err());
+        assert!(render_sound_track_wav_impl(&[0xab; 1024], 0, 5.0).is_err());
+    }
+
+    #[test]
+    fn preview_asset_with_options_formats_tile_orders_and_transparent_zero() {
+        let mut rom = synthetic_rom();
+        // Put 4 distinct 4bpp-packed tiles (128 bytes) at 0x0800
+        // Tile 0: pixel (0,0) = 0 (transparent if enabled), pixel (1,0) = 1
+        // Tile 1: all index 2; Tile 2: all index 3; Tile 3: all index 4
+        rom[0x0800..0x0880].fill(0);
+        rom[0x0800] = 0x01; // pixel 0 = 0, pixel 1 = 1
+        rom[0x0820..0x0840].fill(0x22);
+        rom[0x0840..0x0860].fill(0x33);
+        rom[0x0860..0x0880].fill(0x44);
+
+        // Two RGB444 palettes (64 bytes) at 0x0900
+        for p in 0..2usize {
+            for c in 0..16usize {
+                let word = if p == 0 {
+                    ((c as u16) << 8) | 0x000f
+                } else {
+                    ((c as u16) << 4) | 0x0f00
+                };
+                let at = 0x0900 + (p * 16 + c) * 2;
+                rom[at..at + 2].copy_from_slice(&word.to_le_bytes());
+            }
+        }
+        fix_checksum(&mut rom).expect("fix checksum");
+
+        let sha = sha256_hex(&rom);
+        let map = json!({
+            "schema": "swankit-asset-map/1",
+            "rom": { "sha256": sha, "size": rom.len() },
+            "assets": [
+                {
+                    "id": "tiles.quad",
+                    "kind": "tiles",
+                    "offset": "0x0800",
+                    "length": 128,
+                    "format": { "bpp": 4, "layout": "packed" }
+                },
+                {
+                    "id": "pal.dual",
+                    "kind": "palette",
+                    "offset": "0x0900",
+                    "length": 64,
+                    "format": { "palette_format": "rgb444" }
+                }
+            ]
+        })
+        .to_string();
+
+        // Linear 4bpp-packed, 4 tiles per row -> 32x8
+        let png_lin = preview_asset_with_options_impl(
+            &rom,
+            &map,
+            "tiles.quad",
+            r#"{"pixel_format":"ws.tiles.4bpp-packed","tile_order":"linear","tiles_per_row":4,"palette_id":"pal.dual","palette_index":1}"#,
+        )
+        .expect("linear");
+        assert_eq!(png_dims(&png_lin), (32, 8));
+
+        // 1x2 -> 2 cells, 2 per row -> 16x16
+        let png_1x2 = preview_asset_with_options_impl(
+            &rom,
+            &map,
+            "tiles.quad",
+            r#"{"pixel_format":"4bpp-packed","tile_order":"1x2","tiles_per_row":2}"#,
+        )
+        .expect("1x2");
+        assert_eq!(png_dims(&png_1x2), (16, 16));
+
+        // 2x2 and 2x2-col -> 1 cell of 16x16
+        let png_2x2 = preview_asset_with_options_impl(
+            &rom,
+            &map,
+            "tiles.quad",
+            r#"{"pixel_format":"4bpp-packed","tile_order":"2x2","transparent_zero":true}"#,
+        )
+        .expect("2x2");
+        assert_eq!(png_dims(&png_2x2), (16, 16));
+
+        let png_2x2_col = preview_asset_with_options_impl(
+            &rom,
+            &map,
+            "tiles.quad",
+            r#"{"pixel_format":"4bpp-packed","tile_order":"2x2-col","transparent_zero":true}"#,
+        )
+        .expect("2x2-col");
+        assert_eq!(png_dims(&png_2x2_col), (16, 16));
+        assert_ne!(png_2x2, png_2x2_col, "2x2 and 2x2-col must arrange tiles differently");
+
+        // Verify transparent_zero sets alpha=0 on pixel (0,0) vs opaque when false
+        let dec_trans = formatkit_codec::decode_png_rgba(&png_2x2, 1024 * 1024)
+            .expect("decode trans png");
+        assert_eq!(dec_trans.rgba[3], 0, "index 0 should have alpha=0");
+        assert_eq!(dec_trans.rgba[7], 255, "index 1 should have alpha=255");
+
+        // 1bpp, 2bpp-planar, 4bpp-planar format overrides all produce valid PNGs
+        for fmt in ["1bpp", "ws.tiles.1bpp", "2bpp-planar", "4bpp-planar"] {
+            let opts = json!({ "pixel_format": fmt, "tiles_per_row": 8 }).to_string();
+            let png = preview_asset_with_options_impl(&rom, &map, "tiles.quad", &opts)
+                .expect(fmt);
+            let (w, h) = png_dims(&png);
+            assert!(w >= 8 && h >= 8);
+        }
+    }
+
+    #[test]
+    fn render_tilemap_composite_hflip_vflip_palettes_compressed_and_oob_clamp() {
+        let mut rom = synthetic_rom();
+
+        // Build 2 asymmetric 2bpp planar tiles (32 bytes):
+        // Tile 0: only top-left pixel (0,0) = index 1 (row 0 bit 7 = 1 in plane 0)
+        // Tile 1: only bottom-right pixel (7,7) = index 2 (row 7 bit 0 = 1 in plane 1)
+        let mut tiles_raw = vec![0u8; 32];
+        tiles_raw[0] = 0x80; // tile 0, row 0, plane 0 -> (0,0) = 1
+        tiles_raw[16 + 15] = 0x01; // tile 1, row 7, plane 1 -> (7,7) = 2
+        let tiles_lz = ws_compress::rle_77ee::encode(&tiles_raw).expect("encode tiles rle");
+
+        // Build 2x2 tilemap (4 words = 8 bytes):
+        // (0,0): tile 0, pal 0, normal        -> pixel (0,0) = pal0[1]
+        // (1,0): tile 0, pal 1, hflip (0x4000)-> pixel (15,0) = pal1[1]
+        // (0,1): tile 0, pal 0, vflip (0x8000)-> pixel (0,15) = pal0[1]
+        // (1,1): tile 500 (OOB -> clamps to tile 1!), pal 1, normal -> pixel (15,15) = pal1[2]
+        let words: [u16; 4] = [
+            0x0000,
+            0x4000 | (1 << 9),
+            0x8000,
+            500 | (1 << 9),
+        ];
+        let mut tm_raw = Vec::with_capacity(8);
+        for w in words {
+            tm_raw.extend_from_slice(&w.to_le_bytes());
+        }
+        let tm_lz = ws_compress::rle_77ee::encode(&tm_raw).expect("encode tm rle");
+
+        // Palette 0 at 0x0a00: color 1 = pure red (0x0f00)
+        // Palette 1 at 0x0a20: color 1 = pure green (0x00f0), color 2 = pure blue (0x000f)
+        rom[0x0a00..0x0a40].fill(0);
+        rom[0x0a02..0x0a04].copy_from_slice(&0x0f00u16.to_le_bytes()); // pal 0, idx 1 = red
+        rom[0x0a22..0x0a24].copy_from_slice(&0x00f0u16.to_le_bytes()); // pal 1, idx 1 = green
+        rom[0x0a24..0x0a26].copy_from_slice(&0x000fu16.to_le_bytes()); // pal 1, idx 2 = blue
+
+        rom[0x0b00..0x0b00 + tiles_lz.len()].copy_from_slice(&tiles_lz);
+        rom[0x0c00..0x0c00 + tm_lz.len()].copy_from_slice(&tm_lz);
+        fix_checksum(&mut rom).expect("fix checksum");
+
+        let sha = sha256_hex(&rom);
+        let map = json!({
+            "schema": "swankit-asset-map/1",
+            "rom": { "sha256": sha, "size": rom.len() },
+            "assets": [
+                {
+                    "id": "ts.lz",
+                    "kind": "tiles",
+                    "offset": "0x0b00",
+                    "length": tiles_lz.len(),
+                    "codec": "ws-rle-77ee",
+                    "format": { "bpp": 2, "layout": "planar" }
+                },
+                {
+                    "id": "tm.lz",
+                    "kind": "tilemap",
+                    "offset": "0x0c00",
+                    "length": tm_lz.len(),
+                    "codec": "ws-rle-77ee",
+                    "format": { "width": 2, "height": 2 }
+                },
+                {
+                    "id": "pal.2",
+                    "kind": "palette",
+                    "offset": "0x0a00",
+                    "length": 64,
+                    "format": { "palette_format": "rgb444" }
+                }
+            ]
+        })
+        .to_string();
+
+        let png = render_tilemap_composite_impl(&rom, &map, "tm.lz", "ts.lz", Some("pal.2"), None)
+            .expect("composite render");
+        assert_eq!(png_dims(&png), (16, 16));
+        let img = formatkit_codec::decode_png_rgba(&png, 1024 * 1024).expect("decode");
+        let px = |x: usize, y: usize| -> [u8; 4] {
+            let at = (y * 16 + x) * 4;
+            [img.rgba[at], img.rgba[at + 1], img.rgba[at + 2], img.rgba[at + 3]]
+        };
+        assert_eq!(px(0, 0), [255, 0, 0, 255], "(0,0) normal pal 0 red");
+        assert_eq!(px(15, 0), [0, 255, 0, 255], "(15,0) hflip pal 1 green");
+        assert_eq!(px(0, 15), [255, 0, 0, 255], "(0,15) vflip pal 0 red");
+        assert_eq!(px(15, 15), [0, 0, 255, 255], "(15,15) OOB clamped to tile 1 pal 1 blue");
+
+        // Grayscale fallback when palette_id is None
+        let png_gray = render_tilemap_composite_impl(
+            &rom,
+            &map,
+            "tm.lz",
+            "ts.lz",
+            None,
+            Some(r#"{"width_tiles":2,"height_tiles":2,"transparent_zero":true}"#),
+        )
+        .expect("grayscale composite");
+        assert_eq!(png_dims(&png_gray), (16, 16));
     }
 }

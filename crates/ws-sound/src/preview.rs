@@ -1,0 +1,389 @@
+//! High-level, WASM-safe ROM sound discovery and bounded 16-bit PCM WAV synthesis.
+//!
+//! Discovers linked sound drivers directly from ROM bytes, enumerates playable
+//! BGM/SFX track groups, and synthesizes bounded 24 kHz stereo WAV previews
+//! without filesystem access or panics on malformed inputs.
+
+use crate::drivers::{
+    sdk_discover::{discover_sdk_link, FetchVariant, SdkDiscovery},
+    sdk_driver::{field, SdkDriver, Target, VoiceTrigger},
+};
+use crate::hardware::{CPU_HZ, OUTPUT_HZ};
+use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_EVENTS, MAX_FRAMES};
+use crate::WaveBank;
+use formatkit_core::{Error, Result};
+use serde::{Deserialize, Serialize};
+use ws_rom::{BankState, RomGeometry};
+
+/// Default WonderSwan VBlank frame length in CPU cycles (159 scanlines * 256 cycles).
+pub const DEFAULT_CYCLES_PER_TICK: u64 = 40_704;
+/// WonderSwan scanline length in CPU cycles (WSdev Timing).
+const CYCLES_PER_SCANLINE: u64 = 256;
+/// Maximum chained voice descriptors followed per voice trigger.
+const MAX_VOICE_CHAIN: usize = 64;
+/// Maximum raw track-table entries scanned during discovery.
+const MAX_SCANNED_TRACK_ENTRIES: usize = 512;
+/// Default render duration when caller passes `<= 0.0` or non-finite seconds.
+pub const DEFAULT_MAX_SECONDS: f32 = 30.0;
+/// Minimum clamped render duration in seconds.
+pub const MIN_RENDER_SECONDS: f32 = 1.0;
+/// Maximum clamped render duration in seconds.
+pub const MAX_RENDER_SECONDS: f32 = 180.0;
+/// Brief tail (in VBlank ticks) appended after all slots finish so SFX release cleanly.
+const SILENCE_TAIL_TICKS: u32 = 15;
+
+/// One playable song or sound-effect group discovered in a ROM's sound table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoveredTrack {
+    pub index: usize,
+    pub name: String,
+    pub offset: usize,
+    pub first_track: u16,
+    pub track_count: u16,
+    pub channels: Vec<u8>,
+    pub estimated_seconds: f32,
+    pub kind: String,
+}
+
+/// Complete sound-driver discovery report for a ROM image.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SoundDiscovery {
+    pub driver: String,
+    pub driver_label: String,
+    pub segment_file_offset: usize,
+    pub data_segment: u16,
+    pub tracks: Vec<DiscoveredTrack>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RawTrackEntry {
+    track_index: u16,
+    slot: u16,
+    channel: u8,
+    sequence_offset: u16,
+}
+
+fn driver_label(variant: FetchVariant) -> &'static str {
+    match variant {
+        FetchVariant::NearJumps => "Standard SDK 2-byte-cell (near jumps)",
+        FetchVariant::ShortJumps => "Standard SDK 2-byte-cell (short jumps)",
+        FetchVariant::JumpTable => "Extended SDK 2-byte-cell (jump table)",
+        FetchVariant::Unknown => "Standard SDK 2-byte-cell",
+    }
+}
+
+fn scan_sdk_tracks(rom: &[u8], disc: &SdkDiscovery) -> Vec<DiscoveredTrack> {
+    let seq_seg_off = disc.sequence_segment_offset(rom.len());
+    if seq_seg_off >= rom.len() {
+        return Vec::new();
+    }
+    let seg_end = seq_seg_off.saturating_add(0x10000).min(rom.len());
+    let seq_seg = &rom[seq_seg_off..seg_end];
+    let stride = disc.link.slot_stride;
+    if stride == 0 {
+        return Vec::new();
+    }
+
+    let mut raw = Vec::new();
+    let mut pos = usize::from(disc.link.track_table);
+    for idx in 0..MAX_SCANNED_TRACK_ENTRIES {
+        if pos.saturating_add(6) > seq_seg.len() {
+            break;
+        }
+        let slot_off = u16::from_le_bytes([seq_seg[pos], seq_seg[pos + 1]]);
+        let flags = u16::from_le_bytes([seq_seg[pos + 2], seq_seg[pos + 3]]);
+        let seq_off = u16::from_le_bytes([seq_seg[pos + 4], seq_seg[pos + 5]]);
+        if !slot_off.is_multiple_of(stride) || slot_off / stride >= 8 {
+            break;
+        }
+        if flags > 0xff || seq_off == 0 || usize::from(seq_off).saturating_add(6) > seq_seg.len() {
+            break;
+        }
+        raw.push(RawTrackEntry {
+            track_index: idx as u16,
+            slot: slot_off / stride,
+            channel: (flags as u8) & 3,
+            sequence_offset: seq_off,
+        });
+        pos += 6;
+    }
+
+    // Group consecutive track entries into playable songs/SFX.
+    // A new group begins when slot index wraps/repeats, crosses the BGM (0..3) /
+    // SFX (4..7) boundary, or reaches 4 tracks.
+    let mut tracks = Vec::new();
+    let mut bgm_num = 0usize;
+    let mut sfx_num = 0usize;
+    let mut i = 0usize;
+    while i < raw.len() {
+        let first = raw[i];
+        let is_sfx_bank = first.slot >= 4;
+        let mut end = i + 1;
+        while end < raw.len() && (end - i) < 4 {
+            let prev = raw[end - 1];
+            let cur = raw[end];
+            if (cur.slot >= 4) != is_sfx_bank || cur.slot <= prev.slot {
+                break;
+            }
+            end += 1;
+        }
+        let group = &raw[i..end];
+        let mut channels: Vec<u8> = group.iter().map(|e| e.channel).collect();
+        channels.sort_unstable();
+        channels.dedup();
+
+        let is_sfx = is_sfx_bank && group.len() == 1;
+        let (kind, name, estimated_seconds) = if is_sfx {
+            sfx_num += 1;
+            ("sfx".to_owned(), format!("SFX {sfx_num:02}"), 3.0f32)
+        } else {
+            bgm_num += 1;
+            ("bgm".to_owned(), format!("BGM {bgm_num:02}"), 30.0f32)
+        };
+
+        tracks.push(DiscoveredTrack {
+            index: tracks.len(),
+            name,
+            offset: seq_seg_off.saturating_add(usize::from(first.sequence_offset)),
+            first_track: first.track_index,
+            track_count: group.len() as u16,
+            channels,
+            estimated_seconds,
+            kind,
+        });
+        i = end;
+    }
+    tracks
+}
+
+/// Auto-detect a supported WonderSwan sound driver in `rom` and enumerate its
+/// playable tracks.
+pub fn discover_rom_sound(rom: &[u8]) -> Result<SoundDiscovery> {
+    if rom.is_empty() {
+        return Err(Error::Malformed("ROM image is empty".into()));
+    }
+    let disc = discover_sdk_link(rom)?;
+    let tracks = scan_sdk_tracks(rom, &disc);
+    Ok(SoundDiscovery {
+        driver: "ws.sound.sdk".to_owned(),
+        driver_label: driver_label(disc.fetch_variant).to_owned(),
+        segment_file_offset: disc.segment_file_offset,
+        data_segment: disc.data_segment,
+        tracks,
+    })
+}
+
+/// Clamp `max_seconds` to a safe, bounded duration for WASM/native rendering.
+pub fn clamp_render_seconds(max_seconds: f32) -> f32 {
+    if !max_seconds.is_finite() || max_seconds <= 0.0 {
+        DEFAULT_MAX_SECONDS
+    } else {
+        max_seconds.clamp(MIN_RENDER_SECONDS, MAX_RENDER_SECONDS)
+    }
+}
+
+/// Synthesize a single discovered track from `rom` into a 16-bit stereo 24 kHz
+/// PCM WAV buffer, clamped safely to `1.0..=180.0` seconds (default `30.0`).
+pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) -> Result<Vec<u8>> {
+    if rom.is_empty() {
+        return Err(Error::Malformed("ROM image is empty".into()));
+    }
+    let disc = discover_sdk_link(rom)?;
+    let tracks = scan_sdk_tracks(rom, &disc);
+    let track = tracks.get(track_index).ok_or(Error::InvalidField {
+        what: "sound track index",
+        value: track_index as u64,
+    })?;
+
+    let seconds = clamp_render_seconds(max_seconds);
+    let max_ticks = (((f64::from(seconds) * f64::from(CPU_HZ)) / DEFAULT_CYCLES_PER_TICK as f64)
+        .round() as u32)
+        .clamp(1, 20_000);
+
+    let code_off = disc.segment_file_offset;
+    let seq_off = disc.sequence_segment_offset(rom.len());
+    if code_off >= rom.len() || seq_off >= rom.len() {
+        return Err(Error::Malformed(
+            "discovered SDK sound segment exceeds ROM length".into(),
+        ));
+    }
+    let code_seg = &rom[code_off..code_off.saturating_add(0x10000).min(rom.len())];
+    let seq_seg = &rom[seq_off..seq_off.saturating_add(0x10000).min(rom.len())];
+
+    let mut model = SdkDriver::with_sequence_segment(disc.link, code_seg, seq_seg, true)?;
+    model.reset(0)?;
+    model.start(track.first_track, track.track_count)?;
+
+    let tick_cycles = DEFAULT_CYCLES_PER_TICK as u32;
+    let mut idle_ticks = 0u32;
+    let mut simulated_ticks = 0u32;
+    for t in 0..max_ticks {
+        if t > 0 {
+            model.advance_hardware(tick_cycles);
+        }
+        if let Err(err) = model.tick() {
+            // If we already captured meaningful audio before hitting an
+            // unmodelled edge (e.g. missing voice_table on a late SFX), stop
+            // cleanly rather than failing the whole preview.
+            if t >= 30 && !model.writes.is_empty() {
+                break;
+            }
+            return Err(err);
+        }
+        simulated_ticks = t + 1;
+
+        let any_active = (0..8u16).any(|slot| {
+            let base = disc
+                .link
+                .slots
+                .wrapping_add(slot.wrapping_mul(disc.link.slot_stride));
+            let lo = model.ram[usize::from(base.wrapping_add(field::POSITION))];
+            let hi = model.ram[usize::from(base.wrapping_add(field::POSITION).wrapping_add(1))];
+            u16::from_le_bytes([lo, hi]) != 0xffff
+        });
+        let voice_active = model.ram[usize::from(disc.link.globals.voice_active)] != 0;
+        if !any_active && !voice_active {
+            idle_ticks += 1;
+            if idle_ticks >= SILENCE_TAIL_TICKS {
+                break;
+            }
+        } else {
+            idle_ticks = 0;
+        }
+    }
+
+    let total_cycles = u64::from(simulated_ticks)
+        .checked_mul(DEFAULT_CYCLES_PER_TICK)
+        .ok_or_else(|| Error::Malformed("sound render cycle count overflow".into()))?;
+    let max_allowed_frames = (OUTPUT_HZ as usize)
+        .saturating_mul(MAX_RENDER_SECONDS as usize)
+        .min(MAX_FRAMES);
+    let frames = usize::try_from(total_cycles / 128)
+        .map_err(|_| Error::Malformed("WAV frame count overflow".into()))?
+        .clamp(1, max_allowed_frames);
+
+    let mut image = [0u8; 64];
+    let mut events = Vec::with_capacity(model.writes.len().min(MAX_EVENTS));
+    for w in &model.writes {
+        if events.len() >= MAX_EVENTS {
+            break;
+        }
+        let cycle = u64::from(w.tick).saturating_mul(DEFAULT_CYCLES_PER_TICK);
+        let action = match w.target {
+            Target::Port(port) => Action::Write {
+                port,
+                value: w.value as u8,
+            },
+            Target::WaveWord(addr) => {
+                let Some(offset) = addr
+                    .checked_sub(disc.link.wave_ram)
+                    .map(usize::from)
+                    .filter(|&at| at + 1 < image.len())
+                else {
+                    continue;
+                };
+                image[offset] = w.value as u8;
+                image[offset + 1] = (w.value >> 8) as u8;
+                Action::Waves(WaveBank::decode(&image)?)
+            }
+        };
+        events.push(CycleEvent { cycle, action });
+    }
+
+    if !model.voice_triggers.is_empty() {
+        append_voice_pcm_events(
+            rom,
+            code_seg,
+            disc.link.voice_table,
+            &model.voice_triggers,
+            DEFAULT_CYCLES_PER_TICK,
+            total_cycles,
+            &mut events,
+        );
+        events.sort_by_key(|e| e.cycle);
+    }
+
+    let pcm = render_cycles(&events, frames, CounterReload::NextPeriod)?;
+    pcm.to_wav_bytes()
+}
+
+fn append_voice_pcm_events(
+    rom: &[u8],
+    segment: &[u8],
+    voice_table: Option<u16>,
+    triggers: &[VoiceTrigger],
+    cycles_per_tick: u64,
+    total_cycles: u64,
+    events: &mut Vec<CycleEvent>,
+) {
+    let Ok(geometry) = RomGeometry::new(rom.len()) else {
+        return;
+    };
+    for (idx, trig) in triggers.iter().enumerate() {
+        let next_start = triggers
+            .get(idx + 1)
+            .map(|t| u64::from(t.tick).saturating_mul(cycles_per_tick))
+            .unwrap_or(total_cycles)
+            .min(total_cycles);
+        let step = u64::from(trig.hblank_reload).max(1) * CYCLES_PER_SCANLINE;
+        let mut cycle = u64::from(trig.tick).saturating_mul(cycles_per_tick);
+        let mut ptr = trig.pointer;
+        let mut bank = trig.bank;
+        let mut len = trig.length;
+        let mut next = trig.next;
+        let mut chains = 0usize;
+        while cycle < next_start && events.len() < MAX_EVENTS {
+            if len == 0 {
+                if next == 0xffff || chains >= MAX_VOICE_CHAIN {
+                    if events.len() + 2 <= MAX_EVENTS {
+                        events.push(CycleEvent {
+                            cycle,
+                            action: Action::Write {
+                                port: 0x94,
+                                value: 0,
+                            },
+                        });
+                        events.push(CycleEvent {
+                            cycle,
+                            action: Action::Write {
+                                port: 0x89,
+                                value: 0,
+                            },
+                        });
+                    }
+                    break;
+                }
+                let Some(table) = voice_table else { break };
+                let entry = usize::from(table.wrapping_add(next.wrapping_mul(8)));
+                if entry + 8 > segment.len() {
+                    break;
+                }
+                ptr = u16::from_le_bytes([segment[entry], segment[entry + 1]]);
+                bank = segment[entry + 2];
+                len = u16::from_le_bytes([segment[entry + 4], segment[entry + 5]]);
+                next = u16::from_le_bytes([segment[entry + 6], segment[entry + 7]]);
+                chains += 1;
+                continue;
+            }
+            let banks = BankState {
+                c2: u16::from(bank),
+                ..BankState::RESET
+            };
+            let phys = 0x20000u32 + u32::from(ptr);
+            if let Some(off) = geometry.address_to_file_offset(phys, banks) {
+                if let Some(&sample) = rom.get(off) {
+                    events.push(CycleEvent {
+                        cycle,
+                        action: Action::Write {
+                            port: 0x89,
+                            value: sample,
+                        },
+                    });
+                }
+            }
+            ptr = ptr.wrapping_add(1);
+            len -= 1;
+            cycle = cycle.saturating_add(step);
+        }
+    }
+}
