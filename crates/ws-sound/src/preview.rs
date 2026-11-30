@@ -9,7 +9,7 @@ use crate::drivers::{
     sdk_driver::{field, SdkDriver, Target, VoiceTrigger},
 };
 use crate::hardware::{CPU_HZ, OUTPUT_HZ};
-use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_EVENTS, MAX_FRAMES};
+use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_FRAMES};
 use crate::WaveBank;
 use formatkit_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,8 @@ pub const MIN_RENDER_SECONDS: f32 = 1.0;
 pub const MAX_RENDER_SECONDS: f32 = 180.0;
 /// Brief tail (in VBlank ticks) appended after all slots finish so SFX release cleanly.
 const SILENCE_TAIL_TICKS: u32 = 15;
+/// Maximum cycle events buffered during bounded preview synthesis (keeps WASM32 peak RAM low).
+pub const PREVIEW_MAX_EVENTS: usize = 250_000;
 
 /// One playable song or sound-effect group discovered in a ROM's sound table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -263,9 +265,9 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
         .clamp(1, max_allowed_frames);
 
     let mut image = [0u8; 64];
-    let mut events = Vec::with_capacity(model.writes.len().min(MAX_EVENTS));
+    let mut events = Vec::with_capacity(model.writes.len().min(PREVIEW_MAX_EVENTS));
     for w in &model.writes {
-        if events.len() >= MAX_EVENTS {
+        if events.len() >= PREVIEW_MAX_EVENTS {
             break;
         }
         let cycle = u64::from(w.tick).saturating_mul(DEFAULT_CYCLES_PER_TICK);
@@ -303,7 +305,10 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
         events.sort_by_key(|e| e.cycle);
     }
 
+    // Release driver RAM and write logs before allocating PCM / WAV buffers.
+    drop(model);
     let pcm = render_cycles(&events, frames, CounterReload::NextPeriod)?;
+    drop(events);
     pcm.to_wav_bytes()
 }
 
@@ -332,10 +337,10 @@ fn append_voice_pcm_events(
         let mut len = trig.length;
         let mut next = trig.next;
         let mut chains = 0usize;
-        while cycle < next_start && events.len() < MAX_EVENTS {
+        while cycle < next_start && events.len() < PREVIEW_MAX_EVENTS {
             if len == 0 {
                 if next == 0xffff || chains >= MAX_VOICE_CHAIN {
-                    if events.len() + 2 <= MAX_EVENTS {
+                    if events.len() + 2 <= PREVIEW_MAX_EVENTS {
                         events.push(CycleEvent {
                             cycle,
                             action: Action::Write {

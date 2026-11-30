@@ -252,15 +252,15 @@ pub fn discover_sdk_link(rom: &[u8]) -> Result<SdkDiscovery> {
         }
         _ => {
             // Some builds factor the output-route check into a near helper called
-            // immediately before tick_scan (`CALL rel16` = E8 lo hi).
+            // immediately before tick_scan (`CALL rel16` = E8 lo hi, 16-bit IP wrap).
             let factored = if tick_scan_off >= 3 && seg[tick_scan_off - 3] == 0xe8 {
-                let rel = read_u16(seg, tick_scan_off - 2).unwrap() as i16;
-                let target = (tick_scan_off as isize).wrapping_add(isize::from(rel));
-                usize::try_from(target).ok().and_then(|t| {
-                    let win = seg.get(t..seg.len().min(t.saturating_add(32)))?;
-                    let pos = find_pattern(win, TICK_HEAD_PAT)?;
-                    Some((tick_scan_off - 3, read_u16(win, pos + 4)?))
-                })
+                let rel = read_u16(seg, tick_scan_off - 2).unwrap();
+                let target = usize::from((tick_scan_off as u16).wrapping_add(rel));
+                seg.get(target..seg.len().min(target.saturating_add(32)))
+                    .and_then(|win| {
+                        let pos = find_pattern(win, TICK_HEAD_PAT)?;
+                        Some((tick_scan_off - 3, read_u16(win, pos + 4)?))
+                    })
             } else {
                 None
             };

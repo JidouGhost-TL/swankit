@@ -9,8 +9,8 @@ use formatkit_core::{Image, Result};
 use formatkit_pixel::{grayscale_palette, nearest_palette_index, PaletteDistanceMetric};
 use std::collections::BTreeMap;
 use ws_gfx::{
-    decode_tile, encode_tile, transparent, ColorPalettes, MapEntry, Sprite, TileFormat, HEIGHT,
-    WIDTH,
+    decode_tile, encode_tile, transparent, Arrangement, ColorPalettes, MapEntry, Order, Sprite,
+    TileFormat, HEIGHT, WIDTH,
 };
 
 /// Largest rendered image.
@@ -1029,4 +1029,385 @@ pub(crate) fn unrender_tilemap_with(
         approximated,
         allocated,
     })
+}
+
+/// Pixel format for options-aware tile sheets and composite tilemap rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TilePixelFormat {
+    Bpp1,
+    Bpp2Planar,
+    Bpp4Planar,
+    Bpp4Packed,
+}
+
+impl TilePixelFormat {
+    /// Parse a format string (`1bpp`, `2bpp-planar`, `4bpp-planar`, `4bpp-packed`,
+    /// or `ws.tiles.*` aliases).
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim() {
+            "ws.tiles.2bpp-planar" | "2bpp-planar" | "2bpp" => Ok(Self::Bpp2Planar),
+            "ws.tiles.4bpp-planar" | "4bpp-planar" => Ok(Self::Bpp4Planar),
+            "ws.tiles.4bpp-packed" | "4bpp-packed" => Ok(Self::Bpp4Packed),
+            "ws.tiles.1bpp" | "1bpp" => Ok(Self::Bpp1),
+            other => Err(malformed(format!(
+                "unsupported pixel_format {other:?}; expected 1bpp, 2bpp-planar, 4bpp-planar, or 4bpp-packed"
+            ))),
+        }
+    }
+
+    /// Derive the pixel format from an asset's metadata (reusing [`tile_format`] for 2bpp/4bpp).
+    pub fn from_asset(asset: &Asset) -> Result<Self> {
+        let default_bpp = if asset.kind == Kind::Font { 1 } else { 2 };
+        if asset.format.bpp.unwrap_or(default_bpp) == 1 {
+            return Ok(Self::Bpp1);
+        }
+        match tile_format(asset)? {
+            TileFormat::Bpp2 => Ok(Self::Bpp2Planar),
+            TileFormat::Bpp4Planar => Ok(Self::Bpp4Planar),
+            TileFormat::Bpp4Packed => Ok(Self::Bpp4Packed),
+        }
+    }
+
+    pub const fn bytes_per_tile(self) -> usize {
+        match self {
+            Self::Bpp1 => 8,
+            Self::Bpp2Planar => 16,
+            Self::Bpp4Planar | Self::Bpp4Packed => 32,
+        }
+    }
+
+    pub const fn colors(self) -> usize {
+        match self {
+            Self::Bpp1 => 2,
+            Self::Bpp2Planar => 4,
+            Self::Bpp4Planar | Self::Bpp4Packed => 16,
+        }
+    }
+
+    pub const fn is_4bpp(self) -> bool {
+        matches!(self, Self::Bpp4Planar | Self::Bpp4Packed)
+    }
+
+    /// Decode all whole 8x8 tiles from `data`.
+    pub fn decode_tiles(self, data: &[u8]) -> Result<Vec<[u8; 64]>> {
+        let bpt = self.bytes_per_tile();
+        let count = data.len() / bpt;
+        if count == 0 {
+            return Err(malformed(format!(
+                "decoded tile data ({} bytes) is shorter than one {bpt}-byte tile",
+                data.len()
+            )));
+        }
+        let mut tiles = Vec::with_capacity(count);
+        for i in 0..count {
+            let off = i * bpt;
+            let tile = match self {
+                Self::Bpp1 => {
+                    let mut px = [0u8; 64];
+                    for row in 0..8 {
+                        let byte = data[off + row];
+                        for col in 0..8 {
+                            px[row * 8 + col] = (byte >> (7 - col)) & 1;
+                        }
+                    }
+                    px
+                }
+                Self::Bpp2Planar => decode_tile(data, off, TileFormat::Bpp2)?,
+                Self::Bpp4Planar => decode_tile(data, off, TileFormat::Bpp4Planar)?,
+                Self::Bpp4Packed => decode_tile(data, off, TileFormat::Bpp4Packed)?,
+            };
+            tiles.push(tile);
+        }
+        Ok(tiles)
+    }
+}
+
+/// Parse a tile arrangement string (`linear`, `1x2`, `2x2`, `2x2-col`).
+pub fn parse_tile_order(raw: Option<&str>) -> Result<Arrangement> {
+    match raw.map(str::trim) {
+        None | Some("") | Some("linear") => Ok(Arrangement::PLAIN),
+        Some("1x2") => Ok(Arrangement::TALL),
+        Some("2x2") => Ok(Arrangement::GLYPH_ROW),
+        Some("2x2-col") => Ok(Arrangement::GLYPH_COLUMN),
+        Some(other) => Err(malformed(format!(
+            "unsupported tile_order {other:?}; expected linear, 1x2, 2x2, or 2x2-col"
+        ))),
+    }
+}
+
+/// Default grayscale 16-entry RGBA palette for `colors` (2, 4, or 16).
+pub fn grayscale_rgba(colors: usize) -> [Rgba; 16] {
+    grayscale(colors)
+}
+
+/// Layout and memory bounds for [`render_tiles_arranged`].
+#[derive(Debug, Clone, Copy)]
+pub struct TileArrangeOptions {
+    pub arrangement: Arrangement,
+    /// Desired sheet width in 8px tiles (clamped cleanly to `1..=max_tiles_dim`).
+    pub tiles_per_row: u32,
+    pub transparent_zero: bool,
+    /// Maximum width in 8px tiles (e.g. 128 => 1024 px).
+    pub max_tiles_dim: u32,
+    pub max_image_bytes: usize,
+}
+
+/// Render decoded tiles grouped according to `options.arrangement` (`linear`, `1x2`, `2x2`,
+/// `2x2-col`), clamping output width cleanly to `options.max_tiles_dim * 8`.
+pub fn render_tiles_arranged(
+    tiles: &[[u8; 64]],
+    palette: &[Rgba; 16],
+    options: TileArrangeOptions,
+) -> Result<Image> {
+    let tw = options.arrangement.tiles_wide.max(1) as usize;
+    let th = options.arrangement.tiles_high.max(1) as usize;
+    let group = tw * th;
+    let cell_count = tiles.len().div_ceil(group);
+    let max_tiles = options.max_tiles_dim.max(1);
+    let clamped_tiles = options.tiles_per_row.clamp(1, max_tiles) as usize;
+    let cols = (clamped_tiles / tw).max(1).min(cell_count.max(1));
+    let rows = cell_count.div_ceil(cols);
+    let width = u32::try_from(
+        cols.checked_mul(tw)
+            .and_then(|n| n.checked_mul(8))
+            .ok_or_else(|| malformed("tile sheet width overflow"))?,
+    )
+    .map_err(|_| malformed("tile sheet width overflow"))?;
+    let height = u32::try_from(
+        rows.checked_mul(th)
+            .and_then(|n| n.checked_mul(8))
+            .ok_or_else(|| malformed("tile sheet height overflow"))?,
+    )
+    .map_err(|_| malformed("tile sheet height overflow"))?;
+
+    let mut rgba = Image::try_rgba_buffer(width, height, options.max_image_bytes, "tile sheet")?;
+    let total_bytes = Image::rgba_len(width, height)?;
+    rgba.resize(total_bytes, 0);
+
+    let stride = width as usize;
+    for cell_idx in 0..cell_count {
+        let cell_x = (cell_idx % cols) * tw * 8;
+        let cell_y = (cell_idx / cols) * th * 8;
+        for sub in 0..group {
+            let Some(tile) = tiles.get(cell_idx * group + sub) else {
+                break;
+            };
+            let (tx, ty) = match options.arrangement.order {
+                Order::RowMajor => (sub % tw, sub / tw),
+                Order::ColumnMajor => (sub / th, sub % th),
+            };
+            let bx = cell_x + tx * 8;
+            let by = cell_y + ty * 8;
+            for py in 0..8 {
+                for px in 0..8 {
+                    let ci = usize::from(tile[py * 8 + px]);
+                    let color = if options.transparent_zero && ci == 0 {
+                        [0, 0, 0, 0]
+                    } else {
+                        palette[ci & 0x0f]
+                    };
+                    let at = ((by + py) * stride + (bx + px)) * 4;
+                    rgba[at..at + 4].copy_from_slice(&color);
+                }
+            }
+        }
+    }
+    Image::try_new(width, height, rgba)
+}
+
+/// Optional overrides for [`render_tilemap_with_options`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TilemapRenderOptions<'a> {
+    pub palette_id: Option<&'a str>,
+    pub palette_index: Option<u8>,
+    pub transparent_zero: bool,
+}
+
+/// Render a mapped tilemap asset with optional palette and `transparent_zero` overrides.
+pub fn render_tilemap_with_options(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    id: &str,
+    options: TilemapRenderOptions<'_>,
+) -> Result<Image> {
+    let asset = map.asset(id)?;
+    let c = cells(map, charmaps, rom, asset)?;
+    let v = vram(map, charmaps, rom, asset)?;
+    let pals = if let Some(pal_id) = options.palette_id.filter(|s| !s.is_empty()) {
+        palette_colors(map, charmaps, rom, &[pal_id])?
+    } else {
+        scene_palettes(map, charmaps, rom, asset)?
+    };
+    let fallback_pal = pals
+        .iter()
+        .copied()
+        .flatten()
+        .next()
+        .unwrap_or_else(|| grayscale(v.format.colors()));
+    let mut image = blank(c.width * 8, c.height * 8, [255, 0, 255, 255])?;
+    for (i, e) in c.entries.iter().enumerate() {
+        let pal = if let Some(idx) = options.palette_index {
+            pals.get(usize::from(idx.min(15)))
+                .copied()
+                .flatten()
+                .unwrap_or(fallback_pal)
+        } else {
+            pals.get(usize::from(e.palette))
+                .copied()
+                .flatten()
+                .unwrap_or(fallback_pal)
+        };
+        for y in 0..8 {
+            for x in 0..8 {
+                if let Some(ci) = cell_pixel(&v, *e, x, y) {
+                    let color = if options.transparent_zero && ci == 0 {
+                        [0, 0, 0, 0]
+                    } else {
+                        pal[usize::from(ci) & 0x0f]
+                    };
+                    put(&mut image, i % c.width * 8 + x, i / c.width * 8 + y, color);
+                }
+            }
+        }
+    }
+    Ok(image)
+}
+
+/// Parameters for [`render_tilemap_composite`].
+#[derive(Debug, Clone, Copy)]
+pub struct TilemapCompositeParams<'a> {
+    pub tm_asset: Option<&'a Asset>,
+    pub tm_bytes: &'a [u8],
+    pub ts_asset: Option<&'a Asset>,
+    pub ts_bytes: &'a [u8],
+    pub palette_id: Option<&'a str>,
+    pub width_tiles: Option<u32>,
+    pub height_tiles: Option<u32>,
+    pub pixel_format: Option<&'a str>,
+    pub color: Option<bool>,
+    pub transparent_zero: bool,
+    pub tile_base: u32,
+    pub palette_offset: u8,
+    pub max_tiles_dim: u32,
+    pub max_image_bytes: usize,
+}
+
+/// Composite a WonderSwan 16-bit tilemap buffer with a tileset buffer and optional palette.
+///
+/// Decodes map words with [`ws_gfx::MapEntry::from_word`], resolving the 10-bit (color)
+/// or 9-bit (mono) VRAM tile index before subtracting `tile_base`.
+pub fn render_tilemap_composite(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    params: TilemapCompositeParams<'_>,
+) -> Result<Image> {
+    if params.tm_bytes.len() < 2 {
+        return Err(malformed(format!(
+            "tilemap data ({} bytes) has no 16-bit entries",
+            params.tm_bytes.len()
+        )));
+    }
+    let word_count = params.tm_bytes.len() / 2;
+
+    let format = if let Some(raw) = params.pixel_format {
+        TilePixelFormat::parse(raw)?
+    } else if let Some(asset) = params.ts_asset {
+        TilePixelFormat::from_asset(asset)?
+    } else {
+        TilePixelFormat::Bpp2Planar
+    };
+    let tiles = format.decode_tiles(params.ts_bytes)?;
+    let color = params
+        .color
+        .or_else(|| params.tm_asset.and_then(|a| a.format.color))
+        .unwrap_or(format.is_4bpp());
+
+    let max_dim = params.max_tiles_dim.max(1);
+    let default_w = params
+        .tm_asset
+        .and_then(|a| a.format.width)
+        .and_then(|w| w.usize().ok())
+        .and_then(|w| u32::try_from(w).ok())
+        .filter(|&w| w > 0)
+        .unwrap_or(32);
+    let width_tiles = params.width_tiles.unwrap_or(default_w).clamp(1, max_dim);
+
+    let default_h = params
+        .tm_asset
+        .and_then(|a| a.format.height)
+        .and_then(|h| h.usize().ok())
+        .and_then(|h| u32::try_from(h).ok())
+        .filter(|&h| h > 0)
+        .unwrap_or_else(|| (word_count.div_ceil(width_tiles as usize) as u32).max(1));
+    let height_tiles = params.height_tiles.unwrap_or(default_h).clamp(1, max_dim);
+
+    // Resolve palettes (explicit palette_id -> tilemap relations -> tileset relation -> grayscale).
+    let mut palettes: [Option<[Rgba; 16]>; PALETTES] = [None; PALETTES];
+    let pal_names: Vec<&str> = if let Some(id) = params.palette_id.filter(|s| !s.is_empty()) {
+        vec![id]
+    } else if let Some(asset) = params.tm_asset.filter(|a| !a.relations.palettes.is_empty()) {
+        asset.relations.palettes.iter().map(String::as_str).collect()
+    } else if let Some(p) = params.tm_asset.and_then(|a| a.relations.palette.as_deref()) {
+        vec![p]
+    } else if let Some(p) = params.ts_asset.and_then(|a| a.relations.palette.as_deref()) {
+        vec![p]
+    } else {
+        Vec::new()
+    };
+
+    if !pal_names.is_empty() {
+        let loaded_pals = palette_colors(map, charmaps, rom, &pal_names)?;
+        for (dst, src) in palettes.iter_mut().zip(loaded_pals.into_iter()) {
+            *dst = src;
+        }
+    }
+    let fallback_pal = palettes
+        .iter()
+        .copied()
+        .flatten()
+        .next()
+        .unwrap_or_else(|| grayscale(format.colors()));
+
+    let px_w = width_tiles * 8;
+    let px_h = height_tiles * 8;
+    let mut rgba = Image::try_rgba_buffer(px_w, px_h, params.max_image_bytes, "tilemap composite")?;
+    let total_bytes = Image::rgba_len(px_w, px_h)?;
+    rgba.resize(total_bytes, 0);
+
+    let tile_base = params.tile_base as usize;
+    let pal_offset = params.palette_offset & 0x0f;
+    let stride = px_w as usize;
+    let total_cells = (width_tiles as usize) * (height_tiles as usize);
+
+    for cell in 0..total_cells.min(word_count) {
+        let word = u16::from_le_bytes([params.tm_bytes[cell * 2], params.tm_bytes[cell * 2 + 1]]);
+        let entry = MapEntry::from_word(word, color);
+        let pal_idx = entry.palette.wrapping_add(pal_offset) & 0x0f;
+        let tile_idx = usize::from(entry.tile)
+            .saturating_sub(tile_base)
+            .min(tiles.len() - 1);
+        let tile = &tiles[tile_idx];
+        let pal = palettes[usize::from(pal_idx)].unwrap_or(fallback_pal);
+
+        let bx = (cell % width_tiles as usize) * 8;
+        let by = (cell / width_tiles as usize) * 8;
+        for py in 0..8 {
+            let sy = if entry.v_flip { 7 - py } else { py };
+            for px in 0..8 {
+                let sx = if entry.h_flip { 7 - px } else { px };
+                let ci = usize::from(tile[sy * 8 + sx]);
+                let color = if params.transparent_zero && ci == 0 {
+                    [0, 0, 0, 0]
+                } else {
+                    pal[ci & 0x0f]
+                };
+                let at = ((by + py) * stride + (bx + px)) * 4;
+                rgba[at..at + 4].copy_from_slice(&color);
+            }
+        }
+    }
+
+    Image::try_new(px_w, px_h, rgba)
 }

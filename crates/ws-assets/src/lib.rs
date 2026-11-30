@@ -36,9 +36,11 @@ pub use formatkit::{
     FORMATKIT_SCHEMA, FORMATKIT_SCHEMA_VERSION,
 };
 pub use gfx::{
-    palette_colors, parse_palette_override, render_palette_swatch, render_screen, render_sprites,
-    render_tilemap, render_tiles, render_tiles_with_options, unrender_tilemap, unrender_tiles,
-    TileSheet,
+    grayscale_rgba, palette_colors, parse_palette_override, parse_tile_order,
+    render_palette_swatch, render_screen, render_sprites, render_tilemap, render_tilemap_composite,
+    render_tilemap_with_options, render_tiles, render_tiles_arranged, render_tiles_with_options,
+    unrender_tilemap, unrender_tiles, TileArrangeOptions, TilePixelFormat, TileSheet,
+    TilemapCompositeParams, TilemapRenderOptions,
 };
 pub use map::{AssetMap, Kind, SCHEMA};
 pub use refs::{encode_reference, read_reference, references_for, ResolvedReference};

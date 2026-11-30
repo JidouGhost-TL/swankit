@@ -4,7 +4,6 @@
 #![forbid(unsafe_code)]
 
 use formatkit_core::{Error, Image};
-use formatkit_pixel::grayscale_palette;
 use js_sys::{Object, Reflect, Uint8Array};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -15,11 +14,13 @@ use wasm_bindgen::prelude::*;
 use ws_assets::formatkit::format_id_for;
 use ws_assets::map::{Asset, AssetMap, Kind};
 use ws_assets::{
-    decode_asset, extract_audio_wav, is_audio_codec, palette_colors, render_font_with_options,
-    render_palette_swatch, render_sprites, render_tilemap, render_tiles_with_options, replace,
-    sha256_hex, Charmaps, LoadedAssetMap, ReplaceInput, Replacement,
+    decode_asset, extract_audio_wav, grayscale_rgba, is_audio_codec, palette_colors,
+    parse_tile_order, render_font_with_options, render_palette_swatch, render_sprites,
+    render_tilemap, render_tilemap_composite as render_tilemap_composite_image,
+    render_tilemap_with_options, render_tiles_arranged, render_tiles_with_options, replace,
+    sha256_hex, Charmaps, LoadedAssetMap, ReplaceInput, Replacement, TileArrangeOptions,
+    TilePixelFormat, TilemapCompositeParams, TilemapRenderOptions,
 };
-use ws_gfx::{decode_tile, Arrangement, Order, TileFormat};
 use ws_patch::{ApplyOptions, Patch};
 use ws_rom::{publisher_name, Orientation, RomFacts};
 use ws_saves::{DecodeContext, Format as SaveFormat};
@@ -944,121 +945,6 @@ pub fn render_sound_track_wav(
 // Enhanced PNG asset preview & composite tilemap rendering
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PixelFormat {
-    Bpp1,
-    Bpp2Planar,
-    Bpp4Planar,
-    Bpp4Packed,
-}
-
-impl PixelFormat {
-    fn parse(raw: &str) -> Result<Self, String> {
-        match raw.trim() {
-            "ws.tiles.2bpp-planar" | "2bpp-planar" | "2bpp" => Ok(Self::Bpp2Planar),
-            "ws.tiles.4bpp-planar" | "4bpp-planar" => Ok(Self::Bpp4Planar),
-            "ws.tiles.4bpp-packed" | "4bpp-packed" => Ok(Self::Bpp4Packed),
-            "ws.tiles.1bpp" | "1bpp" => Ok(Self::Bpp1),
-            other => Err(format!(
-                "unsupported pixel_format {other:?}; expected 1bpp, 2bpp-planar, 4bpp-planar, or 4bpp-packed"
-            )),
-        }
-    }
-
-    fn from_asset(asset: &Asset) -> Result<Self, String> {
-        match (
-            asset.format.bpp.unwrap_or(2),
-            asset.format.layout.as_deref().unwrap_or("planar"),
-        ) {
-            (1, _) => Ok(Self::Bpp1),
-            (2, "planar") => Ok(Self::Bpp2Planar),
-            (4, "planar") => Ok(Self::Bpp4Planar),
-            (4, "packed") => Ok(Self::Bpp4Packed),
-            (bpp, layout) => Err(format!(
-                "{}: unsupported tile format {bpp}bpp {layout}",
-                asset.id
-            )),
-        }
-    }
-
-    const fn bytes_per_tile(self) -> usize {
-        match self {
-            Self::Bpp1 => 8,
-            Self::Bpp2Planar => 16,
-            Self::Bpp4Planar | Self::Bpp4Packed => 32,
-        }
-    }
-
-    const fn colors(self) -> usize {
-        match self {
-            Self::Bpp1 => 2,
-            Self::Bpp2Planar => 4,
-            Self::Bpp4Planar | Self::Bpp4Packed => 16,
-        }
-    }
-
-    fn decode_tiles(self, data: &[u8]) -> Result<Vec<[u8; 64]>, String> {
-        let bpt = self.bytes_per_tile();
-        let count = data.len() / bpt;
-        if count == 0 {
-            return Err(format!(
-                "decoded tile data ({} bytes) is shorter than one {bpt}-byte tile",
-                data.len()
-            ));
-        }
-        let mut tiles = Vec::with_capacity(count);
-        for i in 0..count {
-            let off = i * bpt;
-            let tile = match self {
-                Self::Bpp1 => {
-                    let mut px = [0u8; 64];
-                    for row in 0..8 {
-                        let byte = data[off + row];
-                        for col in 0..8 {
-                            px[row * 8 + col] = (byte >> (7 - col)) & 1;
-                        }
-                    }
-                    px
-                }
-                Self::Bpp2Planar => {
-                    decode_tile(data, off, TileFormat::Bpp2).map_err(|e| e.to_string())?
-                }
-                Self::Bpp4Planar => {
-                    decode_tile(data, off, TileFormat::Bpp4Planar).map_err(|e| e.to_string())?
-                }
-                Self::Bpp4Packed => {
-                    decode_tile(data, off, TileFormat::Bpp4Packed).map_err(|e| e.to_string())?
-                }
-            };
-            tiles.push(tile);
-        }
-        Ok(tiles)
-    }
-}
-
-fn parse_tile_order(raw: Option<&str>) -> Result<Arrangement, String> {
-    match raw.map(str::trim) {
-        None | Some("") | Some("linear") => Ok(Arrangement::PLAIN),
-        Some("1x2") => Ok(Arrangement::TALL),
-        Some("2x2") => Ok(Arrangement::GLYPH_ROW),
-        Some("2x2-col") => Ok(Arrangement::GLYPH_COLUMN),
-        Some(other) => Err(format!(
-            "unsupported tile_order {other:?}; expected linear, 1x2, 2x2, or 2x2-col"
-        )),
-    }
-}
-
-fn grayscale_rgba(colors: usize) -> [[u8; 4]; 16] {
-    let mut out = [[0, 0, 0, 255]; 16];
-    for (dst, color) in out
-        .iter_mut()
-        .zip(grayscale_palette(colors).into_iter().rev())
-    {
-        *dst = color;
-    }
-    out
-}
-
 fn encode_rgba_png(image: &Image) -> Result<Vec<u8>, String> {
     let required = Image::rgba_len(image.width, image.height).map_err(|e| e.to_string())?;
     if image.width == 0
@@ -1103,66 +989,55 @@ fn decode_entry_bytes<'a>(
     Err(format!("unknown asset entry {entry_id:?}"))
 }
 
-fn render_tiles_arranged(
-    tiles: &[[u8; 64]],
-    palette: &[[u8; 4]; 16],
-    arrangement: Arrangement,
-    columns: u32,
-    transparent_zero: bool,
-) -> Result<Image, String> {
-    let tw = arrangement.tiles_wide as usize;
-    let th = arrangement.tiles_high as usize;
-    let group = tw * th;
-    let cell_count = tiles.len().div_ceil(group);
-    let cols = (columns.clamp(1, MAX_TILES_DIM) as usize).min(cell_count.max(1));
-    let rows = cell_count.div_ceil(cols);
-    let width = u32::try_from(
-        cols.checked_mul(tw)
-            .and_then(|n| n.checked_mul(8))
-            .ok_or_else(|| "tile sheet width overflow".to_owned())?,
-    )
-    .map_err(|_| "tile sheet width overflow".to_owned())?;
-    let height = u32::try_from(
-        rows.checked_mul(th)
-            .and_then(|n| n.checked_mul(8))
-            .ok_or_else(|| "tile sheet height overflow".to_owned())?,
-    )
-    .map_err(|_| "tile sheet height overflow".to_owned())?;
-
-    let mut rgba = Image::try_rgba_buffer(width, height, MAX_WASM_IMAGE_BYTES, "tile sheet")
-        .map_err(|e| e.to_string())?;
-    let total_bytes = Image::rgba_len(width, height).map_err(|e| e.to_string())?;
-    rgba.resize(total_bytes, 0);
-
-    let stride = width as usize;
-    for cell_idx in 0..cell_count {
-        let cell_x = (cell_idx % cols) * tw * 8;
-        let cell_y = (cell_idx / cols) * th * 8;
-        for sub in 0..group {
-            let Some(tile) = tiles.get(cell_idx * group + sub) else {
-                break;
-            };
-            let (tx, ty) = match arrangement.order {
-                Order::RowMajor => (sub % tw, sub / tw),
-                Order::ColumnMajor => (sub / th, sub % th),
-            };
-            let bx = cell_x + tx * 8;
-            let by = cell_y + ty * 8;
-            for py in 0..8 {
-                for px in 0..8 {
-                    let ci = usize::from(tile[py * 8 + px]);
-                    let color = if transparent_zero && ci == 0 {
-                        [0, 0, 0, 0]
-                    } else {
-                        palette[ci & 0x0f]
-                    };
-                    let at = ((by + py) * stride + (bx + px)) * 4;
-                    rgba[at..at + 4].copy_from_slice(&color);
-                }
-            }
-        }
+fn resolve_option_palette(
+    bundle: &ParsedMapBundle,
+    rom: &[u8],
+    asset_opt: Option<&Asset>,
+    palette_id: Option<&str>,
+    palette_index: Option<u8>,
+    colors: usize,
+) -> Result<[[u8; 4]; 16], String> {
+    let pal_name = palette_id
+        .filter(|s| !s.is_empty())
+        .or_else(|| asset_opt.and_then(|a| a.relations.palette.as_deref()));
+    if let Some(name) = pal_name {
+        let set = palette_colors(&bundle.asset_map, &bundle.charmaps, rom, &[name])
+            .map_err(|e| e.to_string())?;
+        let idx = if let Some(i) = palette_index {
+            usize::from(i.min(15))
+        } else if let Some(asset) = asset_opt {
+            asset
+                .format
+                .palette_index
+                .unwrap_or_default()
+                .usize()
+                .unwrap_or(0)
+                .min(15)
+        } else {
+            0
+        };
+        Ok(set
+            .get(idx)
+            .copied()
+            .flatten()
+            .or_else(|| set.iter().copied().flatten().next())
+            .unwrap_or_else(|| grayscale_rgba(colors)))
+    } else {
+        Ok(grayscale_rgba(colors))
     }
-    Image::try_new(width, height, rgba).map_err(|e| e.to_string())
+}
+
+fn default_font_tile_order(asset: &Asset) -> Option<&'static str> {
+    match (
+        asset.format.tiles_wide.unwrap_or(1),
+        asset.format.tiles_high.unwrap_or(1),
+        asset.format.order.as_deref(),
+    ) {
+        (1, 2, _) => Some("1x2"),
+        (2, 2, Some("column")) => Some("2x2-col"),
+        (2, 2, _) => Some("2x2"),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1197,67 +1072,86 @@ pub fn preview_asset_with_options_impl(
     check_identity_cached(&bundle.asset_map, rom)?;
 
     let (asset_opt, decoded) = decode_entry_bytes(&bundle, rom, asset_id)?;
-    let explicit_tile_opts = opts.pixel_format.is_some()
-        || opts.tile_order.is_some()
-        || opts.transparent_zero.is_some()
-        || opts.tiles_per_row.is_some()
-        || opts.palette_id.is_some()
-        || opts.palette_index.is_some();
-
     let kind = asset_opt.map(|a| a.kind);
-    let treat_as_tiles = matches!(kind, Some(Kind::Tiles | Kind::Font))
-        || (opts.pixel_format.is_some() && !matches!(kind, Some(Kind::Palette)));
+    let has_tile_layout_overrides = opts.pixel_format.is_some()
+        || opts.tile_order.is_some()
+        || opts.transparent_zero.is_some();
 
-    let image = if treat_as_tiles {
+    let image = if kind == Some(Kind::Font) && !has_tile_layout_overrides {
+        let asset = asset_opt.expect("Kind::Font implies asset_opt is Some");
+        let pal_override = if opts.palette_id.is_some() || opts.palette_index.is_some() {
+            let colors = TilePixelFormat::from_asset(asset)
+                .map(TilePixelFormat::colors)
+                .unwrap_or(16);
+            let pal = resolve_option_palette(
+                &bundle,
+                rom,
+                Some(asset),
+                opts.palette_id.as_deref(),
+                opts.palette_index,
+                colors,
+            )?;
+            let mut bytes = [0u8; 64];
+            for (i, c) in pal.iter().enumerate() {
+                bytes[i * 4..i * 4 + 4].copy_from_slice(c);
+            }
+            Some(bytes)
+        } else {
+            None
+        };
+        render_font_with_options(
+            &bundle.asset_map,
+            &bundle.charmaps,
+            rom,
+            asset,
+            &decoded,
+            pal_override.as_ref().map(<[u8; 64]>::as_slice),
+            opts.tiles_per_row,
+        )
+        .map_err(|e| e.to_string())?
+    } else if matches!(kind, Some(Kind::Tiles | Kind::Font))
+        || (opts.pixel_format.is_some() && !matches!(kind, Some(Kind::Palette)))
+    {
         let format = if let Some(ref raw) = opts.pixel_format {
-            PixelFormat::parse(raw)?
+            TilePixelFormat::parse(raw).map_err(|e| e.to_string())?
         } else if let Some(asset) = asset_opt {
-            PixelFormat::from_asset(asset)?
+            TilePixelFormat::from_asset(asset).map_err(|e| e.to_string())?
         } else {
-            PixelFormat::Bpp2Planar
+            TilePixelFormat::Bpp2Planar
         };
-        let arrangement = parse_tile_order(opts.tile_order.as_deref())?;
-        let tiles = format.decode_tiles(&decoded)?;
-
-        let pal_name = opts
-            .palette_id
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .or_else(|| asset_opt.and_then(|a| a.relations.palette.as_deref()));
-        let palette = if let Some(name) = pal_name {
-            let set = palette_colors(&bundle.asset_map, &bundle.charmaps, rom, &[name])
-                .map_err(|e| e.to_string())?;
-            let idx = if let Some(i) = opts.palette_index {
-                usize::from(i.min(15))
-            } else if let Some(asset) = asset_opt {
-                asset
-                    .format
-                    .palette_index
-                    .unwrap_or_default()
-                    .usize()
-                    .unwrap_or(0)
-                    .min(15)
-            } else {
-                0
-            };
-            set.get(idx)
-                .copied()
-                .flatten()
-                .or_else(|| set.iter().copied().flatten().next())
-                .unwrap_or_else(|| grayscale_rgba(format.colors()))
-        } else {
-            grayscale_rgba(format.colors())
-        };
-
+        let fallback_order = asset_opt
+            .filter(|a| a.kind == Kind::Font)
+            .and_then(default_font_tile_order);
+        let arrangement = parse_tile_order(opts.tile_order.as_deref().or(fallback_order))
+            .map_err(|e| e.to_string())?;
+        let tiles = format.decode_tiles(&decoded).map_err(|e| e.to_string())?;
+        let palette = resolve_option_palette(
+            &bundle,
+            rom,
+            asset_opt,
+            opts.palette_id.as_deref(),
+            opts.palette_index,
+            format.colors(),
+        )?;
         let default_cols = asset_opt
             .and_then(|a| a.format.width)
             .and_then(|w| w.usize().ok())
             .and_then(|w| u32::try_from(w).ok())
             .filter(|&w| w > 0)
             .unwrap_or(16);
-        let columns = opts.tiles_per_row.unwrap_or(default_cols).clamp(1, MAX_TILES_DIM);
-        let transparent_zero = opts.transparent_zero.unwrap_or(false);
-        render_tiles_arranged(&tiles, &palette, arrangement, columns, transparent_zero)?
+        let tiles_per_row = opts.tiles_per_row.unwrap_or(default_cols);
+        render_tiles_arranged(
+            &tiles,
+            &palette,
+            TileArrangeOptions {
+                arrangement,
+                tiles_per_row,
+                transparent_zero: opts.transparent_zero.unwrap_or(false),
+                max_tiles_dim: MAX_TILES_DIM,
+                max_image_bytes: MAX_WASM_IMAGE_BYTES,
+            },
+        )
+        .map_err(|e| e.to_string())?
     } else if let Some(asset) = asset_opt {
         match asset.kind {
             Kind::Palette => {
@@ -1265,9 +1159,27 @@ pub fn preview_asset_with_options_impl(
                     .map_err(|e| e.to_string())?;
                 render_palette_swatch(&set).map_err(|e| e.to_string())?
             }
-            Kind::Tilemap if !asset.relations.tiles.is_empty() && !explicit_tile_opts => {
-                render_tilemap(&bundle.asset_map, &bundle.charmaps, rom, asset_id)
+            Kind::Tilemap if !asset.relations.tiles.is_empty() => {
+                if opts.palette_id.is_some()
+                    || opts.palette_index.is_some()
+                    || opts.transparent_zero.is_some()
+                {
+                    render_tilemap_with_options(
+                        &bundle.asset_map,
+                        &bundle.charmaps,
+                        rom,
+                        asset_id,
+                        TilemapRenderOptions {
+                            palette_id: opts.palette_id.as_deref(),
+                            palette_index: opts.palette_index,
+                            transparent_zero: opts.transparent_zero.unwrap_or(false),
+                        },
+                    )
                     .map_err(|e| e.to_string())?
+                } else {
+                    render_tilemap(&bundle.asset_map, &bundle.charmaps, rom, asset_id)
+                        .map_err(|e| e.to_string())?
+                }
             }
             Kind::SpriteTable if !asset.relations.tiles.is_empty() => {
                 render_sprites(&bundle.asset_map, &bundle.charmaps, rom, asset_id)
@@ -1312,6 +1224,8 @@ struct TilemapCompositeOptions {
     #[serde(default)]
     pixel_format: Option<String>,
     #[serde(default)]
+    color: Option<bool>,
+    #[serde(default)]
     transparent_zero: Option<bool>,
     #[serde(default)]
     tile_base: Option<u32>,
@@ -1340,116 +1254,29 @@ pub fn render_tilemap_composite_impl(
     let (tm_asset, tm_bytes) = decode_entry_bytes(&bundle, rom, tilemap_id)?;
     let (ts_asset, ts_bytes) = decode_entry_bytes(&bundle, rom, tileset_id)?;
 
-    if tm_bytes.len() < 2 {
-        return Err(format!(
-            "{tilemap_id}: tilemap data ({} bytes) has no 16-bit entries",
-            tm_bytes.len()
-        ));
-    }
-    let word_count = tm_bytes.len() / 2;
-
-    let format = if let Some(ref raw) = opts.pixel_format {
-        PixelFormat::parse(raw)?
-    } else if let Some(asset) = ts_asset {
-        PixelFormat::from_asset(asset)?
-    } else {
-        PixelFormat::Bpp2Planar
-    };
-    let tiles = format.decode_tiles(&ts_bytes)?;
-
-    let default_w = tm_asset
-        .and_then(|a| a.format.width)
-        .and_then(|w| w.usize().ok())
-        .and_then(|w| u32::try_from(w).ok())
-        .filter(|&w| w > 0)
-        .unwrap_or(32);
-    let width_tiles = opts.width_tiles.unwrap_or(default_w).clamp(1, MAX_TILES_DIM);
-
-    let default_h = tm_asset
-        .and_then(|a| a.format.height)
-        .and_then(|h| h.usize().ok())
-        .and_then(|h| u32::try_from(h).ok())
-        .filter(|&h| h > 0)
-        .unwrap_or_else(|| (word_count.div_ceil(width_tiles as usize) as u32).max(1));
-    let height_tiles = opts
-        .height_tiles
-        .unwrap_or(default_h)
-        .clamp(1, MAX_TILES_DIM);
-
-    // Resolve palettes (explicit palette_id -> tilemap relations -> tileset relation -> grayscale).
-    let mut palettes: [Option<[[u8; 4]; 16]>; 16] = [None; 16];
-    let pal_names: Vec<&str> = if let Some(id) = palette_id.filter(|s| !s.is_empty()) {
-        vec![id]
-    } else if let Some(asset) = tm_asset.filter(|a| !a.relations.palettes.is_empty()) {
-        asset.relations.palettes.iter().map(String::as_str).collect()
-    } else if let Some(p) = tm_asset.and_then(|a| a.relations.palette.as_deref()) {
-        vec![p]
-    } else if let Some(p) = ts_asset.and_then(|a| a.relations.palette.as_deref()) {
-        vec![p]
-    } else {
-        Vec::new()
-    };
-
-    if !pal_names.is_empty() {
-        let loaded_pals = palette_colors(&bundle.asset_map, &bundle.charmaps, rom, &pal_names)
-            .map_err(|e| e.to_string())?;
-        for (dst, src) in palettes.iter_mut().zip(loaded_pals.into_iter()) {
-            *dst = src;
-        }
-    }
-    let fallback_pal = palettes
-        .iter()
-        .copied()
-        .flatten()
-        .next()
-        .unwrap_or_else(|| grayscale_rgba(format.colors()));
-
-    let px_w = width_tiles * 8;
-    let px_h = height_tiles * 8;
     let max_composite_bytes = (MAX_TILES_DIM as usize * 8) * (MAX_TILES_DIM as usize * 8) * 4;
-    let mut rgba = Image::try_rgba_buffer(px_w, px_h, max_composite_bytes, "tilemap composite")
-        .map_err(|e| e.to_string())?;
-    let total_bytes = Image::rgba_len(px_w, px_h).map_err(|e| e.to_string())?;
-    rgba.resize(total_bytes, 0);
-
-    let tile_base = opts.tile_base.unwrap_or(0) as usize;
-    let pal_offset = opts.palette_offset.unwrap_or(0) & 0x0f;
-    let transparent_zero = opts.transparent_zero.unwrap_or(false);
-    let stride = px_w as usize;
-    let total_cells = (width_tiles as usize) * (height_tiles as usize);
-
-    for cell in 0..total_cells.min(word_count) {
-        let word = u16::from_le_bytes([tm_bytes[cell * 2], tm_bytes[cell * 2 + 1]]);
-        let base_tile = usize::from(word & 0x01ff);
-        let pal_idx = ((((word >> 9) & 0x0f) as u8).wrapping_add(pal_offset)) & 0x0f;
-        let bank = (word & 0x2000) != 0;
-        let h_flip = (word & 0x4000) != 0;
-        let v_flip = (word & 0x8000) != 0;
-
-        let raw_idx = base_tile + if bank && tiles.len() > 512 { 512 } else { 0 };
-        let tile_idx = raw_idx.saturating_sub(tile_base).min(tiles.len() - 1);
-        let tile = &tiles[tile_idx];
-        let pal = palettes[usize::from(pal_idx)].unwrap_or(fallback_pal);
-
-        let bx = (cell % width_tiles as usize) * 8;
-        let by = (cell / width_tiles as usize) * 8;
-        for py in 0..8 {
-            let sy = if v_flip { 7 - py } else { py };
-            for px in 0..8 {
-                let sx = if h_flip { 7 - px } else { px };
-                let ci = usize::from(tile[sy * 8 + sx]);
-                let color = if transparent_zero && ci == 0 {
-                    [0, 0, 0, 0]
-                } else {
-                    pal[ci & 0x0f]
-                };
-                let at = ((by + py) * stride + (bx + px)) * 4;
-                rgba[at..at + 4].copy_from_slice(&color);
-            }
-        }
-    }
-
-    let image = Image::try_new(px_w, px_h, rgba).map_err(|e| e.to_string())?;
+    let image = render_tilemap_composite_image(
+        &bundle.asset_map,
+        &bundle.charmaps,
+        rom,
+        TilemapCompositeParams {
+            tm_asset,
+            tm_bytes: &tm_bytes,
+            ts_asset,
+            ts_bytes: &ts_bytes,
+            palette_id,
+            width_tiles: opts.width_tiles,
+            height_tiles: opts.height_tiles,
+            pixel_format: opts.pixel_format.as_deref(),
+            color: opts.color,
+            transparent_zero: opts.transparent_zero.unwrap_or(false),
+            tile_base: opts.tile_base.unwrap_or(0),
+            palette_offset: opts.palette_offset.unwrap_or(0),
+            max_tiles_dim: MAX_TILES_DIM,
+            max_image_bytes: max_composite_bytes,
+        },
+    )
+    .map_err(|e| e.to_string())?;
     encode_rgba_png(&image)
 }
 
@@ -2431,5 +2258,302 @@ mod tests {
         )
         .expect("grayscale composite");
         assert_eq!(png_dims(&png_gray), (16, 16));
+    }
+
+    #[test]
+    fn render_tilemap_composite_bank1_tile_base_512_and_mono_ignores_bit13() {
+        let mut rom = synthetic_rom();
+
+        // 16 distinct 4bpp-packed tiles (512 bytes) at 0x1000: tile k filled with color index k.
+        for k in 0..16usize {
+            let byte = ((k as u8) << 4) | (k as u8);
+            rom[0x1000 + k * 32..0x1000 + (k + 1) * 32].fill(byte);
+        }
+        // Palette at 0x1400: index 0 = black, index 5 = pure green (0x00f0), index 11 = pure blue (0x000f).
+        rom[0x1400..0x1420].fill(0);
+        rom[0x1400 + 5 * 2..0x1400 + 5 * 2 + 2].copy_from_slice(&0x00f0u16.to_le_bytes());
+        rom[0x1400 + 11 * 2..0x1400 + 11 * 2 + 2].copy_from_slice(&0x000fu16.to_le_bytes());
+
+        // 2x1 tilemap at 0x1500: bank-1 bit (bit 13 = 0x2000) set with low 9-bit indices 5 and 11.
+        // In 4bpp color mode, VRAM tile indices are 512+5=517 and 512+11=523.
+        // With tile_base=512, these must resolve to local tiles 5 and 11 (NOT collapse to tile 0).
+        let bank1_words: [u16; 2] = [0x2005, 0x200b];
+        rom[0x1500..0x1502].copy_from_slice(&bank1_words[0].to_le_bytes());
+        rom[0x1502..0x1504].copy_from_slice(&bank1_words[1].to_le_bytes());
+
+        // 520 2bpp-planar tiles (8320 bytes) at 0x2000:
+        // tile 1 filled with index 1 (plane 0 = 0xff, plane 1 = 0x00),
+        // tile 513 filled with index 2 (plane 0 = 0x00, plane 1 = 0xff).
+        rom[0x2000..0x2000 + 520 * 16].fill(0);
+        for row in 0..8usize {
+            rom[0x2000 + 16 + row * 2] = 0xff; // tile 1 -> index 1
+            rom[0x2000 + 513 * 16 + row * 2 + 1] = 0xff; // tile 513 -> index 2
+        }
+        // Palette at 0x1440: index 1 = red (0x0f00), index 2 = blue (0x000f).
+        rom[0x1440..0x1460].fill(0);
+        rom[0x1440 + 2..0x1440 + 4].copy_from_slice(&0x0f00u16.to_le_bytes());
+        rom[0x1440 + 4..0x1440 + 6].copy_from_slice(&0x000fu16.to_le_bytes());
+        // 1x1 mono tilemap at 0x1510 with unused bit 13 set (0x2001): must resolve to tile 1, not 513.
+        rom[0x1510..0x1512].copy_from_slice(&0x2001u16.to_le_bytes());
+
+        fix_checksum(&mut rom).expect("fix checksum");
+        let sha = sha256_hex(&rom);
+        let map = json!({
+            "schema": "swankit-asset-map/1",
+            "rom": { "sha256": sha, "size": rom.len() },
+            "assets": [
+                {
+                    "id": "ts.bank1",
+                    "kind": "tiles",
+                    "offset": "0x1000",
+                    "length": 512,
+                    "format": { "bpp": 4, "layout": "packed" }
+                },
+                {
+                    "id": "tm.bank1",
+                    "kind": "tilemap",
+                    "offset": "0x1500",
+                    "length": 4,
+                    "format": { "width": 2, "height": 1 }
+                },
+                {
+                    "id": "pal.bank1",
+                    "kind": "palette",
+                    "offset": "0x1400",
+                    "length": 32,
+                    "format": { "palette_format": "rgb444" }
+                },
+                {
+                    "id": "ts.mono",
+                    "kind": "tiles",
+                    "offset": "0x2000",
+                    "length": 520 * 16,
+                    "format": { "bpp": 2, "layout": "planar" }
+                },
+                {
+                    "id": "tm.mono",
+                    "kind": "tilemap",
+                    "offset": "0x1510",
+                    "length": 2,
+                    "format": { "width": 1, "height": 1 }
+                },
+                {
+                    "id": "pal.mono",
+                    "kind": "palette",
+                    "offset": "0x1440",
+                    "length": 32,
+                    "format": { "palette_format": "rgb444" }
+                }
+            ]
+        })
+        .to_string();
+
+        // Bank-1 4bpp with tile_base = 512 and tiles.len() = 16
+        let png = render_tilemap_composite_impl(
+            &rom,
+            &map,
+            "tm.bank1",
+            "ts.bank1",
+            Some("pal.bank1"),
+            Some(r#"{"tile_base":512}"#),
+        )
+        .expect("bank-1 composite");
+        assert_eq!(png_dims(&png), (16, 8));
+        let img = formatkit_codec::decode_png_rgba(&png, 1024 * 1024).expect("decode bank-1");
+        assert_eq!(&img.rgba[0..4], &[0, 255, 0, 255], "cell 0 must render tile 5 (green)");
+        let cell1_at = 8 * 4;
+        assert_eq!(
+            &img.rgba[cell1_at..cell1_at + 4],
+            &[0, 0, 255, 255],
+            "cell 1 must render tile 11 (blue)"
+        );
+
+        // Mono 2bpp (> 512 tiles) ignores unused bit 13
+        let png_mono = render_tilemap_composite_impl(
+            &rom,
+            &map,
+            "tm.mono",
+            "ts.mono",
+            Some("pal.mono"),
+            None,
+        )
+        .expect("mono composite");
+        assert_eq!(png_dims(&png_mono), (8, 8));
+        let img_mono = formatkit_codec::decode_png_rgba(&png_mono, 1024 * 1024).expect("decode mono");
+        assert_eq!(
+            &img_mono.rgba[0..4],
+            &[255, 0, 0, 255],
+            "mono map must ignore bit 13 and render tile 1 (red), not tile 513 (blue)"
+        );
+    }
+
+    #[test]
+    fn preview_asset_with_options_preserves_16x16_font_layout() {
+        let mut rom = synthetic_rom();
+        // Two 16x16 (2x2 tiles, column-major, 1bpp) glyphs at 0x1600 (2 * 4 * 8 = 64 bytes).
+        // Give each sub-tile a distinct byte pattern so linear/row-major garbling is caught.
+        for tile in 0..8usize {
+            for row in 0..8usize {
+                rom[0x1600 + tile * 8 + row] = ((tile as u8 + 1) << 4) | (row as u8);
+            }
+        }
+        fix_checksum(&mut rom).expect("fix checksum");
+
+        let sha = sha256_hex(&rom);
+        let map = json!({
+            "schema": "swankit-asset-map/1",
+            "rom": { "sha256": sha, "size": rom.len() },
+            "assets": [
+                {
+                    "id": "font.16x16",
+                    "kind": "font",
+                    "offset": "0x1600",
+                    "length": 64,
+                    "format": {
+                        "bpp": 1,
+                        "count": 2,
+                        "tiles_wide": 2,
+                        "tiles_high": 2,
+                        "order": "column",
+                        "width": 2
+                    }
+                },
+                {
+                    "id": "pal.sample",
+                    "kind": "palette",
+                    "offset": "0x0200",
+                    "length": 32,
+                    "format": { "palette_format": "rgb444" }
+                }
+            ]
+        })
+        .to_string();
+
+        let base = preview_asset_impl(&rom, &map, "font.16x16", None, None, None)
+            .expect("preview_asset font");
+        let PreviewOutput::Image {
+            width: base_w,
+            height: base_h,
+            rgba: base_rgba,
+        } = base
+        else {
+            panic!("expected image preview for font");
+        };
+        assert_eq!((base_w, base_h), (32, 16));
+
+        let opt_png = preview_asset_with_options_impl(&rom, &map, "font.16x16", "{}")
+            .expect("preview_asset_with_options font");
+        let opt_img = formatkit_codec::decode_png_rgba(&opt_png, 1024 * 1024).expect("decode font");
+        assert_eq!((opt_img.width, opt_img.height), (base_w, base_h));
+        assert_eq!(
+            opt_img.rgba, base_rgba,
+            "preview_asset_with_options with {{}} must match preview_asset for 16x16 column-order font"
+        );
+
+        // Passing tiles_per_row and palette_id still delegates cleanly to font renderer
+        let opt_col1 = preview_asset_with_options_impl(
+            &rom,
+            &map,
+            "font.16x16",
+            r#"{"tiles_per_row":1,"palette_id":"pal.sample"}"#,
+        )
+        .expect("font with tiles_per_row and palette_id");
+        assert_eq!(png_dims(&opt_col1), (16, 32));
+    }
+
+    #[test]
+    fn preview_asset_with_options_tilemap_accepts_transparent_zero_and_palette_overrides() {
+        let mut rom = synthetic_rom();
+        // 1 2bpp-planar tile at 0x1700: pixel (0,0) = 0, pixel (1,0) = 1 (bit 6 of plane 0).
+        rom[0x1700..0x1710].fill(0);
+        rom[0x1700] = 0x40;
+        // 1x1 tilemap at 0x1720: tile 0, pal 0.
+        rom[0x1720..0x1722].copy_from_slice(&0x0000u16.to_le_bytes());
+        // Alternate dual palette at 0x1740: pal 0 idx 1 = red, pal 1 idx 1 = green.
+        rom[0x1740..0x1780].fill(0);
+        rom[0x1740 + 2..0x1740 + 4].copy_from_slice(&0x0f00u16.to_le_bytes());
+        rom[0x1760 + 2..0x1760 + 4].copy_from_slice(&0x00f0u16.to_le_bytes());
+        fix_checksum(&mut rom).expect("fix checksum");
+
+        let sha = sha256_hex(&rom);
+        let map = json!({
+            "schema": "swankit-asset-map/1",
+            "rom": { "sha256": sha, "size": rom.len() },
+            "assets": [
+                {
+                    "id": "ts.tm",
+                    "kind": "tiles",
+                    "offset": "0x1700",
+                    "length": 16,
+                    "format": { "bpp": 2, "layout": "planar" }
+                },
+                {
+                    "id": "tm.mapped",
+                    "kind": "tilemap",
+                    "offset": "0x1720",
+                    "length": 2,
+                    "format": { "width": 1, "height": 1 },
+                    "relations": {
+                        "tiles": [{ "id": "ts.tm", "at": 0 }]
+                    }
+                },
+                {
+                    "id": "pal.alt",
+                    "kind": "palette",
+                    "offset": "0x1740",
+                    "length": 64,
+                    "format": { "palette_format": "rgb444" }
+                }
+            ]
+        })
+        .to_string();
+
+        let png = preview_asset_with_options_impl(
+            &rom,
+            &map,
+            "tm.mapped",
+            r#"{"transparent_zero":true,"palette_id":"pal.alt","palette_index":1}"#,
+        )
+        .expect("tilemap with transparent_zero and palette override");
+        assert_eq!(png_dims(&png), (8, 8));
+        let img = formatkit_codec::decode_png_rgba(&png, 1024 * 1024).expect("decode tm");
+        assert_eq!(img.rgba[3], 0, "index 0 pixel should be transparent");
+        assert_eq!(
+            &img.rgba[4..8],
+            &[0, 255, 0, 255],
+            "index 1 pixel should use pal.alt index 1 (green)"
+        );
+    }
+
+    #[test]
+    fn preview_asset_with_options_2x2_clamps_width_to_max_tiles_dim() {
+        let mut rom = synthetic_rom();
+        // 512 2bpp tiles (8192 bytes) at 0x2000 -> 128 2x2 cells.
+        rom[0x2000..0x4000].fill(0xaa);
+        fix_checksum(&mut rom).expect("fix checksum");
+        let sha = sha256_hex(&rom);
+        let map = json!({
+            "schema": "swankit-asset-map/1",
+            "rom": { "sha256": sha, "size": rom.len() },
+            "assets": [{
+                "id": "ts.many",
+                "kind": "tiles",
+                "offset": "0x2000",
+                "length": 8192,
+                "format": { "bpp": 2, "layout": "planar" }
+            }]
+        })
+        .to_string();
+
+        let png = preview_asset_with_options_impl(
+            &rom,
+            &map,
+            "ts.many",
+            r#"{"tile_order":"2x2","tiles_per_row":128}"#,
+        )
+        .expect("2x2 clamped width");
+        let (w, h) = png_dims(&png);
+        assert_eq!(w, MAX_TILES_DIM * 8, "width must clamp to MAX_TILES_DIM * 8");
+        assert_eq!(h, 32, "128 2x2 cells at 64 cells/row => 2 rows => 32px");
     }
 }
