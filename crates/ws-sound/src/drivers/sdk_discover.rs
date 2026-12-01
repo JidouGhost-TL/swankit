@@ -56,6 +56,8 @@ pub struct BankDirectory {
 pub struct SdkDiscovery {
     pub segment_file_offset: usize,
     pub data_segment: u16,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_data_segments: Vec<u16>,
     pub link: SdkLink,
     pub fetch_variant: FetchVariant,
     pub tick_offset: u16,
@@ -74,19 +76,20 @@ pub struct SdkDiscovery {
 }
 
 impl SdkDiscovery {
-    /// File offset of the 64 KiB `ES:` segment holding `track_table` and
-    /// sequence cells. Uses the resolved banked window when `data_segment`
-    /// targets ROM0/ROM1 (`< 0x4000`), resolves the separate linear ROM
-    /// segment when `data_segment >= 0x4000` points elsewhere, and otherwise
-    /// falls back to `segment_file_offset`.
-    pub fn sequence_segment_offset(&self, rom_len: usize) -> usize {
-        if let Some(bank_off) = self.sequence_bank_offset {
-            if bank_off < rom_len {
-                return bank_off;
+    /// Resolve a 64 KiB `ES:` segment to its file offset. Uses the resolved
+    /// banked window when `segment == self.data_segment` and
+    /// `sequence_bank_offset` is present, resolves linear segments (`>= 0x4000`),
+    /// and otherwise falls back to `segment_file_offset`.
+    pub fn segment_offset_for(&self, rom_len: usize, segment: u16) -> usize {
+        if segment == self.data_segment {
+            if let Some(bank_off) = self.sequence_bank_offset {
+                if bank_off < rom_len {
+                    return bank_off;
+                }
             }
         }
-        if self.data_segment >= 0x4000 {
-            let tail = (0x10000usize - usize::from(self.data_segment)) << 4;
+        if segment >= 0x4000 {
+            let tail = (0x10000usize - usize::from(segment)) << 4;
             if let Some(cand) = rom_len.checked_sub(tail) {
                 if cand < rom_len {
                     return cand;
@@ -94,6 +97,25 @@ impl SdkDiscovery {
             }
         }
         self.segment_file_offset
+    }
+
+    /// File offset of the primary 64 KiB `ES:` segment holding `track_table`
+    /// and sequence cells.
+    pub fn sequence_segment_offset(&self, rom_len: usize) -> usize {
+        self.segment_offset_for(rom_len, self.data_segment)
+    }
+
+    /// All discovered sequence data segments (primary first, followed by any
+    /// additional RAM-indirect banks).
+    pub fn all_sequence_segments(&self) -> Vec<u16> {
+        let mut segs = Vec::with_capacity(1 + self.extra_data_segments.len());
+        segs.push(self.data_segment);
+        for &seg in &self.extra_data_segments {
+            if !segs.contains(&seg) {
+                segs.push(seg);
+            }
+        }
+        segs
     }
 }
 
@@ -229,18 +251,106 @@ pub fn discover_sdk_link(rom: &[u8]) -> Result<SdkDiscovery> {
         Lit(0x43),
     ];
 
-    let mut candidates: Vec<(usize, bool)> = Vec::new();
+    // Variant with per-slot ES loaded from [SI+2Ah]:
+    //   MOV BX,[SI]; SHL BX,1; ADD BX,[SI+3]; MOV AX,[SI+2Ah]; MOV ES,AX; INC WORD [SI]; MOV AL,ES:[BX]; INC BX
+    const FETCH_PAT_SLOT_ES: &[Pat] = &[
+        Lit(0x8b),
+        Lit(0x1c),
+        Lit(0xd1),
+        Lit(0xe3),
+        Lit(0x03),
+        Lit(0x5c),
+        Lit(0x03),
+        Lit(0x8b),
+        Lit(0x44),
+        Lit(0x2a),
+        Lit(0x8e),
+        Lit(0xc0),
+        Lit(0xff),
+        Lit(0x04),
+        Lit(0x26),
+        Lit(0x8a),
+        Lit(0x07),
+        Lit(0x43),
+    ];
+
+    // Variant with RAM-indirect ES loaded from [ram_addr]:
+    //   MOV BX,[SI]; SHL BX,1; ADD BX,[SI+3]; MOV AX,[ram]; MOV ES,AX; INC WORD [SI]; MOV AL,ES:[BX]; INC BX
+    const FETCH_PAT_RAM_ES: &[Pat] = &[
+        Lit(0x8b),
+        Lit(0x1c),
+        Lit(0xd1),
+        Lit(0xe3),
+        Lit(0x03),
+        Lit(0x5c),
+        Lit(0x03),
+        Lit(0xa1),
+        Any,
+        Any,
+        Lit(0x8e),
+        Lit(0xc0),
+        Lit(0xff),
+        Lit(0x04),
+        Lit(0x26),
+        Lit(0x8a),
+        Lit(0x07),
+        Lit(0x43),
+    ];
+
+    // Variant with ES hoisted before BX computation and 16-bit cell-word fetch:
+    //   MOV AX,<es_seg>; MOV ES,AX; MOV BX,[SI]; SHL BX,1; ADD BX,[SI+3]; INC WORD [SI]; MOV AX,ES:[BX]; ADD BX,2
+    const FETCH_PAT_WORD: &[Pat] = &[
+        Lit(0xb8),
+        Any,
+        Any,
+        Lit(0x8e),
+        Lit(0xc0),
+        Lit(0x8b),
+        Lit(0x1c),
+        Lit(0xd1),
+        Lit(0xe3),
+        Lit(0x03),
+        Lit(0x5c),
+        Lit(0x03),
+        Lit(0xff),
+        Lit(0x04),
+        Lit(0x26),
+        Lit(0x8b),
+        Lit(0x07),
+        Lit(0x83),
+        Lit(0xc3),
+        Lit(0x02),
+    ];
+
+    let mut candidates: Vec<(usize, FetchKind)> = Vec::new();
     for pos in find_all_patterns(rom, FETCH_PAT, 16) {
-        candidates.push((pos, false));
+        candidates.push((pos, FetchKind::Immediate));
     }
     for pos in find_all_patterns(rom, FETCH_PAT_XOR, 16) {
         if !candidates.iter().any(|&(p, _)| p == pos) && candidates.len() < 16 {
-            candidates.push((pos, false));
+            candidates.push((pos, FetchKind::Immediate));
         }
     }
     for pos in find_all_patterns(rom, FETCH_PAT_C3, 16) {
         if !candidates.iter().any(|&(p, _)| p == pos) && candidates.len() < 16 {
-            candidates.push((pos, true));
+            candidates.push((pos, FetchKind::BankedRom1));
+        }
+    }
+    for pos in find_all_patterns(rom, FETCH_PAT_SLOT_ES, 16) {
+        if !candidates.iter().any(|&(p, _)| p == pos) && candidates.len() < 16 {
+            candidates.push((pos, FetchKind::SlotEs));
+        }
+    }
+    for pos in find_all_patterns(rom, FETCH_PAT_RAM_ES, 16) {
+        if !candidates.iter().any(|&(p, _)| p == pos) && candidates.len() < 16 {
+            if let Some(ram_addr) = read_u16(rom, pos + 8) {
+                candidates.push((pos, FetchKind::RamEs(ram_addr)));
+            }
+        }
+    }
+    for pos in find_all_patterns(rom, FETCH_PAT_WORD, 16) {
+        if !candidates.iter().any(|&(p, _)| p == pos) && candidates.len() < 16 {
+            candidates.push((pos, FetchKind::WordFetch));
         }
     }
     if candidates.is_empty() {
@@ -251,8 +361,8 @@ pub fn discover_sdk_link(rom: &[u8]) -> Result<SdkDiscovery> {
 
     let mut best: Option<(usize, bool, SdkDiscovery)> = None;
     let mut last_err: Option<Error> = None;
-    for (fetch_file, banked_rom1) in candidates {
-        match discover_sdk_link_at(rom, fetch_file, banked_rom1) {
+    for (fetch_file, fetch_kind) in candidates {
+        match discover_sdk_link_at(rom, fetch_file, fetch_kind) {
             Ok(disc) => {
                 let seq_off = disc.sequence_segment_offset(rom.len());
                 let seq_seg = rom
@@ -291,20 +401,86 @@ pub fn discover_sdk_link(rom: &[u8]) -> Result<SdkDiscovery> {
     }
 }
 
-fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Result<SdkDiscovery> {
-    let data_segment = read_u16(rom, fetch_file + 8)
-        .ok_or_else(|| Error::Malformed("truncated SDK fetch ES immediate".into()))?;
+#[derive(Clone, Copy)]
+enum FetchKind {
+    Immediate,
+    BankedRom1,
+    SlotEs,
+    RamEs(u16),
+    WordFetch,
+}
 
-    let segment_file_offset = compute_segment_offset(rom.len(), fetch_file, data_segment);
+fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, fetch_kind: FetchKind) -> Result<SdkDiscovery> {
+    let banked_rom1 = matches!(fetch_kind, FetchKind::BankedRom1);
+
+    // Wave-copy ES load preceding fetch: SHL AL,4; ADD DI,AX; MOV AX,<seg>; MOV ES,AX; MOV CX,8
+    const WAVE_COPY_SEG_PAT: &[Pat] = &[
+        Lit(0xc0),
+        Lit(0xe0),
+        Lit(0x04),
+        Lit(0x03),
+        Lit(0xf8),
+        Lit(0xb8),
+        Any,
+        Any,
+        Lit(0x8e),
+        Lit(0xc0),
+        Lit(0xb9),
+        Lit(0x08),
+        Lit(0x00),
+    ];
+
+    let recover_code_seg = || -> Option<u16> {
+        let start = fetch_file.saturating_sub(0x200);
+        let win = rom.get(start..fetch_file)?;
+        let pos = find_pattern(win, WAVE_COPY_SEG_PAT)?;
+        read_u16(win, pos + 6)
+    };
+
+    let (code_segment, data_segment, extra_data_segments) = match fetch_kind {
+        FetchKind::Immediate | FetchKind::BankedRom1 => {
+            let seg = read_u16(rom, fetch_file + 8)
+                .ok_or_else(|| Error::Malformed("truncated SDK fetch ES immediate".into()))?;
+            (seg, seg, Vec::new())
+        }
+        FetchKind::WordFetch => {
+            let seg = read_u16(rom, fetch_file + 1)
+                .ok_or_else(|| Error::Malformed("truncated SDK word-fetch ES immediate".into()))?;
+            (seg, seg, Vec::new())
+        }
+        FetchKind::SlotEs => {
+            let seg = recover_code_seg().unwrap_or_else(|| {
+                let tail = rom.len().saturating_sub(fetch_file & !0xffff);
+                if tail <= 0xc0000 {
+                    (0x10000usize - (tail >> 4)) as u16
+                } else {
+                    0xf000
+                }
+            });
+            (seg, seg, Vec::new())
+        }
+        FetchKind::RamEs(ram_addr) => {
+            let code_seg = recover_code_seg().unwrap_or(0xf000);
+            let assigned = find_ram_word_assignments(rom, ram_addr);
+            if let Some((&first, rest)) = assigned.split_first() {
+                (code_seg, first, rest.to_vec())
+            } else {
+                (code_seg, code_seg, Vec::new())
+            }
+        }
+    };
+
+    let segment_file_offset = compute_segment_offset(rom.len(), fetch_file, code_segment);
     let seg_end = segment_file_offset.saturating_add(0x10000).min(rom.len());
     let seg = &rom[segment_file_offset..seg_end];
     let fetch_off = fetch_file - segment_file_offset;
 
-    // Tick output-route head:
+    // Tick output-route head (standard or masked-bits form):
     //   IN AL, 91h         ; E4 91
     //   CMP AL, [route]    ; 3A 06 lo hi
     //   JE +rel8           ; 74 ??
     //   MOV [route], AL    ; A2 lo hi
+    //   [AND AL, 0F6h]     ; (optional: 24 F6)
     //   TEST AL, 80h       ; A8 80
     const TICK_HEAD_PAT: &[Pat] = &[
         Lit(0xe4),
@@ -321,8 +497,25 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         Lit(0xa8),
         Lit(0x80),
     ];
+    const TICK_HEAD_PAT_MASKED: &[Pat] = &[
+        Lit(0xe4),
+        Lit(0x91),
+        Lit(0x3a),
+        Lit(0x06),
+        Any,
+        Any,
+        Lit(0x74),
+        Any,
+        Lit(0xa2),
+        Any,
+        Any,
+        Lit(0x24),
+        Lit(0xf6),
+        Lit(0xa8),
+        Lit(0x80),
+    ];
 
-    // Tick track-scan setup (two compiler forms for clearing taken_mask):
+    // Tick track-scan setup (three compiler/assembler forms):
     // Form A: MOV AL,[first]; MOV [trk],AL; MOV BYTE [taken],0; INC BYTE [phase]; MOV SI,slots
     const TICK_SCAN_A: &[Pat] = &[
         Lit(0xa0),
@@ -365,6 +558,27 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         Any,
         Any,
     ];
+    // Form C: MOV BYTE [trk],0; MOV AL,[first]; MOV [taken],AL; INC BYTE [phase]; MOV SI,slots
+    const TICK_SCAN_C: &[Pat] = &[
+        Lit(0xc6),
+        Lit(0x06),
+        Any,
+        Any,
+        Lit(0x00),
+        Lit(0xa0),
+        Any,
+        Any,
+        Lit(0xa2),
+        Any,
+        Any,
+        Lit(0xfe),
+        Lit(0x06),
+        Any,
+        Any,
+        Lit(0xbe),
+        Any,
+        Any,
+    ];
 
     let (tick_scan_off, first_track, track_index, taken_mask, phase_counter, slots) =
         if let Some(pos) = find_pattern(seg, TICK_SCAN_A) {
@@ -385,13 +599,24 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
                 read_u16(seg, pos + 13).unwrap(),
                 read_u16(seg, pos + 16).unwrap(),
             )
+        } else if let Some(pos) = find_pattern(seg, TICK_SCAN_C) {
+            (
+                pos,
+                read_u16(seg, pos + 6).unwrap(),
+                read_u16(seg, pos + 2).unwrap(),
+                read_u16(seg, pos + 9).unwrap(),
+                read_u16(seg, pos + 13).unwrap(),
+                read_u16(seg, pos + 16).unwrap(),
+            )
         } else {
             return Err(Error::Unsupported(
                 "standard SDK tick scan sequence not found".into(),
             ));
         };
 
-    let (tick_off, route_last) = match find_pattern(seg, TICK_HEAD_PAT) {
+    let (tick_off, route_last) = match find_pattern(seg, TICK_HEAD_PAT)
+        .or_else(|| find_pattern(seg, TICK_HEAD_PAT_MASKED))
+    {
         Some(pos) if pos < tick_scan_off && tick_scan_off - pos < 64 => {
             (pos, read_u16(seg, pos + 4).unwrap())
         }
@@ -404,7 +629,8 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
                 let target = usize::from((tick_scan_off as u16).wrapping_add(rel));
                 seg.get(target..seg.len().min(target.saturating_add(32)))
                     .and_then(|win| {
-                        let pos = find_pattern(win, TICK_HEAD_PAT)?;
+                        let pos = find_pattern(win, TICK_HEAD_PAT)
+                            .or_else(|| find_pattern(win, TICK_HEAD_PAT_MASKED))?;
                         Some((tick_scan_off - 3, read_u16(win, pos + 4)?))
                     })
             } else if banked_rom1 {
@@ -423,8 +649,7 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         .min(fetch_off.max(tick_scan_off.saturating_add(0x800)));
     let tick_win = &seg[tick_scan_off..tick_end];
 
-    // Channel index & channel bits:
-    //   MOV CL,[SI+2]; AND CL,3; MOV [ch_idx],CL; INC CL; MOV AL,88h; ROL AL,1; DEC CL; JNE -4; MOV [ch_bits],AL
+    // Channel index & channel bits (ROL loop or SHL AL, CL):
     const CH_PAT: &[Pat] = &[
         Lit(0x8a),
         Lit(0x4c),
@@ -487,8 +712,7 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         ));
     };
 
-    // Vibrato table:
-    //   MOV BX,<vib>; ADD BX,AX; MOV DX,[SI+10h]; MOV AL,CS:[BX]; CBW; ADD AX,DX; MOV DX,80h
+    // Vibrato table (base+add or CS:[BX+disp16] form):
     const VIB_PAT: &[Pat] = &[
         Lit(0xbb),
         Any,
@@ -508,19 +732,41 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         Lit(0x80),
         Lit(0x00),
     ];
+    const VIB_PAT_DISP: &[Pat] = &[
+        Lit(0x2e),
+        Lit(0x8a),
+        Lit(0x87),
+        Any,
+        Any,
+        Lit(0x98),
+        Lit(0x03),
+        Lit(0x44),
+        Lit(0x10),
+        Lit(0xba),
+        Lit(0x80),
+        Lit(0x00),
+    ];
     let vibrato_table = if let Some(vib_pos) = find_pattern(tick_win, VIB_PAT) {
         read_u16(tick_win, vib_pos + 1).unwrap()
+    } else if let Some(vib_pos) = find_pattern(tick_win, VIB_PAT_DISP) {
+        read_u16(tick_win, vib_pos + 3).unwrap()
     } else {
         // Some builds factor vibrato into a near helper placed before tick_scan.
         let pre_start = tick_scan_off.saturating_sub(0x400);
         let pre_win = &seg[pre_start..tick_scan_off];
-        let vib_pos = find_pattern(pre_win, VIB_PAT)
-            .ok_or_else(|| Error::Unsupported("SDK vibrato-table pattern not found".into()))?;
-        read_u16(pre_win, vib_pos + 1).unwrap()
+        if let Some(vib_pos) = find_pattern(pre_win, VIB_PAT) {
+            read_u16(pre_win, vib_pos + 1).unwrap()
+        } else if let Some(vib_pos) = find_pattern(pre_win, VIB_PAT_DISP) {
+            read_u16(pre_win, vib_pos + 3).unwrap()
+        } else {
+            return Err(Error::Unsupported(
+                "SDK vibrato-table pattern not found".into(),
+            ));
+        }
     };
 
     // Envelope groups & envelope volumes:
-    // Direct form (standard SDK) or indirect form (banked pointer table indexed by [SI+15h]*2).
+    // Direct form (standard SDK), compact form, or indirect form (banked pointer table indexed by [SI+15h]*2).
     const ENV_PAT: &[Pat] = &[
         Lit(0xbf),
         Any,
@@ -545,6 +791,35 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         Any,
         Lit(0x32),
         Lit(0xe4),
+        Lit(0x03),
+        Lit(0xf8),
+        Lit(0x2e),
+        Lit(0x8a),
+        Lit(0x05),
+        Lit(0x88),
+        Lit(0x44),
+        Lit(0x26),
+    ];
+    const ENV_PAT_COMPACT: &[Pat] = &[
+        Lit(0xbf),
+        Any,
+        Any,
+        Lit(0x83),
+        Lit(0xef),
+        Lit(0x10),
+        Lit(0x03),
+        Lit(0xf8),
+        Lit(0x2e),
+        Lit(0x8a),
+        Lit(0x05),
+        Lit(0x24),
+        Lit(0xf0),
+        Lit(0x0a),
+        Lit(0x44),
+        Lit(0x08),
+        Lit(0xbf),
+        Any,
+        Any,
         Lit(0x03),
         Lit(0xf8),
         Lit(0x2e),
@@ -707,6 +982,13 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
                 read_u16(tick_win, env_pos + 19).unwrap(),
                 false,
             )
+        } else if let Some(env_pos) = find_pattern(tick_win, ENV_PAT_COMPACT) {
+            (
+                read_u16(tick_win, env_pos + 1).unwrap(),
+                None,
+                read_u16(tick_win, env_pos + 17).unwrap(),
+                false,
+            )
         } else if let Some(env_pos) = find_pattern(tick_win, ENV_IND_PAT) {
             let table = read_u16(tick_win, env_pos + 2).unwrap();
             let default_groups = read_u16(seg, usize::from(table)).unwrap_or(0);
@@ -866,9 +1148,37 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         Any,
         Any,
     ];
+    const CTRL_PAT_COMPACT: &[Pat] = &[
+        Lit(0xe4),
+        Lit(0x90),
+        Lit(0x8a),
+        Lit(0x26),
+        Any,
+        Any,
+        Lit(0x0a),
+        Lit(0xc4),
+        Lit(0xe6),
+        Lit(0x90),
+        Lit(0xa0),
+        Any,
+        Any,
+        Lit(0x22),
+        Lit(0x06),
+        Any,
+        Any,
+        Lit(0x74),
+        Any,
+        Lit(0xbb),
+        Any,
+        Any,
+        Lit(0x8a),
+        Lit(0x26),
+        Any,
+        Any,
+    ];
     let (
         control_shadow,
-        voice_active,
+        mut voice_active,
         expired_mask,
         deferred_mask,
         deferred_target,
@@ -877,7 +1187,7 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
     ) = if let Some(ctrl_pos) = find_pattern(tick_win, CTRL_PAT) {
         (
             read_u16(tick_win, ctrl_pos + 4).unwrap(),
-            read_u16(tick_win, ctrl_pos + 13).unwrap(),
+            Some(read_u16(tick_win, ctrl_pos + 13).unwrap()),
             read_u16(tick_win, ctrl_pos + 23).unwrap(),
             read_u16(tick_win, ctrl_pos + 27).unwrap(),
             read_u16(tick_win, ctrl_pos + 32).unwrap(),
@@ -903,8 +1213,8 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
             Lit(0xff),
         ];
         let voice_active = match find_pattern(tick_win, &va_pat) {
-            Some(va_pos) => read_u16(tick_win, va_pos + 9).unwrap(),
-            None if banked_rom1 => 0,
+            Some(va_pos) => Some(read_u16(tick_win, va_pos + 9).unwrap()),
+            None if banked_rom1 => Some(0),
             None => {
                 return Err(Error::Unsupported("SDK voice_active guard not found".into()));
             }
@@ -929,12 +1239,22 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
             .ok_or_else(|| Error::Unsupported("SDK deferred-apply tail not found".into()))?;
         (
             read_u16(tick_win, ctrl_pos + 4).unwrap(),
-            read_u16(tick_win, ctrl_pos + 13).unwrap(),
+            Some(read_u16(tick_win, ctrl_pos + 13).unwrap()),
             read_u16(tail_win, tail_pos + 1).unwrap(),
             read_u16(tail_win, tail_pos + 5).unwrap(),
             read_u16(tail_win, tail_pos + 10).unwrap(),
             read_u16(tail_win, tail_pos + 14).unwrap(),
             true,
+        )
+    } else if let Some(ctrl_pos) = find_pattern(tick_win, CTRL_PAT_COMPACT) {
+        (
+            read_u16(tick_win, ctrl_pos + 4).unwrap(),
+            None,
+            read_u16(tick_win, ctrl_pos + 11).unwrap(),
+            read_u16(tick_win, ctrl_pos + 15).unwrap(),
+            read_u16(tick_win, ctrl_pos + 20).unwrap(),
+            read_u16(tick_win, ctrl_pos + 24).unwrap(),
+            false,
         )
     } else {
         return Err(Error::Unsupported(
@@ -974,7 +1294,7 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
     let suffix_end = seg.len().min(fetch_off.saturating_add(0x400));
     let suffix = &seg[fetch_off..suffix_end];
 
-    // Pitch table: XOR AH,AH (or SHL AL,1); MOV BX,<pitch>; ADD BX,AX; MOV BX,CS:[BX]
+    // Pitch table: base+add, SHL AL,1, or CS:[BX+disp16] form:
     const PITCH_PAT: &[Pat] = &[
         Lit(0x32),
         Lit(0xe4),
@@ -999,21 +1319,36 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         Lit(0x8b),
         Lit(0x1f),
     ];
+    const PITCH_PAT_DISP: &[Pat] = &[
+        Lit(0x32),
+        Lit(0xe4),
+        Lit(0x8b),
+        Lit(0xd8),
+        Lit(0x2e),
+        Lit(0x8b),
+        Lit(0x9f),
+        Any,
+        Any,
+    ];
     let pitch_table = if let Some(pitch_pos) =
         find_pattern(prefix, PITCH_PAT).or_else(|| find_pattern(prefix, PITCH_PAT_SHL))
     {
         read_u16(prefix, pitch_pos + 3).unwrap()
+    } else if let Some(pitch_pos) = find_pattern(prefix, PITCH_PAT_DISP) {
+        read_u16(prefix, pitch_pos + 7).unwrap()
     } else if let Some(pitch_pos) =
         find_pattern(suffix, PITCH_PAT).or_else(|| find_pattern(suffix, PITCH_PAT_SHL))
     {
         read_u16(suffix, pitch_pos + 3).unwrap()
+    } else if let Some(pitch_pos) = find_pattern(suffix, PITCH_PAT_DISP) {
+        read_u16(suffix, pitch_pos + 7).unwrap()
     } else {
         return Err(Error::Unsupported(
             "SDK pitch-table reference not found".into(),
         ));
     };
 
-    // Wave shadow, wave bank, wave RAM (standard shifted or 186 unshifted SHL AX,4):
+    // Wave shadow, wave bank, wave RAM (standard shifted, 186 unshifted SHL AX,4, or PUSH ES compact form):
     const WAVE_PAT: &[Pat] = &[
         Lit(0xbf),
         Any,
@@ -1087,6 +1422,40 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         Any,
         Any,
     ];
+    const WAVE_PAT_PUSH_ES: &[Pat] = &[
+        Lit(0xbf),
+        Any,
+        Any,
+        Lit(0x8a),
+        Lit(0x0e),
+        Any,
+        Any,
+        Lit(0x32),
+        Lit(0xed),
+        Lit(0x03),
+        Lit(0xf9),
+        Lit(0x8a),
+        Lit(0x44),
+        Lit(0x25),
+        Lit(0x3a),
+        Lit(0x05),
+        Lit(0x74),
+        Any,
+        Lit(0x88),
+        Lit(0x05),
+        Lit(0x32),
+        Lit(0xe4),
+        Lit(0x06),
+        Lit(0x56),
+        Lit(0xbe),
+        Any,
+        Any,
+        Lit(0x03),
+        Lit(0xf0),
+        Lit(0xbf),
+        Any,
+        Any,
+    ];
     let (wave_shadow, wave_bank, wave_ram, wave_index_unshifted) =
         if let Some(wave_pos) = find_pattern(prefix, WAVE_PAT) {
             (
@@ -1102,6 +1471,13 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
                 read_u16(prefix, wave_pos + 34).unwrap(),
                 true,
             )
+        } else if let Some(wave_pos) = find_pattern(prefix, WAVE_PAT_PUSH_ES) {
+            (
+                read_u16(prefix, wave_pos + 1).unwrap(),
+                read_u16(prefix, wave_pos + 25).unwrap(),
+                read_u16(prefix, wave_pos + 30).unwrap(),
+                false,
+            )
         } else if let Some(wave_pos) = find_pattern(suffix, WAVE_PAT) {
             (
                 read_u16(suffix, wave_pos + 1).unwrap(),
@@ -1116,11 +1492,18 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
                 read_u16(suffix, wave_pos + 34).unwrap(),
                 true,
             )
+        } else if let Some(wave_pos) = find_pattern(suffix, WAVE_PAT_PUSH_ES) {
+            (
+                read_u16(suffix, wave_pos + 1).unwrap(),
+                read_u16(suffix, wave_pos + 25).unwrap(),
+                read_u16(suffix, wave_pos + 30).unwrap(),
+                false,
+            )
         } else {
             return Err(Error::Unsupported("SDK wave-copy pattern not found".into()));
         };
 
-    // Sweep table or inline 4-bit sign-magnitude sweep:
+    // Sweep table (SI or DI) or inline 4-bit sign-magnitude sweep:
     const SWEEP_PAT: &[Pat] = &[
         Lit(0xe6),
         Lit(0x8d),
@@ -1141,6 +1524,26 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         Lit(0xe6),
         Lit(0x8c),
     ];
+    const SWEEP_PAT_DI: &[Pat] = &[
+        Lit(0xe6),
+        Lit(0x8d),
+        Lit(0x8a),
+        Lit(0xc4),
+        Lit(0x25),
+        Lit(0x0f),
+        Lit(0x00),
+        Lit(0x48),
+        Lit(0xbf),
+        Any,
+        Any,
+        Lit(0x03),
+        Lit(0xf8),
+        Lit(0x2e),
+        Lit(0x8a),
+        Lit(0x05),
+        Lit(0xe6),
+        Lit(0x8c),
+    ];
     const SWEEP_INLINE_PAT: &[Pat] = &[
         Lit(0xe6),
         Lit(0x8d),
@@ -1158,9 +1561,13 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         Lit(0xe6),
         Lit(0x8c),
     ];
-    let (sweep_table, inline_sweep) = if let Some(sweep_pos) = find_pattern(prefix, SWEEP_PAT) {
+    let (sweep_table, inline_sweep) = if let Some(sweep_pos) =
+        find_pattern(prefix, SWEEP_PAT).or_else(|| find_pattern(prefix, SWEEP_PAT_DI))
+    {
         (read_u16(prefix, sweep_pos + 9).unwrap(), false)
-    } else if let Some(sweep_pos) = find_pattern(suffix, SWEEP_PAT) {
+    } else if let Some(sweep_pos) =
+        find_pattern(suffix, SWEEP_PAT).or_else(|| find_pattern(suffix, SWEEP_PAT_DI))
+    {
         (read_u16(suffix, sweep_pos + 9).unwrap(), false)
     } else if find_pattern(prefix, SWEEP_INLINE_PAT).is_some()
         || find_pattern(suffix, SWEEP_INLINE_PAT).is_some()
@@ -1208,10 +1615,23 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         }
     }
 
-    let (voice_state, voice_table) =
+    let (voice_state, voice_table, cv_voice_active) =
         discover_voice_links(seg, clear_voice_offset, start_voice_offset, banked_rom1)?;
+    if voice_active.is_none() {
+        voice_active = cv_voice_active;
+    }
+    let voice_active = match voice_active {
+        Some(v) => v,
+        None if banked_rom1 => 0,
+        None => {
+            return Err(Error::Unsupported(
+                "SDK voice_active address not found".into(),
+            ));
+        }
+    };
 
-    // Play loop: either standard linear 6-byte track table or banked ROM1 (OUT 0xC3) directory.
+    // Play loop (standard, compact, or banked ROM1 OUT 0xC3 directory):
+    // Standard: PUSH CX; MOV [play_index],AX; MOV DI,<track_table>; SHL AX,1; MOV CX,AX; SHL AX,1; ADD AX,CX; ADD DI,AX
     const PLAY_PAT: &[Pat] = &[
         Lit(0x51),
         Lit(0xa3),
@@ -1231,17 +1651,38 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
         Lit(0x03),
         Lit(0xf8),
     ];
+    // Compact: MOV DI,<track_table>; SHL AX,1; ADD DI,AX; SHL AX,1; ADD DI,AX; MOV AX,<seg>; MOV ES,AX
+    const PLAY_PAT_COMPACT: &[Pat] = &[
+        Lit(0xbf),
+        Any,
+        Any,
+        Lit(0xd1),
+        Lit(0xe0),
+        Lit(0x03),
+        Lit(0xf8),
+        Lit(0xd1),
+        Lit(0xe0),
+        Lit(0x03),
+        Lit(0xf8),
+        Lit(0xb8),
+        Any,
+        Any,
+        Lit(0x8e),
+        Lit(0xc0),
+    ];
     let (play_index, track_table, bank_directory) = if banked_rom1 {
         let (play_idx, dir) = discover_bank_directory(rom, seg, fetch_off)?;
         (play_idx, dir.dir_offset, Some(dir))
-    } else {
-        let play_pos = find_pattern(seg, PLAY_PAT)
-            .ok_or_else(|| Error::Unsupported("SDK play-loop pattern not found".into()))?;
+    } else if let Some(play_pos) = find_pattern(seg, PLAY_PAT) {
         (
             read_u16(seg, play_pos + 2).unwrap(),
             read_u16(seg, play_pos + 5).unwrap(),
             None,
         )
+    } else if let Some(play_pos) = find_pattern(seg, PLAY_PAT_COMPACT) {
+        (0, read_u16(seg, play_pos + 1).unwrap(), None)
+    } else {
+        return Err(Error::Unsupported("SDK play-loop pattern not found".into()));
     };
 
     // Jump-table dispatch check (extended SDK): SUB DI, 0xA0; ADD DI, DI; JMP CS:[DI+table]
@@ -1308,6 +1749,7 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, banked_rom1: bool) -> Res
     Ok(SdkDiscovery {
         segment_file_offset,
         data_segment,
+        extra_data_segments,
         link: SdkLink {
             slots,
             slot_stride,
@@ -1622,12 +2064,36 @@ fn compute_segment_offset(rom_len: usize, fetch_file: usize, data_segment: u16) 
     }
 }
 
+fn find_ram_word_assignments(rom: &[u8], ram_addr: u16) -> Vec<u16> {
+    // Match `MOV WORD [ram_addr], imm16` (`C7 06 <ram_lo> <ram_hi> <val_lo> <val_hi>`)
+    // where `imm16` is a 64 KiB-aligned linear ROM segment (`>= 0x4000`, `(seg & 0x0FFF) == 0`)
+    // that maps inside `rom`.
+    let [lo, hi] = ram_addr.to_le_bytes();
+    let mut found = Vec::new();
+    if rom.len() < 6 {
+        return found;
+    }
+    for i in 0..=rom.len() - 6 {
+        if rom[i] == 0xc7 && rom[i + 1] == 0x06 && rom[i + 2] == lo && rom[i + 3] == hi {
+            let seg = u16::from_le_bytes([rom[i + 4], rom[i + 5]]);
+            if seg >= 0x4000 && (seg & 0x0fff) == 0 {
+                let tail = (0x10000usize - usize::from(seg)) << 4;
+                if rom.len() >= tail && !found.contains(&seg) {
+                    found.push(seg);
+                }
+            }
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
 fn discover_voice_links(
     seg: &[u8],
     clear_voice_offset: Option<u16>,
     start_voice_offset: Option<u16>,
     allow_missing_voice: bool,
-) -> Result<(u16, Option<u16>)> {
+) -> Result<(u16, Option<u16>, Option<u16>)> {
     // clear_voice: MOV BYTE [voice_active], 0; MOV WORD [voice_state], 0
     const CV_PAT: &[Pat] = &[
         Lit(0xc6),
@@ -1691,11 +2157,13 @@ fn discover_voice_links(
 
     let mut voice_state = None;
     let mut voice_table = None;
+    let mut voice_active = None;
 
     if let Some(off) = clear_voice_offset.map(usize::from) {
         if off < seg.len() {
             let win = &seg[off..seg.len().min(off + 32)];
             if let Some(pos) = find_pattern(win, CV_PAT) {
+                voice_active = read_u16(win, pos + 2);
                 voice_state = read_u16(win, pos + 7);
             }
         }
@@ -1739,5 +2207,5 @@ fn discover_voice_links(
             ));
         }
     };
-    Ok((voice_state, voice_table))
+    Ok((voice_state, voice_table, voice_active))
 }
