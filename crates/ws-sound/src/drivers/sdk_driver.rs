@@ -18,6 +18,7 @@ pub mod field {
     pub const POSITION: u16 = 0x00;
     pub const CHANNEL_FLAGS: u16 = 0x02;
     pub const SEQUENCE: u16 = 0x03;
+    pub const SEQUENCE_BANK: u16 = 0x05;
     pub const HEADER_FLAGS: u16 = 0x06;
     pub const TEMPO_ACCUMULATOR: u16 = 0x07;
     pub const VOLUME: u16 = 0x08;
@@ -125,6 +126,14 @@ pub struct SdkLink {
     /// Whether `merge_control` ORs `0x22` into port `0x90` when `voice_active != 0`.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub merge_voice_active: bool,
+    /// When true, `slot[WAVE_OFFSET]` stores an unshifted 0..255 wave index and
+    /// `copy_wave` shifts it left by 4 (`wave_index * 16`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wave_index_unshifted: bool,
+    /// When true, `envelope_volumes` is nibble-packed (128 bytes: even index in
+    /// high nibble, odd index in low nibble shifted left by 4).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub packed_envelope_volumes: bool,
     pub mute_tail: MuteTail,
 }
 
@@ -227,12 +236,14 @@ pub struct VoiceTrigger {
 }
 
 /// The model. `ram` is the driver's data segment; `data` its CS table segment;
-/// `seq_data` its ES sequence/track-table segment (same as `data` for single-segment builds).
+/// `seq_data` its ES sequence/track-table segment (same as `data` for single-segment builds);
+/// `rom_banks` optionally holds the full ROM image for per-slot ROM1 (`OUT 0xC3`) banking.
 #[derive(Debug, Clone)]
 pub struct SdkDriver<'a> {
     pub link: SdkLink,
     data: &'a [u8],
     seq_data: &'a [u8],
+    rom_banks: Option<&'a [u8]>,
     pub ram: Vec<u8>,
     pub ports: PortLatch,
     pub writes: Vec<Write>,
@@ -270,6 +281,38 @@ impl<'a> SdkDriver<'a> {
             link,
             data: code_data,
             seq_data,
+            rom_banks: None,
+            ram: vec![0; 0x10000],
+            ports: PortLatch::new(headphones),
+            writes: Vec::new(),
+            voice_triggers: Vec::new(),
+            ticks: 0,
+            si: 0,
+            voice_reload: 0,
+            voice_cycles: 0,
+        })
+    }
+
+    /// CS table segment (`code_data`) paired with the full ROM image (`rom`)
+    /// for per-slot ROM1 (`OUT 0xC3`) banked sequence reads.
+    pub fn with_banked_rom(
+        link: SdkLink,
+        code_data: &'a [u8],
+        rom: &'a [u8],
+        headphones: bool,
+    ) -> Result<Self> {
+        if code_data.is_empty()
+            || code_data.len() > 0x10000
+            || rom.len() < 0x10000
+            || link.slot_stride == 0
+        {
+            return Err(Error::Malformed("SDK banked driver segment/ROM shape".into()));
+        }
+        Ok(Self {
+            link,
+            data: code_data,
+            seq_data: code_data,
+            rom_banks: Some(rom),
             ram: vec![0; 0x10000],
             ports: PortLatch::new(headphones),
             writes: Vec::new(),
@@ -353,6 +396,31 @@ impl<'a> SdkDriver<'a> {
     }
     fn sw(&self, at: u16) -> Result<u16> {
         Ok(u16::from(self.sb(at)?) | u16::from(self.sb(at.wrapping_add(1))?) << 8)
+    }
+    fn sb_slot(&self, slot: u16, at: u16) -> Result<u8> {
+        if let Some(rom) = self.rom_banks {
+            let bank_count = rom.len() / 0x10000;
+            if bank_count == 0 {
+                return Err(Error::Malformed(
+                    "ROM too small for banked SDK sequence read".into(),
+                ));
+            }
+            let bank = usize::from(self.slot_rb(slot, field::SEQUENCE_BANK));
+            let base = (bank % bank_count) * 0x10000;
+            return rom
+                .get(base + usize::from(at))
+                .copied()
+                .ok_or_else(|| {
+                    Error::Malformed(format!(
+                        "SDK banked sequence read {bank:02x}:{at:04x} outside ROM"
+                    ))
+                });
+        }
+        self.sb(at)
+    }
+    fn sw_slot(&self, slot: u16, at: u16) -> Result<u16> {
+        Ok(u16::from(self.sb_slot(slot, at)?)
+            | u16::from(self.sb_slot(slot, at.wrapping_add(1))?) << 8)
     }
     fn slot_rb(&self, slot: u16, field_off: u16) -> u8 {
         self.rb(slot.wrapping_add(field_off))
@@ -593,6 +661,46 @@ impl<'a> SdkDriver<'a> {
         Ok(())
     }
 
+    /// Start pre-resolved banked track entries `(slot_offset, channel_flags, sequence_offset, rom1_bank)`.
+    pub fn start_entries(&mut self, entries: &[(u16, u8, u16, u8)]) -> Result<()> {
+        if entries.is_empty() || entries.len() > 8 {
+            return Err(Error::InvalidField {
+                what: "SDK banked play track count",
+                value: entries.len() as u64,
+            });
+        }
+        for &(slot_off, flags, seq_off, bank) in entries {
+            let slot = self.link.slots.wrapping_add(slot_off);
+            if self.rw(slot) != 0xffff {
+                let mask = [0xee, 0xdd, 0xbb, 0x77][usize::from(self.slot_rb(slot, 2) & 3)];
+                let shadow = self.g(|g| g.control_shadow) & mask;
+                self.set_g(|g| g.control_shadow, shadow);
+                if self.link.extended_opcodes {
+                    let control = self.ports.read(0x90)? & (mask | 0xf0);
+                    self.out8(0x90, control)?;
+                }
+            }
+            self.ww(slot, 0);
+            self.slot_wb(slot, 2, flags);
+            self.slot_ww(slot, 3, seq_off);
+            self.slot_wb(slot, field::SEQUENCE_BANK, bank);
+            self.slot_wb(slot, 0x0a, 0);
+            self.slot_ww(slot, 0x0b, 0);
+            self.slot_ww(slot, 0x15, 0);
+            for offset in [0x18, 0x19, 0x1b, 0x1c, 0x1e, 0x1f] {
+                self.slot_wb(slot, offset, 0);
+            }
+            for offset in [0x21, 0x23, 0x25] {
+                self.slot_ww(slot, offset, 0);
+            }
+            if self.link.extended_opcodes && self.link.slot_stride >= 0x2c {
+                self.slot_ww(slot, 0x27, 0);
+                self.slot_ww(slot, 0x29, 0);
+            }
+        }
+        Ok(())
+    }
+
     /// One driver tick (the VBlank-called tick routine).
     pub fn tick(&mut self) -> Result<()> {
         use field::*;
@@ -653,24 +761,31 @@ impl<'a> SdkDriver<'a> {
         use field::*;
         let header = self.slot_rw(slot, SEQUENCE);
         self.slot_wb(slot, TEMPO_ACCUMULATOR, 0);
-        let flags = self.sb(header)?;
+        let flags = self.sb_slot(slot, header)?;
         self.slot_wb(slot, HEADER_FLAGS, flags);
         let channel = self.channel();
-        let wave = self.sb(header.wrapping_add(1))?;
+        let wave = self.sb_slot(slot, header.wrapping_add(1))?;
+        let mode_byte = self.sb_slot(slot, header.wrapping_add(3))?;
         let offset;
-        if channel == 1 && self.sb(header.wrapping_add(3))? == 1 {
+        if (channel == 1 || (self.link.wave_index_unshifted && channel == 3)) && mode_byte == 1 {
             self.slot_wb(slot, NOISE_OR_SAMPLE, wave);
             offset = wave;
+            if !self.link.wave_index_unshifted {
+                self.copy_wave(channel, offset)?;
+            }
         } else {
-            offset = wave << 4;
+            offset = if self.link.wave_index_unshifted {
+                wave
+            } else {
+                wave << 4
+            };
             self.slot_wb(slot, WAVE_OFFSET, offset);
             let shadow = self.link.wave_shadow.wrapping_add(channel.into());
             self.wb(shadow, offset);
+            self.copy_wave(channel, offset)?;
         }
-        // The copy uses AX as left by the branch taken above.
-        self.copy_wave(channel, offset)?;
-        self.slot_wb(slot, VOLUME, self.sb(header.wrapping_add(2))?);
-        let mode = self.sb(header.wrapping_add(3))?;
+        self.slot_wb(slot, VOLUME, self.sb_slot(slot, header.wrapping_add(2))?);
+        let mode = mode_byte;
         if channel & 1 == 0 {
             self.slot_wb(slot, SWEEP, mode);
         } else {
@@ -687,7 +802,12 @@ impl<'a> SdkDriver<'a> {
     }
 
     fn copy_wave(&mut self, channel: u8, offset: u8) -> Result<()> {
-        let source = self.link.wave_bank.wrapping_add(offset.into());
+        let byte_offset = if self.link.wave_index_unshifted {
+            u16::from(offset) << 4
+        } else {
+            u16::from(offset)
+        };
+        let source = self.link.wave_bank.wrapping_add(byte_offset);
         let target = self.link.wave_ram.wrapping_add(u16::from(channel << 4));
         for word in 0..8u16 {
             let value = self.dw(source.wrapping_add(word * 2))?;
@@ -725,7 +845,20 @@ impl<'a> SdkDriver<'a> {
         };
         let step = self.db(group_base.wrapping_sub(0x10).wrapping_add(index))?;
         let combined = (step & 0xf0) | self.slot_rb(slot, VOLUME);
-        self.db(self.link.envelope_volumes.wrapping_add(combined.into()))
+        if self.link.packed_envelope_volumes {
+            let byte = self.db(
+                self.link
+                    .envelope_volumes
+                    .wrapping_add(u16::from(combined >> 1)),
+            )?;
+            Ok(if combined & 1 != 0 {
+                byte << 4
+            } else {
+                byte & 0xf0
+            })
+        } else {
+            self.db(self.link.envelope_volumes.wrapping_add(combined.into()))
+        }
     }
 
     /// Steps a running slot; returns whether the reserve step follows.
@@ -926,9 +1059,9 @@ impl<'a> SdkDriver<'a> {
                 }
                 let position = self.slot_rw(slot, POSITION).wrapping_add(1);
                 self.slot_ww(slot, POSITION, position);
-                let opcode = self.sb(bx)?;
+                let opcode = self.sb_slot(slot, bx)?;
                 bx = bx.wrapping_add(1);
-                let operand = self.sb(bx)?;
+                let operand = self.sb_slot(slot, bx)?;
                 match opcode {
                     0x00..=0x9f => return self.note(slot, opcode, operand),
                     0xa0 => {
@@ -947,7 +1080,12 @@ impl<'a> SdkDriver<'a> {
                         if self.slot_rb(slot, MODE) != 0 && self.channel() & 1 != 0 {
                             self.slot_wb(slot, NOISE_OR_SAMPLE, operand);
                         } else {
-                            self.slot_wb(slot, WAVE_OFFSET, operand << 4);
+                            let wave_off = if self.link.wave_index_unshifted {
+                                operand
+                            } else {
+                                operand << 4
+                            };
+                            self.slot_wb(slot, WAVE_OFFSET, wave_off);
                         }
                     }
                     0xa3 => {
@@ -1006,7 +1144,7 @@ impl<'a> SdkDriver<'a> {
                                 self.link.branch_selector.map_or(0, |a| self.rb(a))
                             };
                             let table_off = bx.wrapping_add(1).wrapping_add(u16::from(sel) << 1);
-                            let target = self.sw(table_off)?;
+                            let target = self.sw_slot(slot, table_off)?;
                             self.slot_ww(slot, POSITION, target);
                             continue 'restart;
                         }
@@ -1030,7 +1168,7 @@ impl<'a> SdkDriver<'a> {
                         }
                         let ret_pos = self.slot_rw(slot, POSITION).wrapping_sub(1);
                         self.slot_ww(slot, SUB_RETURN, ret_pos);
-                        let target = self.sw(bx.wrapping_add(1))? >> 1;
+                        let target = self.sw_slot(slot, bx.wrapping_add(1))? >> 1;
                         self.slot_ww(slot, POSITION, target);
                         continue 'restart;
                     }
@@ -1119,6 +1257,11 @@ impl<'a> SdkDriver<'a> {
         use field::*;
         let channel = self.channel();
         if self.slot_rb(slot, MODE) != 0 && channel == 1 {
+            if self.link.voice_table.is_none() && self.link.wave_index_unshifted {
+                self.slot_wb(slot, DURATION, duration);
+                self.enable_shadow();
+                return Ok(());
+            }
             let sample_id = u16::from(self.slot_rb(slot, NOISE_OR_SAMPLE));
             self.clear_voice();
             return self.start_voice(sample_id, opcode);

@@ -1,6 +1,6 @@
 //! Synthetic tests for deterministic static SDK link-table discovery.
 use ws_sound::drivers::{
-    sdk_discover::{discover_sdk_link, FetchVariant},
+    sdk_discover::{discover_sdk_link, BankTableMode, FetchVariant},
     sdk_driver::{MuteTail, SdkGlobals, SdkLink},
 };
 
@@ -279,6 +279,8 @@ fn sample_link(mute_tail: MuteTail, voice_table: Option<u16>) -> SdkLink {
         branch_selector: None,
         inline_sweep: false,
         merge_voice_active: true,
+        wave_index_unshifted: false,
+        packed_envelope_volumes: false,
         mute_tail,
     }
 }
@@ -483,4 +485,268 @@ fn preview_discovers_tracks_and_synthesizes_wav() {
     assert!(discover_rom_sound(&[]).is_err());
     assert!(discover_rom_sound(&[0x55; 256]).is_err());
     assert!(render_rom_track_wav(&[0x55; 256], 0, 2.0).is_err());
+}
+
+fn assert_non_silent_unclipped_wav(wav: &[u8]) {
+    assert!(wav.len() > 44);
+    assert_eq!(&wav[0..4], b"RIFF");
+    assert_eq!(&wav[8..12], b"WAVE");
+    let mut sum_sq = 0.0f64;
+    let mut count = 0usize;
+    for chunk in wav[44..].as_chunks::<2>().0 {
+        let s = i16::from_le_bytes(*chunk);
+        assert!(s != i16::MAX && s != i16::MIN, "WAV sample clipped");
+        let f = f64::from(s) / 32768.0;
+        sum_sq += f * f;
+        count += 1;
+    }
+    let rms = (sum_sq / count.max(1) as f64).sqrt();
+    assert!(rms > 0.01, "expected non-silent WAV, got rms={rms}");
+}
+
+#[test]
+fn discovers_and_renders_banked_rom1_track_table_variant() {
+    use ws_sound::preview::{discover_rom_sound, render_rom_track_wav};
+
+    let mut expected = sample_link(MuteTail::SavedPointer, None);
+    expected.extended_opcodes = true;
+    expected.slot_stride = 0x30;
+    expected.track_table = 0x1000;
+
+    // Build base 64 KiB code segment, then place it in bank 1 of a 128 KiB ROM.
+    let mut code = build_synthetic_sdk_rom(&expected, 0x3000, false, false);
+
+    // Patch FETCH_PAT at 0x0580 into FETCH_PAT_C3 (MOV AL,[SI+5]; OUT 0C3h,AL) + jump table.
+    let fetch_c3 = [
+        0x8b, 0x1c, 0xd1, 0xe3, 0x03, 0x5c, 0x03, 0xb8, 0x00, 0x30, 0x8e, 0xc0, 0x8a, 0x44, 0x05,
+        0xe6, 0xc3, 0xff, 0x04, 0x26, 0x8a, 0x07, 0x43, 0x3c, 0xa0, 0x73, 0x03, 0xe9, 0x00, 0x00,
+        0x81, 0xef, 0xa0, 0x00, 0x03, 0xff, 0x2e, 0xff, 0xa5, 0x00, 0x10,
+    ];
+    code[0x0580..0x0580 + fetch_c3.len()].copy_from_slice(&fetch_c3);
+
+    // Replace linear PLAY_PAT at 0x0600 with NOPs and emit banked TrackTable directory loop before fetch (0x0100).
+    code[0x0600..0x0620].fill(0x90);
+    let mut p = 0x0100usize;
+    let play_banked = [
+        0x51, // PUSH CX
+        0xa3, 0x56, 0x05, // MOV [play_index], AX
+        0xbf, 0x00, 0x10, // MOV DI, 0x1000 (dir_offset)
+        0xb8, 0x00, 0xf0, // MOV AX, 0xF000 (dir_segment)
+        0x8e, 0xc0, // MOV ES, AX
+        0x26, 0x83, 0x3d, 0xff, // CMP WORD ES:[DI], -1
+        0x74, 0x02, // JE +2
+        0x90, 0x90, // loop body placeholder
+        0xd1, 0xe0, 0x8b, 0xc8, 0xd1, 0xe0, 0x03, 0xc1, 0x03, 0xd0, // idx * 6; ADD DX, AX
+    ];
+    code[p..p + play_banked.len()].copy_from_slice(&play_banked);
+    p += play_banked.len();
+    let _ = p;
+
+    // Bank directory at 0xF000:0x1000 -> bank 0xFE (0xFE % 2 = bank 0), table_offset = 0x0100.
+    code[0x1000..0x1006].copy_from_slice(&[0xff, 0xff, 0x00, 0x01, 0xfe, 0x00]);
+
+    // Populate pitch table and square wave 0 in code segment.
+    for class in 0..12u16 {
+        let period = 1024u16.saturating_sub(class * 40);
+        let at = usize::from(expected.pitch_table) + usize::from(class) * 2;
+        code[at..at + 2].copy_from_slice(&period.to_le_bytes());
+    }
+    let wb = usize::from(expected.wave_bank);
+    code[wb..wb + 8].fill(0x00);
+    code[wb + 8..wb + 16].fill(0xff);
+
+    // Assemble 128 KiB ROM: bank 0 = sequence bank, bank 1 = code segment (0xF000).
+    let mut rom = vec![0u8; 0x20000];
+    rom[0x10000..0x20000].copy_from_slice(&code);
+
+    // Bank 0 track table at 0x0100: 2-track BGM (slot 0 = 0x00, slot 1 = 0x30).
+    rom[0x0100..0x0106].copy_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x02]);
+    rom[0x0106..0x010c].copy_from_slice(&[0x30, 0x00, 0x01, 0x00, 0x20, 0x02]);
+    rom[0x010c..0x0112].fill(0xff);
+    // Sequences at 0x0200 and 0x0220 in bank 0.
+    rom[0x0200..0x0208].copy_from_slice(&[0x00, 0x00, 0x0f, 0x00, 0x40, 0x10, 0xff, 0x00]);
+    rom[0x0220..0x0228].copy_from_slice(&[0x00, 0x00, 0x0f, 0x00, 0x44, 0x10, 0xff, 0x00]);
+
+    let disc = discover_sdk_link(&rom).expect("discover banked TrackTable SDK");
+    let dir = disc.bank_directory.as_ref().expect("bank directory");
+    assert_eq!(dir.mode, BankTableMode::TrackTable);
+    assert_eq!(dir.dir_segment, 0xf000);
+    assert_eq!(dir.dir_offset, 0x1000);
+    assert_eq!(dir.entries.len(), 1);
+    assert_eq!(dir.entries[0].bank, 0xfe);
+
+    let report = discover_rom_sound(&rom).expect("discover sound");
+    assert_eq!(report.driver, "ws.sound.sdk");
+    assert_eq!(report.tracks.len(), 1);
+    assert_eq!(report.tracks[0].offset, 0x0200);
+    assert_eq!(report.tracks[0].channels, vec![0, 1]);
+
+    let wav = render_rom_track_wav(&rom, 0, 2.0).expect("render banked TrackTable wav");
+    assert_non_silent_unclipped_wav(&wav);
+}
+
+#[test]
+fn discovers_and_renders_banked_rom1_pointer_table_stride34_variant() {
+    use ws_sound::preview::{discover_rom_sound, render_rom_track_wav};
+
+    let mut expected = sample_link(MuteTail::SavedPointer, None);
+    expected.extended_opcodes = true;
+    expected.slot_stride = 0x34;
+    expected.track_table = 0x1000;
+    expected.globals.play_index = 0;
+    expected.globals.voice_active = 0;
+    expected.voice_state = 0;
+    expected.merge_voice_active = false;
+    expected.wave_index_unshifted = true;
+    expected.packed_envelope_volumes = true;
+    expected.envelope_group_table = Some(0x0d80);
+
+    let mut code = vec![0x90u8; 0x10000];
+
+    // Bank directory loop (PointerTable mode) at 0x0100.
+    let play_ptr = [
+        0xbf, 0x00, 0x10, // MOV DI, 0x1000
+        0xb8, 0x00, 0xf0, // MOV AX, 0xF000
+        0x8e, 0xc0, // MOV ES, AX
+        0x26, 0x83, 0x3d, 0xff, // CMP WORD ES:[DI], -1
+        0x74, 0x02, // JE +2
+        0x90, 0x90, // loop body
+        0xd1, 0xe2, 0x03, 0xd0, // SHL DX, 1; ADD DX, AX
+    ];
+    code[0x0100..0x0100 + play_ptr.len()].copy_from_slice(&play_ptr);
+
+    // Separate TICK_HEAD_PAT at 0x0140 (outside 64 bytes of tick_scan).
+    let mut p = 0x0140usize;
+    let tick_head = [
+        0xe4, 0x91, 0x3a, 0x06, 0x5d, 0x05, 0x74, 0x09, 0xa2, 0x5d, 0x05, 0xa8, 0x80,
+    ];
+    code[p..p + tick_head.len()].copy_from_slice(&tick_head);
+
+    // Factored vibrato helper before tick_scan at 0x0180.
+    p = 0x0180;
+    let vib = [
+        0xbb, 0x30, 0x09, 0x03, 0xd8, 0x8b, 0x54, 0x10, 0x2e, 0x8a, 0x07, 0x98, 0x03, 0xc2, 0xba,
+        0x80, 0x00,
+    ];
+    code[p..p + vib.len()].copy_from_slice(&vib);
+
+    // Tick scan (Form B) at 0x0220.
+    p = 0x0220;
+    let tick_scan = [
+        0xa0, 0x5b, 0x05, 0xa2, 0x55, 0x05, 0x33, 0xc0, 0xa2, 0x50, 0x05, 0xfe, 0x06, 0x54, 0x05,
+        0xbe, 0x00, 0x04,
+    ];
+    code[p..p + tick_scan.len()].copy_from_slice(&tick_scan);
+    p += tick_scan.len();
+
+    // CH_PAT_SHL (186 shift form).
+    let ch_shl = [
+        0x8a, 0x4c, 0x02, 0x80, 0xe1, 0x03, 0x88, 0x0e, 0x52, 0x05, 0xb0, 0x11, 0xd2, 0xe0, 0xa2,
+        0x53, 0x05,
+    ];
+    code[p..p + ch_shl.len()].copy_from_slice(&ch_shl);
+    p += ch_shl.len();
+
+    // ENV_IND_PACKED_PAT (indirect envelope group table + nibble-packed 128-byte volume table).
+    let env_packed = [
+        0x50, 0xbf, 0x80, 0x0d, 0xb8, 0x00, 0xf0, 0x8e, 0xc0, 0x8a, 0x44, 0x15, 0xd0, 0xe0, 0x32,
+        0xe4, 0x03, 0xf8, 0x26, 0x8b, 0x3d, 0x83, 0xef, 0x10, 0x58, 0x03, 0xf8, 0x53, 0x8a, 0x64,
+        0x08, 0x2e, 0x8a, 0x05, 0x24, 0xf0, 0x0a, 0xc4, 0xbf, 0x30, 0x08, 0x32, 0xe4, 0x8b, 0xd8,
+        0xd1, 0xe8, 0x03, 0xf8, 0x2e, 0x8a, 0x05, 0xf6, 0xc3, 0x01,
+    ];
+    code[p..p + env_packed.len()].copy_from_slice(&env_packed);
+    p += env_packed.len();
+
+    // Mute tail (SavedPointer), stride 0x34, CTRL_PAT_NO_VOICE (no voice_active guard).
+    let mute = [
+        0xe5, 0x84, 0x3d, 0x96, 0x00, 0x72, 0x02, 0x90, 0x90, 0x5e, 0xb8, 0x00,
+    ];
+    code[p..p + mute.len()].copy_from_slice(&mute);
+    p += mute.len();
+    let stride = [
+        0x83, 0xc6, 0x34, 0xfe, 0x06, 0x55, 0x05, 0x80, 0x3e, 0x55, 0x05, 0x08,
+    ];
+    code[p..p + stride.len()].copy_from_slice(&stride);
+    p += stride.len();
+    let ctrl_nv = [
+        0xe4, 0x90, 0x8a, 0x26, 0x51, 0x05, 0x80, 0xe4, 0x0f, 0x0a, 0xc4, 0xe6, 0x90, 0xa0, 0x5a,
+        0x05, 0x22, 0x06, 0x58, 0x05, 0x74, 0x10, 0xbb, 0x06, 0x04, 0x8a, 0x26, 0x59, 0x05,
+    ];
+    code[p..p + ctrl_nv.len()].copy_from_slice(&ctrl_nv);
+
+    // Fetch prefix at 0x0480: PITCH_PAT_SHL, WAVE_PAT_SHIFT, SWEEP_PAT.
+    p = 0x0480;
+    let pitch_shl = [0xd0, 0xe0, 0xbb, 0x00, 0x08, 0x03, 0xd8, 0x2e, 0x8b, 0x1f];
+    code[p..p + pitch_shl.len()].copy_from_slice(&pitch_shl);
+    p += pitch_shl.len();
+    let wave_shift = [
+        0xbf, 0x69, 0x05, 0x8a, 0x0e, 0x52, 0x05, 0x32, 0xed, 0x03, 0xf9, 0x8a, 0x44, 0x25, 0x3a,
+        0x05, 0x74, 0x20, 0x88, 0x05, 0x32, 0xe4, 0x56, 0xbe, 0x00, 0x0b, 0x32, 0xe4, 0xc1, 0xe0,
+        0x04, 0x03, 0xf0, 0xbf, 0x00, 0x01,
+    ];
+    code[p..p + wave_shift.len()].copy_from_slice(&wave_shift);
+    p += wave_shift.len();
+    let sweep = [
+        0xe6, 0x8d, 0x8a, 0xc4, 0x25, 0x0f, 0x00, 0x48, 0xbe, 0xf1, 0x0a, 0x03, 0xf0, 0x2e, 0x8a,
+        0x04, 0xe6, 0x8c,
+    ];
+    code[p..p + sweep.len()].copy_from_slice(&sweep);
+
+    // FETCH_PAT_C3 + jump table at 0x0580.
+    let fetch_c3 = [
+        0x8b, 0x1c, 0xd1, 0xe3, 0x03, 0x5c, 0x03, 0xb8, 0x00, 0x30, 0x8e, 0xc0, 0x8a, 0x44, 0x05,
+        0xe6, 0xc3, 0xff, 0x04, 0x26, 0x8a, 0x07, 0x43, 0x3c, 0xa0, 0x73, 0x03, 0xe9, 0x00, 0x00,
+        0x81, 0xef, 0xa0, 0x00, 0x03, 0xff, 0x2e, 0xff, 0xa5, 0x00, 0x10,
+    ];
+    code[0x0580..0x0580 + fetch_c3.len()].copy_from_slice(&fetch_c3);
+
+    // Indirect envelope group table at 0x0D80 -> points to 0x0C00; packed envelope volumes at 0x0830.
+    code[0x0d80..0x0d82].copy_from_slice(&0x0c00u16.to_le_bytes());
+    code[0x0c00..0x0c10].fill(0xf0);
+    code[0x0830..0x08b0].fill(0xff);
+
+    // Bank directory at 0xF000:0x1000 -> bank 0xFE (bank 0), ptr table at 0x0000.
+    code[0x1000..0x1006].copy_from_slice(&[0xff, 0xff, 0x00, 0x00, 0xfe, 0x00]);
+
+    // Pitch table and wave 1 (at wave_bank + 16, testing unshifted wave index 1).
+    for class in 0..12u16 {
+        let period = 1024u16.saturating_sub(class * 40);
+        let at = usize::from(expected.pitch_table) + usize::from(class) * 2;
+        code[at..at + 2].copy_from_slice(&period.to_le_bytes());
+    }
+    let wb1 = usize::from(expected.wave_bank) + 16;
+    code[wb1..wb1 + 8].fill(0x00);
+    code[wb1 + 8..wb1 + 16].fill(0xff);
+
+    // Assemble 128 KiB ROM: bank 0 = pointer-table song bank, bank 1 = code segment (0xF000).
+    let mut rom = vec![0u8; 0x20000];
+    rom[0x10000..0x20000].copy_from_slice(&code);
+
+    // Bank 0 pointer table at 0x0000: song 0 -> 0x0010, sentinel 0x0000.
+    rom[0x0000..0x0002].copy_from_slice(&0x0010u16.to_le_bytes());
+    rom[0x0002..0x0004].copy_from_slice(&0x0000u16.to_le_bytes());
+    // Song 0 track entries at 0x0010 (2 tracks -> 12 bytes, ending at first_seq_off = 0x001C).
+    rom[0x0010..0x0016].copy_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x1c, 0x00]);
+    rom[0x0016..0x001c].copy_from_slice(&[0x34, 0x00, 0x01, 0x00, 0x2c, 0x00]);
+    // Track 0 at 0x001C: header [flags=0, wave=1 (unshifted), vol=0x0f, mode=0], env C1/08, note C4 dur 16, end.
+    rom[0x001c..0x0026]
+        .copy_from_slice(&[0x00, 0x01, 0x0f, 0x00, 0xc1, 0x08, 0x40, 0x10, 0xff, 0x00]);
+    // Track 1 at 0x002C: header [flags=0, wave=1, vol=0x0f, mode=0], note G4 dur 16, end.
+    rom[0x002c..0x0034].copy_from_slice(&[0x00, 0x01, 0x0f, 0x00, 0x47, 0x10, 0xff, 0x00]);
+
+    let disc = discover_sdk_link(&rom).expect("discover banked PointerTable stride-0x34 SDK");
+    assert_eq!(disc.link, expected);
+    let dir = disc.bank_directory.as_ref().expect("bank directory");
+    assert_eq!(dir.mode, BankTableMode::PointerTable);
+    assert_eq!(dir.entries.len(), 1);
+
+    let report = discover_rom_sound(&rom).expect("discover sound");
+    assert_eq!(report.driver, "ws.sound.sdk");
+    assert_eq!(report.tracks.len(), 1);
+    assert_eq!(report.tracks[0].offset, 0x001c);
+    assert_eq!(report.tracks[0].track_count, 2);
+    assert_eq!(report.tracks[0].channels, vec![0, 1]);
+
+    let wav = render_rom_track_wav(&rom, 0, 2.0).expect("render banked PointerTable wav");
+    assert_non_silent_unclipped_wav(&wav);
 }

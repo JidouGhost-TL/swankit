@@ -49,6 +49,8 @@ fn link() -> SdkLink {
         branch_selector: None,
         inline_sweep: false,
         merge_voice_active: true,
+        wave_index_unshifted: false,
+        packed_envelope_volumes: false,
         mute_tail: MuteTail::SavedPointer,
     }
 }

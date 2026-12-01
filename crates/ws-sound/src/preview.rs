@@ -6,7 +6,7 @@
 
 use crate::drivers::{
     far_psg::{discover_far_psg, render_far_psg_track_wav},
-    sdk_discover::{discover_sdk_link, FetchVariant, SdkDiscovery},
+    sdk_discover::{discover_sdk_link, BankDirectory, BankTableMode, FetchVariant, SdkDiscovery},
     sdk_driver::{field, SdkDriver, Target, VoiceTrigger},
 };
 use crate::hardware::{CPU_HZ, OUTPUT_HZ};
@@ -66,13 +66,248 @@ struct RawTrackEntry {
     sequence_offset: u16,
 }
 
-fn driver_label(variant: FetchVariant) -> &'static str {
-    match variant {
+fn driver_label(disc: &SdkDiscovery) -> &'static str {
+    if disc.bank_directory.is_some() {
+        return "Extended SDK 2-byte-cell (banked ROM1)";
+    }
+    match disc.fetch_variant {
         FetchVariant::NearJumps => "Standard SDK 2-byte-cell (near jumps)",
         FetchVariant::ShortJumps => "Standard SDK 2-byte-cell (short jumps)",
         FetchVariant::JumpTable => "Extended SDK 2-byte-cell (jump table)",
         FetchVariant::Unknown => "Standard SDK 2-byte-cell",
     }
+}
+
+type BankedTrackSlot = (u16, u8, u16, u8);
+
+fn scan_sdk_banked_tracks(
+    rom: &[u8],
+    disc: &SdkDiscovery,
+    dir: &BankDirectory,
+) -> Vec<(DiscoveredTrack, Vec<BankedTrackSlot>)> {
+    let stride = disc.link.slot_stride;
+    let bank_count = rom.len() / 0x10000;
+    if stride == 0 || bank_count == 0 {
+        return Vec::new();
+    }
+
+    let mut tracks = Vec::new();
+    let mut bgm_num = 0usize;
+    let mut sfx_num = 0usize;
+    let mut prev_threshold = 0u16;
+
+    match dir.mode {
+        BankTableMode::PointerTable => {
+            for entry in &dir.entries {
+                if tracks.len() >= MAX_SCANNED_TRACK_ENTRIES {
+                    break;
+                }
+                let bank_file = (usize::from(entry.bank) % bank_count) * 0x10000;
+                let Some(bdata) = rom.get(bank_file..bank_file + 0x10000) else {
+                    prev_threshold = entry.threshold;
+                    continue;
+                };
+                let max_in_bank = if entry.threshold == 0xffff {
+                    MAX_SCANNED_TRACK_ENTRIES
+                } else {
+                    usize::from(entry.threshold.saturating_sub(prev_threshold))
+                };
+                for local_idx in 0..max_in_bank {
+                    if tracks.len() >= MAX_SCANNED_TRACK_ENTRIES {
+                        break;
+                    }
+                    let ptr_pos = usize::from(entry.table_offset).saturating_add(local_idx * 2);
+                    if ptr_pos + 2 > bdata.len() {
+                        break;
+                    }
+                    let song_ptr = u16::from_le_bytes([bdata[ptr_pos], bdata[ptr_pos + 1]]);
+                    let song_pos = usize::from(song_ptr);
+                    if song_ptr == 0 || song_pos.saturating_add(6) > bdata.len() {
+                        break;
+                    }
+                    let first_slot = u16::from_le_bytes([bdata[song_pos], bdata[song_pos + 1]]);
+                    let first_flags =
+                        u16::from_le_bytes([bdata[song_pos + 2], bdata[song_pos + 3]]);
+                    let first_seq = u16::from_le_bytes([bdata[song_pos + 4], bdata[song_pos + 5]]);
+                    if !first_slot.is_multiple_of(stride)
+                        || first_slot / stride >= 8
+                        || first_flags > 0xff
+                        || first_seq <= song_ptr
+                        || !(first_seq - song_ptr).is_multiple_of(6)
+                    {
+                        break;
+                    }
+                    let ntracks = usize::from((first_seq - song_ptr) / 6);
+                    if ntracks == 0 || ntracks > 8 {
+                        break;
+                    }
+                    let mut slots = Vec::with_capacity(ntracks);
+                    let mut channels = Vec::with_capacity(ntracks);
+                    let mut valid = true;
+                    for t in 0..ntracks {
+                        let tp = song_pos + t * 6;
+                        if tp + 6 > bdata.len() {
+                            valid = false;
+                            break;
+                        }
+                        let so = u16::from_le_bytes([bdata[tp], bdata[tp + 1]]);
+                        let fl = u16::from_le_bytes([bdata[tp + 2], bdata[tp + 3]]);
+                        let sq = u16::from_le_bytes([bdata[tp + 4], bdata[tp + 5]]);
+                        if !so.is_multiple_of(stride)
+                            || so / stride >= 8
+                            || fl > 0xff
+                            || sq == 0
+                            || usize::from(sq).saturating_add(6) > bdata.len()
+                        {
+                            valid = false;
+                            break;
+                        }
+                        slots.push((so, fl as u8, sq, entry.bank));
+                        channels.push((fl as u8) & 3);
+                    }
+                    if !valid {
+                        break;
+                    }
+                    channels.sort_unstable();
+                    channels.dedup();
+                    let is_sfx = (first_slot / stride >= 4) && ntracks == 1;
+                    let (kind, name, estimated_seconds) = if is_sfx {
+                        sfx_num += 1;
+                        ("sfx".to_owned(), format!("SFX {sfx_num:02}"), 3.0f32)
+                    } else {
+                        bgm_num += 1;
+                        ("bgm".to_owned(), format!("BGM {bgm_num:02}"), 30.0f32)
+                    };
+                    tracks.push((
+                        DiscoveredTrack {
+                            index: tracks.len(),
+                            name,
+                            offset: bank_file.saturating_add(usize::from(first_seq)),
+                            first_track: prev_threshold.saturating_add(local_idx as u16),
+                            track_count: ntracks as u16,
+                            channels,
+                            estimated_seconds,
+                            kind,
+                        },
+                        slots,
+                    ));
+                }
+                prev_threshold = entry.threshold;
+            }
+        }
+        BankTableMode::TrackTable => {
+            #[derive(Clone, Copy)]
+            struct BankedRawEntry {
+                track_index: u16,
+                slot_off: u16,
+                slot: u16,
+                flags: u8,
+                channel: u8,
+                sequence_offset: u16,
+                bank: u8,
+                bank_file: usize,
+            }
+            let mut raw = Vec::new();
+            for entry in &dir.entries {
+                if raw.len() >= MAX_SCANNED_TRACK_ENTRIES {
+                    break;
+                }
+                let bank_file = (usize::from(entry.bank) % bank_count) * 0x10000;
+                let Some(bdata) = rom.get(bank_file..bank_file + 0x10000) else {
+                    prev_threshold = entry.threshold;
+                    continue;
+                };
+                let max_in_bank = if entry.threshold == 0xffff {
+                    MAX_SCANNED_TRACK_ENTRIES
+                } else {
+                    usize::from(entry.threshold.saturating_sub(prev_threshold))
+                };
+                for local_idx in 0..max_in_bank {
+                    if raw.len() >= MAX_SCANNED_TRACK_ENTRIES {
+                        break;
+                    }
+                    let pos = usize::from(entry.table_offset).saturating_add(local_idx * 6);
+                    if pos + 6 > bdata.len() {
+                        break;
+                    }
+                    let slot_off = u16::from_le_bytes([bdata[pos], bdata[pos + 1]]);
+                    let flags = u16::from_le_bytes([bdata[pos + 2], bdata[pos + 3]]);
+                    let seq_off = u16::from_le_bytes([bdata[pos + 4], bdata[pos + 5]]);
+                    if !slot_off.is_multiple_of(stride) || slot_off / stride >= 8 {
+                        break;
+                    }
+                    if flags > 0xff
+                        || seq_off == 0
+                        || usize::from(seq_off).saturating_add(6) > bdata.len()
+                    {
+                        break;
+                    }
+                    raw.push(BankedRawEntry {
+                        track_index: prev_threshold.saturating_add(local_idx as u16),
+                        slot_off,
+                        slot: slot_off / stride,
+                        flags: flags as u8,
+                        channel: (flags as u8) & 3,
+                        sequence_offset: seq_off,
+                        bank: entry.bank,
+                        bank_file,
+                    });
+                }
+                prev_threshold = entry.threshold;
+            }
+
+            let mut i = 0usize;
+            while i < raw.len() {
+                let first = raw[i];
+                let is_sfx_bank = first.slot >= 4;
+                let mut end = i + 1;
+                while end < raw.len() && (end - i) < 4 {
+                    let prev = raw[end - 1];
+                    let cur = raw[end];
+                    if cur.bank != first.bank
+                        || (cur.slot >= 4) != is_sfx_bank
+                        || cur.slot <= prev.slot
+                    {
+                        break;
+                    }
+                    end += 1;
+                }
+                let group = &raw[i..end];
+                let mut channels: Vec<u8> = group.iter().map(|e| e.channel).collect();
+                channels.sort_unstable();
+                channels.dedup();
+                let slots: Vec<BankedTrackSlot> = group
+                    .iter()
+                    .map(|e| (e.slot_off, e.flags, e.sequence_offset, e.bank))
+                    .collect();
+                let is_sfx = is_sfx_bank && group.len() == 1;
+                let (kind, name, estimated_seconds) = if is_sfx {
+                    sfx_num += 1;
+                    ("sfx".to_owned(), format!("SFX {sfx_num:02}"), 3.0f32)
+                } else {
+                    bgm_num += 1;
+                    ("bgm".to_owned(), format!("BGM {bgm_num:02}"), 30.0f32)
+                };
+                tracks.push((
+                    DiscoveredTrack {
+                        index: tracks.len(),
+                        name,
+                        offset: first
+                            .bank_file
+                            .saturating_add(usize::from(first.sequence_offset)),
+                        first_track: first.track_index,
+                        track_count: group.len() as u16,
+                        channels,
+                        estimated_seconds,
+                        kind,
+                    },
+                    slots,
+                ));
+                i = end;
+            }
+        }
+    }
+    tracks
 }
 
 fn scan_sdk_tracks(rom: &[u8], disc: &SdkDiscovery) -> Vec<DiscoveredTrack> {
@@ -166,10 +401,17 @@ pub fn discover_rom_sound(rom: &[u8]) -> Result<SoundDiscovery> {
         return Err(Error::Malformed("ROM image is empty".into()));
     }
     if let Ok(disc) = discover_sdk_link(rom) {
-        let tracks = scan_sdk_tracks(rom, &disc);
+        let tracks = if let Some(dir) = &disc.bank_directory {
+            scan_sdk_banked_tracks(rom, &disc, dir)
+                .into_iter()
+                .map(|(t, _)| t)
+                .collect()
+        } else {
+            scan_sdk_tracks(rom, &disc)
+        };
         return Ok(SoundDiscovery {
             driver: "ws.sound.sdk".to_owned(),
-            driver_label: driver_label(disc.fetch_variant).to_owned(),
+            driver_label: driver_label(&disc).to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks,
@@ -216,30 +458,47 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
             ));
         }
     };
-    let tracks = scan_sdk_tracks(rom, &disc);
-    let track = tracks.get(track_index).ok_or(Error::InvalidField {
-        what: "sound track index",
-        value: track_index as u64,
-    })?;
-
     let seconds = clamp_render_seconds(max_seconds);
     let max_ticks = (((f64::from(seconds) * f64::from(CPU_HZ)) / DEFAULT_CYCLES_PER_TICK as f64)
         .round() as u32)
         .clamp(1, 20_000);
 
     let code_off = disc.segment_file_offset;
-    let seq_off = disc.sequence_segment_offset(rom.len());
-    if code_off >= rom.len() || seq_off >= rom.len() {
+    if code_off >= rom.len() {
         return Err(Error::Malformed(
             "discovered SDK sound segment exceeds ROM length".into(),
         ));
     }
     let code_seg = &rom[code_off..code_off.saturating_add(0x10000).min(rom.len())];
-    let seq_seg = &rom[seq_off..seq_off.saturating_add(0x10000).min(rom.len())];
 
-    let mut model = SdkDriver::with_sequence_segment(disc.link, code_seg, seq_seg, true)?;
-    model.reset(0)?;
-    model.start(track.first_track, track.track_count)?;
+    let mut model = if let Some(dir) = &disc.bank_directory {
+        let banked_tracks = scan_sdk_banked_tracks(rom, &disc, dir);
+        let (_, slots) = banked_tracks.get(track_index).ok_or(Error::InvalidField {
+            what: "sound track index",
+            value: track_index as u64,
+        })?;
+        let mut m = SdkDriver::with_banked_rom(disc.link, code_seg, rom, true)?;
+        m.reset(0)?;
+        m.start_entries(slots)?;
+        m
+    } else {
+        let tracks = scan_sdk_tracks(rom, &disc);
+        let track = tracks.get(track_index).ok_or(Error::InvalidField {
+            what: "sound track index",
+            value: track_index as u64,
+        })?;
+        let seq_off = disc.sequence_segment_offset(rom.len());
+        if seq_off >= rom.len() {
+            return Err(Error::Malformed(
+                "discovered SDK sound segment exceeds ROM length".into(),
+            ));
+        }
+        let seq_seg = &rom[seq_off..seq_off.saturating_add(0x10000).min(rom.len())];
+        let mut m = SdkDriver::with_sequence_segment(disc.link, code_seg, seq_seg, true)?;
+        m.reset(0)?;
+        m.start(track.first_track, track.track_count)?;
+        m
+    };
 
     let tick_cycles = DEFAULT_CYCLES_PER_TICK as u32;
     let mut idle_ticks = 0u32;
