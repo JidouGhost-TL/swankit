@@ -253,6 +253,7 @@ pub struct SdkDriver<'a> {
     voice_reload: u8,
     voice_cycles: u32,
     max_cells_per_tick: usize,
+    ignore_missing_voice: bool,
 }
 
 pub const MAX_WRITES: usize = 4_000_000;
@@ -292,6 +293,7 @@ impl<'a> SdkDriver<'a> {
             voice_reload: 0,
             voice_cycles: 0,
             max_cells_per_tick: super::MAX_RECORDS,
+            ignore_missing_voice: false,
         })
     }
 
@@ -324,6 +326,7 @@ impl<'a> SdkDriver<'a> {
             voice_reload: 0,
             voice_cycles: 0,
             max_cells_per_tick: super::MAX_RECORDS,
+            ignore_missing_voice: false,
         })
     }
 
@@ -331,6 +334,14 @@ impl<'a> SdkDriver<'a> {
     /// `fetch()` call (defaults to [`super::MAX_RECORDS`]).
     pub fn with_max_cells_per_tick(mut self, max_cells: usize) -> Self {
         self.max_cells_per_tick = max_cells.max(1);
+        self
+    }
+
+    /// When true, silently ignore Channel 2 voice triggers if `voice_table` is
+    /// absent (used by preview synthesis for builds with custom external PCM
+    /// tables).
+    pub fn with_ignore_missing_voice(mut self, ignore: bool) -> Self {
+        self.ignore_missing_voice = ignore;
         self
     }
 
@@ -556,11 +567,14 @@ impl<'a> SdkDriver<'a> {
     /// are outside the sound register range; the trigger is recorded in
     /// [`Self::voice_triggers`].
     pub fn start_voice(&mut self, sample_id: u16, hblank_reload: u8) -> Result<()> {
-        let table = self.link.voice_table.ok_or_else(|| {
-            Error::Unsupported(format!(
+        let Some(table) = self.link.voice_table else {
+            if self.ignore_missing_voice {
+                return Ok(());
+            }
+            return Err(Error::Unsupported(format!(
                 "SDK voice note (sample {sample_id:04x}) requires voice_table in SdkLink"
-            ))
-        })?;
+            )));
+        };
         self.ww(self.link.voice_state, sample_id);
         self.out8(0x89, 0)?;
         let control = self.ports.read(0x90)? | 0x22;
