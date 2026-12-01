@@ -5,6 +5,7 @@
 //! without filesystem access or panics on malformed inputs.
 
 use crate::drivers::{
+    cmd_psg::{discover_cmd_psg, render_cmd_psg_track_wav},
     far_psg::{discover_far_psg, render_far_psg_track_wav},
     sdk_discover::{discover_sdk_link, FetchVariant, SdkDiscovery},
     sdk_driver::{field, SdkDriver, Target, VoiceTrigger},
@@ -185,6 +186,16 @@ pub fn discover_rom_sound(rom: &[u8]) -> Result<SoundDiscovery> {
             tracks,
         });
     }
+    if let Ok(disc) = discover_cmd_psg(rom) {
+        let tracks = disc.to_discovered_tracks();
+        return Ok(SoundDiscovery {
+            driver: "ws.sound.cmd-psg".to_owned(),
+            driver_label: "Command-table 4-channel PSG (6-slot VBlank)".to_owned(),
+            segment_file_offset: disc.segment_file_offset,
+            data_segment: disc.data_segment,
+            tracks,
+        });
+    }
     Err(Error::Malformed(
         "no supported WonderSwan sound driver found".into(),
     ))
@@ -210,6 +221,9 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
         Err(_) => {
             if let Ok(far_disc) = discover_far_psg(rom) {
                 return render_far_psg_track_wav(rom, &far_disc, track_index, max_seconds);
+            }
+            if let Ok(cmd_disc) = discover_cmd_psg(rom) {
+                return render_cmd_psg_track_wav(rom, &cmd_disc, track_index, max_seconds);
             }
             return Err(Error::Malformed(
                 "no supported WonderSwan sound driver found".into(),
