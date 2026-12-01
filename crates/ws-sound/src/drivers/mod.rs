@@ -8,6 +8,7 @@ pub mod music_chunk_psg;
 pub mod sdk;
 pub mod sdk_discover;
 pub mod sdk_driver;
+pub mod table_psg;
 
 use formatkit_core::{bytes_at, Error, Result};
 use ws_rom::{BankState, RomGeometry};
