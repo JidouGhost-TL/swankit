@@ -7,10 +7,14 @@
 use crate::drivers::{
     cmd_psg::{discover_cmd_psg, render_cmd_psg_track_wav},
     compact_psg::{discover_compact_psg, render_compact_psg_track_wav},
+    compact_v2_psg::{discover_compact_v2_psg, render_compact_v2_psg_track_wav},
+    dma_psg::{discover_dma_psg, render_dma_psg_track_wav},
     far_psg::{discover_far_psg, render_far_psg_track_wav},
+    far_table_psg::{discover_far_table_psg, render_far_table_psg_track_wav},
     music_chunk_psg::{discover_music_chunk_psg, render_music_chunk_track_wav},
     sdk_discover::{discover_sdk_link, BankDirectory, BankTableMode, FetchVariant, SdkDiscovery},
     sdk_driver::{field, SdkDriver, Target, VoiceTrigger},
+    soundil::{discover_soundil, render_soundil_track_wav},
     table_psg::{discover_table_psg, render_table_psg_track_wav},
 };
 use crate::hardware::{CPU_HZ, OUTPUT_HZ};
@@ -489,6 +493,46 @@ pub fn discover_rom_sound(rom: &[u8]) -> Result<SoundDiscovery> {
             tracks,
         });
     }
+    if let Ok(disc) = discover_soundil(rom) {
+        let tracks = disc.to_discovered_tracks();
+        return Ok(SoundDiscovery {
+            driver: "ws.sound.soundil".to_owned(),
+            driver_label: "SoundIL FRMD/FRSI PSG (4-ch)".to_owned(),
+            segment_file_offset: disc.frsi_offset,
+            data_segment: 0,
+            tracks,
+        });
+    }
+    if let Ok(disc) = discover_dma_psg(rom) {
+        let tracks = disc.to_discovered_tracks();
+        return Ok(SoundDiscovery {
+            driver: "ws.sound.dma-psg".to_owned(),
+            driver_label: "VLQ PSG+DMA (4-ch PSG + Ch2 DMA PCM)".to_owned(),
+            segment_file_offset: disc.segment_file_offset,
+            data_segment: disc.data_segment,
+            tracks,
+        });
+    }
+    if let Ok(disc) = discover_compact_v2_psg(rom) {
+        let tracks = disc.to_discovered_tracks();
+        return Ok(SoundDiscovery {
+            driver: "ws.sound.compact-v2-psg".to_owned(),
+            driver_label: "Compact Jump-Table PSG (4-ch BGM + 4-ch SFX)".to_owned(),
+            segment_file_offset: disc.stream_base,
+            data_segment: 0,
+            tracks,
+        });
+    }
+    if let Ok(disc) = discover_far_table_psg(rom) {
+        let tracks = disc.to_discovered_tracks();
+        return Ok(SoundDiscovery {
+            driver: "ws.sound.far-table-psg".to_owned(),
+            driver_label: "Far-Table Compact PSG (4-ch BGM + 4-ch SFX)".to_owned(),
+            segment_file_offset: disc.cs_base,
+            data_segment: 0,
+            tracks,
+        });
+    }
     Err(Error::Malformed(
         "no supported WonderSwan sound driver found".into(),
     ))
@@ -526,6 +570,18 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
             }
             if let Ok(chunk_disc) = discover_music_chunk_psg(rom) {
                 return render_music_chunk_track_wav(rom, &chunk_disc, track_index, max_seconds);
+            }
+            if let Ok(sil_disc) = discover_soundil(rom) {
+                return render_soundil_track_wav(rom, &sil_disc, track_index, max_seconds);
+            }
+            if let Ok(dma_disc) = discover_dma_psg(rom) {
+                return render_dma_psg_track_wav(rom, &dma_disc, track_index, max_seconds);
+            }
+            if let Ok(cv2_disc) = discover_compact_v2_psg(rom) {
+                return render_compact_v2_psg_track_wav(rom, &cv2_disc, track_index, max_seconds);
+            }
+            if let Ok(ft_disc) = discover_far_table_psg(rom) {
+                return render_far_table_psg_track_wav(rom, &ft_disc, track_index, max_seconds);
             }
             return Err(Error::Malformed(
                 "no supported WonderSwan sound driver found".into(),

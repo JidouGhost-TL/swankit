@@ -4,11 +4,15 @@ pub mod cell;
 pub mod cell_driver;
 pub mod cmd_psg;
 pub mod compact_psg;
+pub mod compact_v2_psg;
+pub mod dma_psg;
 pub mod far_psg;
+pub mod far_table_psg;
 pub mod music_chunk_psg;
 pub mod sdk;
 pub mod sdk_discover;
 pub mod sdk_driver;
+pub mod soundil;
 pub mod table_psg;
 
 use formatkit_core::{bytes_at, Error, Result};
