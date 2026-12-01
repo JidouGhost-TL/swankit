@@ -5,6 +5,7 @@
 //! without filesystem access or panics on malformed inputs.
 
 use crate::drivers::{
+    cmd_psg::{discover_cmd_psg, render_cmd_psg_track_wav},
     compact_psg::{discover_compact_psg, render_compact_psg_track_wav},
     far_psg::{discover_far_psg, render_far_psg_track_wav},
     music_chunk_psg::{discover_music_chunk_psg, render_music_chunk_track_wav},
@@ -458,6 +459,16 @@ pub fn discover_rom_sound(rom: &[u8]) -> Result<SoundDiscovery> {
             tracks,
         });
     }
+    if let Ok(disc) = discover_cmd_psg(rom) {
+        let tracks = disc.to_discovered_tracks();
+        return Ok(SoundDiscovery {
+            driver: "ws.sound.cmd-psg".to_owned(),
+            driver_label: "Command-table 4-channel PSG (6-slot VBlank)".to_owned(),
+            segment_file_offset: disc.segment_file_offset,
+            data_segment: disc.data_segment,
+            tracks,
+        });
+    }
     if let Ok(disc) = discover_compact_psg(rom) {
         let tracks = disc.to_discovered_tracks();
         return Ok(SoundDiscovery {
@@ -506,6 +517,9 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
             }
             if let Ok(table_disc) = discover_table_psg(rom) {
                 return render_table_psg_track_wav(rom, &table_disc, track_index, max_seconds);
+            }
+            if let Ok(cmd_disc) = discover_cmd_psg(rom) {
+                return render_cmd_psg_track_wav(rom, &cmd_disc, track_index, max_seconds);
             }
             if let Ok(compact_disc) = discover_compact_psg(rom) {
                 return render_compact_psg_track_wav(rom, &compact_disc, track_index, max_seconds);
