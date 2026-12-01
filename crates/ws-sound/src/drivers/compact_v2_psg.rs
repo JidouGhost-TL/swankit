@@ -13,12 +13,12 @@
 //!     each song header contains 4 × `(active: u8, rel_off: u16)` records.
 //! - Pure 4-channel WonderSwan PSG + channel-4 LFSR noise (no Sound DMA).
 
-use crate::hardware::{CPU_HZ, OUTPUT_HZ};
-use crate::preview::{
-    clamp_render_seconds, DiscoveredTrack, DEFAULT_CYCLES_PER_TICK, MAX_RENDER_SECONDS,
-    PREVIEW_MAX_EVENTS,
+use crate::drivers::common::{
+    linear_seg_to_file_offset, read_u16_le, render_events_to_wav, vblank_max_ticks,
+    DEFAULT_SQUARE_WAVE, PREVIEW_MAX_EVENTS,
 };
-use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_FRAMES};
+use crate::preview::{DiscoveredTrack, DEFAULT_CYCLES_PER_TICK};
+use crate::render::{Action, CycleEvent};
 use crate::WaveBank;
 use formatkit_core::{Error, Result};
 
@@ -26,11 +26,6 @@ use formatkit_core::{Error, Result};
 /// `sub al, 0xd0; mov bl, al; xor bh, bh; add bx, bx; mov ax, cs:[bx + jt_cs]`.
 const SUB_D0_SIG: [u8; 11] = [
     0x2c, 0xd0, 0x8a, 0xd8, 0x32, 0xff, 0x03, 0xdb, 0x2e, 0x8b, 0x87,
-];
-
-/// Default 50% square waveform fallback.
-const DEFAULT_WAVE: [u8; 16] = [
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
 /// Maximum non-blocking opcodes executed per channel per tick.
@@ -94,11 +89,6 @@ impl CompactV2Discovery {
     }
 }
 
-fn read_u16_le(data: &[u8], off: usize) -> Option<u16> {
-    let b = data.get(off..off.checked_add(2)?)?;
-    Some(u16::from_le_bytes([b[0], b[1]]))
-}
-
 fn read_cs_u8(rom: &[u8], base: usize, off: u16) -> Option<u8> {
     rom.get(base.checked_add(usize::from(off))?).copied()
 }
@@ -119,15 +109,6 @@ fn find_cs_bx_imm16(rom: &[u8], cs_base: usize, fn_cs: u16) -> Option<u16> {
     None
 }
 
-fn seg_to_rom(rom_len: usize, seg: u16) -> Option<usize> {
-    let lin = u32::from(seg) << 4;
-    if lin < 0x40000 {
-        return None;
-    }
-    let from_end = 0x100000usize.checked_sub(lin as usize)?;
-    rom_len.checked_sub(from_end).filter(|&p| p < rom_len)
-}
-
 /// Auto-detect a compact jump-table PSG sound driver and enumerate its tracks.
 pub fn discover_compact_v2_psg(rom: &[u8]) -> Result<CompactV2Discovery> {
     if rom.len() < 0x10000 {
@@ -136,10 +117,33 @@ pub fn discover_compact_v2_psg(rom: &[u8]) -> Result<CompactV2Discovery> {
         ));
     }
 
-    let d0_off = rom
-        .windows(SUB_D0_SIG.len())
-        .position(|w| w == SUB_D0_SIG)
-        .ok_or_else(|| Error::Malformed("compact jump-table PSG signature not found".into()))?;
+    let mut scan = 0usize;
+    let mut last_err: Option<Error> = None;
+    while scan + SUB_D0_SIG.len() <= rom.len() {
+        let Some(rel) = rom[scan..]
+            .windows(SUB_D0_SIG.len())
+            .position(|w| w == SUB_D0_SIG)
+        else {
+            break;
+        };
+        let d0_off = scan + rel;
+        match discover_compact_v2_psg_at(rom, d0_off) {
+            Ok(disc) => return Ok(disc),
+            Err(err) => {
+                if last_err.is_none() {
+                    last_err = Some(err);
+                }
+            }
+        }
+        scan = d0_off + 1;
+    }
+
+    Err(last_err.unwrap_or_else(|| {
+        Error::Malformed("compact jump-table PSG signature not found".into())
+    }))
+}
+
+fn discover_compact_v2_psg_at(rom: &[u8], d0_off: usize) -> Result<CompactV2Discovery> {
     if d0_off + 15 > rom.len() || rom[d0_off + 13] != 0xff || rom[d0_off + 14] != 0xe0 {
         return Err(Error::Malformed(
             "compact jump-table PSG jmp ax not found".into(),
@@ -327,7 +331,7 @@ fn resolve_variant_b_table(rom: &[u8], cs_base: usize, after: usize) -> Option<(
     {
         let seg = u16::from_le_bytes([bytes[1], bytes[2]]);
         let tbl_off = u16::from_le_bytes([bytes[8], bytes[9]]);
-        if let Some(base) = seg_to_rom(rom.len(), seg) {
+        if let Some(base) = linear_seg_to_file_offset(rom.len(), seg) {
             return Some((base, tbl_off));
         }
         return scan_bank_for_variant_b_table(rom, tbl_off);
@@ -339,7 +343,7 @@ fn resolve_variant_b_table(rom: &[u8], cs_base: usize, after: usize) -> Option<(
         && bytes[5..8] == [0x26, 0x8b, 0x1f]
     {
         let seg = u16::from_le_bytes([bytes[1], bytes[2]]);
-        if let Some(base) = seg_to_rom(rom.len(), seg) {
+        if let Some(base) = linear_seg_to_file_offset(rom.len(), seg) {
             if is_valid_variant_b_table(rom, base, 0) {
                 return Some((base, 0));
             }
@@ -398,6 +402,63 @@ fn scan_bank_for_variant_b_table(rom: &[u8], tbl_off: u16) -> Option<(usize, u16
     None
 }
 
+fn is_variant_b_silent_stub(rom: &[u8], stream_base: usize, start_pc: u16) -> bool {
+    let mut pc = start_pc;
+    let mut muted = false;
+    for _ in 0..64 {
+        let Some(op) = read_cs_u8(rom, stream_base, pc) else {
+            break;
+        };
+        pc = pc.wrapping_add(1);
+        if op < 0x80 {
+            if op != 0x7f && !muted {
+                return false;
+            }
+            // Skip note/rest duration byte and optional tie opcode
+            pc = pc.wrapping_add(1);
+            if read_cs_u8(rom, stream_base, pc) == Some(0xf8) {
+                pc = pc.wrapping_add(1);
+            }
+            continue;
+        }
+        match op {
+            0xff => return true,
+            0xe4 => {
+                let cnt = read_cs_u8(rom, stream_base, pc).unwrap_or(0);
+                pc = pc.wrapping_add(1);
+                if cnt == 0 {
+                    return true;
+                }
+            }
+            0xe0..=0xe2 => {
+                // Jump/call/ret: conservatively assume playable unless already proven silent
+                return false;
+            }
+            0xe3 | 0xe5 | 0xf8 => {}
+            0xf3 => {
+                let v = read_cs_u8(rom, stream_base, pc).unwrap_or(15);
+                pc = pc.wrapping_add(1);
+                muted = (v & 0x0f) == 0;
+            }
+            0xf0 => {
+                if let Some(wid) = read_cs_u8(rom, stream_base, pc) {
+                    if wid < 32 {
+                        pc = pc.wrapping_add(1);
+                    }
+                }
+            }
+            0xd0 | 0xd1 | 0xf1 | 0xf2 | 0xf4 | 0xf9 | 0xfd | 0xfe => {
+                pc = pc.wrapping_add(1);
+            }
+            0xfa => {
+                pc = pc.wrapping_add(2);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn parse_variant_b_tracks(rom: &[u8], stream_base: usize, tbl_off: u16) -> Vec<CompactV2Track> {
     let Some(e0) = read_cs_u16(rom, stream_base, tbl_off) else {
         return Vec::new();
@@ -445,10 +506,10 @@ fn parse_variant_b_tracks(rom: &[u8], stream_base: usize, tbl_off: u16) -> Vec<C
         if !valid || channels.is_empty() {
             continue;
         }
-        let all_empty = channels
+        let all_silent = channels
             .iter()
-            .all(|&(_, s)| read_cs_u8(rom, stream_base, s) == Some(0xff));
-        if all_empty {
+            .all(|&(_, s)| is_variant_b_silent_stub(rom, stream_base, s));
+        if all_silent {
             continue;
         }
         let is_sfx = channels.len() == 1;
@@ -545,10 +606,7 @@ pub fn render_compact_v2_psg_track_wav(
         value: track_index as u64,
     })?;
 
-    let seconds = clamp_render_seconds(max_seconds);
-    let max_ticks = (((f64::from(seconds) * f64::from(CPU_HZ)) / DEFAULT_CYCLES_PER_TICK as f64)
-        .round() as u32)
-        .clamp(1, 20_000);
+    let max_ticks = vblank_max_ticks(max_seconds) as u32;
 
     // Initialize 4 hardware waveforms from `wave_tbl_cs` (table of u16 pointers to 16-byte waves)
     let mut wave_ram = [0u8; 64];
@@ -563,7 +621,7 @@ pub fn render_compact_v2_psg_track_wav(
             }
         }
         if !loaded {
-            wave_ram[ch * 16..(ch + 1) * 16].copy_from_slice(&DEFAULT_WAVE);
+            wave_ram[ch * 16..(ch + 1) * 16].copy_from_slice(&DEFAULT_SQUARE_WAVE);
         }
     }
 
@@ -824,8 +882,15 @@ pub fn render_compact_v2_psg_track_wav(
                     ch.flags |= 0x08 | 0x80;
                     ch.out_vol = 0;
                 } else {
-                    // Volume envelope
-                    if ch.env_timer == 0 && ch.env_ptr != 0 {
+                    // Volume envelope (or direct attenuated volume when no 0xF1 envelope is active)
+                    if ch.env_ptr == 0 {
+                        if ch.flags & 0x04 != 0 {
+                            let out_r = 15u8.saturating_sub(ch.atten_lr & 0x0f);
+                            let out_l = 15u8.saturating_sub(ch.atten_lr >> 4);
+                            ch.out_vol = (out_l << 4) | out_r;
+                            ch.flags |= 0x80;
+                        }
+                    } else if ch.env_timer == 0 {
                         for _ in 0..8 {
                             let step = read_cs_u8(rom, disc.cs_base, ch.env_ptr).unwrap_or(0);
                             ch.env_ptr = ch.env_ptr.wrapping_add(1);
@@ -956,15 +1021,7 @@ pub fn render_compact_v2_psg_track_wav(
     let total_cycles = u64::from(simulated_ticks)
         .checked_mul(DEFAULT_CYCLES_PER_TICK)
         .ok_or_else(|| Error::Malformed("sound render cycle count overflow".into()))?;
-    let max_allowed_frames = (OUTPUT_HZ as usize)
-        .saturating_mul(MAX_RENDER_SECONDS as usize)
-        .min(MAX_FRAMES);
-    let frames = usize::try_from(total_cycles / 128)
-        .map_err(|_| Error::Malformed("WAV frame count overflow".into()))?
-        .clamp(1, max_allowed_frames);
-
-    let pcm = render_cycles(&events, frames, CounterReload::NextPeriod)?;
-    pcm.to_wav_bytes()
+    render_events_to_wav(events, total_cycles)
 }
 
 #[cfg(test)]
@@ -1044,5 +1101,29 @@ mod tests {
             .max()
             .unwrap_or(0);
         assert!(peak > 500, "expected audible PCM, got peak={peak}");
+    }
+
+    #[test]
+    fn compact_v2_psg_d0_01_sfx_without_envelope_is_audible() {
+        let mut rom = build_synthetic_compact_v2_rom();
+        // Song 1 at 0x0508: tag 6 (SFX on hw_ch=1) -> rel +0x10 (at 0x051b)
+        rom[0x508] = 6;
+        // Stream without any 0xF1 envelope: `d0 01 <note> <dur> ff`
+        let sfx: [u8; 5] = [0xd0, 0x01, 0x20, 15, 0xff];
+        rom[0x51b..0x51b + sfx.len()].copy_from_slice(&sfx);
+
+        let disc = discover_compact_v2_psg(&rom).expect("should discover synthetic compact_v2_psg");
+        assert_eq!(disc.tracks.len(), 1);
+        assert!(disc.tracks[0].is_sfx);
+        let wav = render_compact_v2_psg_track_wav(&rom, &disc, 0, 2.0).expect("should render WAV");
+        let peak = wav[44..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            peak > 500,
+            "expected audible PCM for 0xD0 0x01 SFX without 0xF1 envelope, got peak={peak}"
+        );
     }
 }

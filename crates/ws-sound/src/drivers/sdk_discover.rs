@@ -322,35 +322,35 @@ pub fn discover_sdk_link(rom: &[u8]) -> Result<SdkDiscovery> {
         Lit(0x02),
     ];
 
-    let mut candidates: Vec<(usize, FetchKind)> = Vec::new();
+    let mut candidates: Vec<(usize, usize, FetchKind)> = Vec::new();
     for pos in find_all_patterns(rom, FETCH_PAT, 16) {
-        candidates.push((pos, FetchKind::Immediate));
+        candidates.push((pos, FETCH_PAT.len(), FetchKind::Immediate));
     }
     for pos in find_all_patterns(rom, FETCH_PAT_XOR, 16) {
-        if !candidates.iter().any(|&(p, _)| p == pos) && candidates.len() < 16 {
-            candidates.push((pos, FetchKind::Immediate));
+        if !candidates.iter().any(|&(p, _, _)| p == pos) && candidates.len() < 16 {
+            candidates.push((pos, FETCH_PAT_XOR.len(), FetchKind::Immediate));
         }
     }
     for pos in find_all_patterns(rom, FETCH_PAT_C3, 16) {
-        if !candidates.iter().any(|&(p, _)| p == pos) && candidates.len() < 16 {
-            candidates.push((pos, FetchKind::BankedRom1));
+        if !candidates.iter().any(|&(p, _, _)| p == pos) && candidates.len() < 16 {
+            candidates.push((pos, FETCH_PAT_C3.len(), FetchKind::BankedRom1));
         }
     }
     for pos in find_all_patterns(rom, FETCH_PAT_SLOT_ES, 16) {
-        if !candidates.iter().any(|&(p, _)| p == pos) && candidates.len() < 16 {
-            candidates.push((pos, FetchKind::SlotEs));
+        if !candidates.iter().any(|&(p, _, _)| p == pos) && candidates.len() < 16 {
+            candidates.push((pos, FETCH_PAT_SLOT_ES.len(), FetchKind::SlotEs));
         }
     }
     for pos in find_all_patterns(rom, FETCH_PAT_RAM_ES, 16) {
-        if !candidates.iter().any(|&(p, _)| p == pos) && candidates.len() < 16 {
+        if !candidates.iter().any(|&(p, _, _)| p == pos) && candidates.len() < 16 {
             if let Some(ram_addr) = read_u16(rom, pos + 8) {
-                candidates.push((pos, FetchKind::RamEs(ram_addr)));
+                candidates.push((pos, FETCH_PAT_RAM_ES.len(), FetchKind::RamEs(ram_addr)));
             }
         }
     }
     for pos in find_all_patterns(rom, FETCH_PAT_WORD, 16) {
-        if !candidates.iter().any(|&(p, _)| p == pos) && candidates.len() < 16 {
-            candidates.push((pos, FetchKind::WordFetch));
+        if !candidates.iter().any(|&(p, _, _)| p == pos) && candidates.len() < 16 {
+            candidates.push((pos, FETCH_PAT_WORD.len(), FetchKind::WordFetch));
         }
     }
     if candidates.is_empty() {
@@ -361,17 +361,31 @@ pub fn discover_sdk_link(rom: &[u8]) -> Result<SdkDiscovery> {
 
     let mut best: Option<(usize, bool, SdkDiscovery)> = None;
     let mut last_err: Option<Error> = None;
-    for (fetch_file, fetch_kind) in candidates {
-        match discover_sdk_link_at(rom, fetch_file, fetch_kind) {
+    for (fetch_file, fetch_pat_len, fetch_kind) in candidates {
+        match discover_sdk_link_at(rom, fetch_file, fetch_pat_len, fetch_kind) {
             Ok(disc) => {
                 let seq_off = disc.sequence_segment_offset(rom.len());
-                let seq_seg = rom
-                    .get(seq_off..seq_off.saturating_add(0x10000).min(rom.len()))
-                    .unwrap_or(&[]);
                 let track_count = if let Some(dir) = &disc.bank_directory {
                     dir.entries.len()
                 } else {
-                    count_valid_track_entries(seq_seg, disc.link.track_table, disc.link.slot_stride)
+                    let mut seen = Vec::new();
+                    let mut total = 0usize;
+                    for seg in disc.all_sequence_segments() {
+                        let off = disc.segment_offset_for(rom.len(), seg);
+                        if seen.contains(&off) {
+                            continue;
+                        }
+                        seen.push(off);
+                        let seq_seg = rom
+                            .get(off..off.saturating_add(0x10000).min(rom.len()))
+                            .unwrap_or(&[]);
+                        total = total.saturating_add(count_valid_track_entries(
+                            seq_seg,
+                            disc.link.track_table,
+                            disc.link.slot_stride,
+                        ));
+                    }
+                    total
                 };
                 let aligned = disc.segment_file_offset == seq_off;
                 let replace = match &best {
@@ -410,7 +424,12 @@ enum FetchKind {
     WordFetch,
 }
 
-fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, fetch_kind: FetchKind) -> Result<SdkDiscovery> {
+fn discover_sdk_link_at(
+    rom: &[u8],
+    fetch_file: usize,
+    fetch_pat_len: usize,
+    fetch_kind: FetchKind,
+) -> Result<SdkDiscovery> {
     let banked_rom1 = matches!(fetch_kind, FetchKind::BankedRom1);
 
     // Wave-copy ES load preceding fetch: SHL AL,4; ADD DI,AX; MOV AX,<seg>; MOV ES,AX; MOV CX,8
@@ -437,7 +456,7 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, fetch_kind: FetchKind) ->
         read_u16(win, pos + 6)
     };
 
-    let (code_segment, data_segment, extra_data_segments) = match fetch_kind {
+    let (code_segment, mut data_segment, mut extra_data_segments) = match fetch_kind {
         FetchKind::Immediate | FetchKind::BankedRom1 => {
             let seg = read_u16(rom, fetch_file + 8)
                 .ok_or_else(|| Error::Malformed("truncated SDK fetch ES immediate".into()))?;
@@ -711,6 +730,11 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, fetch_kind: FetchKind) ->
             "SDK channel-index pattern not found".into(),
         ));
     };
+    if track_index == channel_index {
+        return Err(Error::Malformed(
+            "SDK track_index aliases channel_index".into(),
+        ));
+    }
 
     // Vibrato table (base+add or CS:[BX+disp16] form):
     const VIB_PAT: &[Pat] = &[
@@ -1214,7 +1238,7 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, fetch_kind: FetchKind) ->
         ];
         let voice_active = match find_pattern(tick_win, &va_pat) {
             Some(va_pos) => Some(read_u16(tick_win, va_pos + 9).unwrap()),
-            None if banked_rom1 => Some(0),
+            None if banked_rom1 => None,
             None => {
                 return Err(Error::Unsupported("SDK voice_active guard not found".into()));
             }
@@ -1702,7 +1726,7 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, fetch_kind: FetchKind) ->
     let fetch_variant = if extended_opcodes {
         FetchVariant::JumpTable
     } else {
-        match seg.get(fetch_off + 26).copied() {
+        match seg.get(fetch_off.saturating_add(fetch_pat_len + 8)).copied() {
             Some(0xe9) => FetchVariant::NearJumps,
             Some(0xeb) => FetchVariant::ShortJumps,
             _ => FetchVariant::Unknown,
@@ -1737,6 +1761,31 @@ fn discover_sdk_link_at(rom: &[u8], fetch_file: usize, fetch_kind: FetchKind) ->
     } else {
         None
     };
+
+    // For RAM-indirect ES builds, filter assigned segments to those containing a valid track table.
+    if matches!(fetch_kind, FetchKind::RamEs(_)) {
+        let mut all_segs = Vec::with_capacity(1 + extra_data_segments.len());
+        all_segs.push(data_segment);
+        all_segs.extend_from_slice(&extra_data_segments);
+        let valid_segs: Vec<u16> = all_segs
+            .into_iter()
+            .filter(|&s| {
+                if s < 0x4000 {
+                    return false;
+                }
+                let tail = (0x10000usize - usize::from(s)) << 4;
+                let Some(off) = rom.len().checked_sub(tail) else {
+                    return false;
+                };
+                let cand = &rom[off..off.saturating_add(0x10000).min(rom.len())];
+                count_valid_track_entries(cand, track_table, slot_stride) > 0
+            })
+            .collect();
+        if let Some((&first, rest)) = valid_segs.split_first() {
+            data_segment = first;
+            extra_data_segments = rest.to_vec();
+        }
+    }
 
     let sequence_bank_offset = if bank_directory.is_none()
         && (data_segment == 0x2000 || data_segment == 0x3000)
@@ -1869,8 +1918,9 @@ fn discover_bank_directory(
         0
     };
 
-    let je_rel = usize::from(seg[dpos + 5]);
-    let after = dpos + 6 + je_rel;
+    let je_rel = seg[dpos + 5] as i8;
+    let after = usize::try_from(dpos as isize + 6 + isize::from(je_rel))
+        .map_err(|_| Error::Malformed("banked SDK directory branch out of segment".into()))?;
     let after_win = seg
         .get(after..seg.len().min(after.saturating_add(40)))
         .ok_or_else(|| Error::Malformed("banked SDK directory branch out of segment".into()))?;
@@ -1899,6 +1949,7 @@ fn discover_bank_directory(
     };
     let dir_file = dir_seg_file.saturating_add(usize::from(dir_offset));
     let mut entries = Vec::new();
+    let mut found_terminator = false;
     for i in 0..32usize {
         let p = dir_file.saturating_add(i * 6);
         let Some(threshold) = read_u16(rom, p) else {
@@ -1916,11 +1967,14 @@ fn discover_bank_directory(
             bank: bank_word as u8,
         });
         if threshold == 0xffff {
+            found_terminator = true;
             break;
         }
     }
-    if entries.is_empty() {
-        return Err(Error::Malformed("empty banked SDK bank directory".into()));
+    if entries.is_empty() || !found_terminator {
+        return Err(Error::Malformed(
+            "empty or unterminated banked SDK bank directory".into(),
+        ));
     }
 
     Ok((
@@ -1985,22 +2039,22 @@ fn validate_bank_track_table(bank: &[u8], track_table: u16, slot_stride: u16) ->
     }
 }
 
-/// Check whether `rom` contains an immediate `MOV AL, imm8; OUT port, AL`
-/// (`B0 imm8 E6 port`) selecting `bank_index` in the banked ROM0/ROM1 window.
-fn rom_has_bank_out(rom: &[u8], port: u8, bank_index: usize, num_banks: usize) -> bool {
+/// Pre-scan `rom` once for immediate `MOV AL, imm8; OUT port, AL`
+/// (`B0 imm8 E6 port`) bank selections, returning a 256-entry bitset.
+fn scan_rom_bank_outs(rom: &[u8], port: u8, num_banks: usize) -> [bool; 256] {
+    let mut seen = [false; 256];
     if num_banks == 0 || rom.len() < 4 {
-        return false;
+        return seen;
     }
     for win in rom.windows(4) {
-        if win[0] == 0xb0
-            && win[2] == 0xe6
-            && win[3] == port
-            && usize::from(win[1]) % num_banks == bank_index
-        {
-            return true;
+        if win[0] == 0xb0 && win[2] == 0xe6 && win[3] == port {
+            let idx = usize::from(win[1]) % num_banks;
+            if idx < seen.len() {
+                seen[idx] = true;
+            }
         }
     }
-    false
+    seen
 }
 
 /// Resolve the 64 KiB sequence bank for a banked low-segment (`0x2000` or
@@ -2025,6 +2079,7 @@ fn resolve_low_segment_bank(
         return None;
     }
     let out_port = if data_segment == 0x2000 { 0xc2u8 } else { 0xc3u8 };
+    let bank_outs = scan_rom_bank_outs(rom, out_port, num_banks);
 
     let mut best: Option<(usize, bool, usize)> = None;
     for bank_index in 0..num_banks {
@@ -2035,7 +2090,7 @@ fn resolve_low_segment_bank(
         if count == 0 {
             continue;
         }
-        let has_out = rom_has_bank_out(rom, out_port, bank_index, num_banks);
+        let has_out = bank_index < bank_outs.len() && bank_outs[bank_index];
         let replace = match best {
             None => true,
             Some((best_count, best_out, _)) => (count, has_out) > (best_count, best_out),

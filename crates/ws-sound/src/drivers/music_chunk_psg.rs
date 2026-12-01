@@ -10,12 +10,9 @@
 //!   accumulator (`mod 0x5E`), 60-step 4-bit nibble attack/sustain and release
 //!   envelopes, 32-step stereo pan tables, portamento, vibrato, and tremolo.
 
-use crate::hardware::{CPU_HZ, OUTPUT_HZ};
-use crate::preview::{
-    clamp_render_seconds, DiscoveredTrack, DEFAULT_CYCLES_PER_TICK, MAX_RENDER_SECONDS,
-    PREVIEW_MAX_EVENTS,
-};
-use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_FRAMES};
+use crate::drivers::common::{render_events_to_wav, vblank_max_ticks, PREVIEW_MAX_EVENTS};
+use crate::preview::{DiscoveredTrack, DEFAULT_CYCLES_PER_TICK};
+use crate::render::{Action, CycleEvent};
 use crate::WaveBank;
 use formatkit_core::{Error, Result};
 
@@ -324,10 +321,7 @@ pub fn render_music_chunk_track_wav(
         ));
     }
 
-    let seconds = clamp_render_seconds(max_seconds);
-    let max_ticks = (((f64::from(seconds) * f64::from(CPU_HZ)) / DEFAULT_CYCLES_PER_TICK as f64)
-        .round() as u32)
-        .clamp(1, 20_000);
+    let max_ticks = vblank_max_ticks(max_seconds) as u32;
 
     let mut channels = [
         MusicChannel::new(track.channel_offsets[0]),
@@ -432,7 +426,7 @@ pub fn render_music_chunk_track_wav(
                                 let period = pitch_at(rom, pt_base, eff_note);
                                 ch.pitch_fp = u32::from(period) << 16;
                                 ch.pitch_slide_rem = 0;
-                                ch.tick_rem += dur_i16;
+                                ch.tick_rem = ch.tick_rem.saturating_add(dur_i16);
                                 if ch.slur {
                                     ch.slur = false;
                                     ch.gate_rem = dur_i16;
@@ -444,11 +438,11 @@ pub fn render_music_chunk_track_wav(
                                 ch.env_step = 0;
                             } else if op < 0x9c {
                                 // Tie / hold
-                                ch.tick_rem += dur_i16;
-                                ch.gate_rem += dur_i16;
+                                ch.tick_rem = ch.tick_rem.saturating_add(dur_i16);
+                                ch.gate_rem = ch.gate_rem.saturating_add(dur_i16);
                             } else {
                                 // Rest / key-off
-                                ch.tick_rem += dur_i16;
+                                ch.tick_rem = ch.tick_rem.saturating_add(dur_i16);
                                 ch.gate_rem = dur_i16;
                                 ch.pitch_slide_rem = 0;
                                 ch.key_off();
@@ -642,7 +636,7 @@ pub fn render_music_chunk_track_wav(
                         }
                     }
                 } else {
-                    ch.gate_rem -= 1;
+                    ch.gate_rem = ch.gate_rem.saturating_sub(1);
                     if ch.gate_rem == 0 {
                         ch.key_off();
                     }
@@ -805,15 +799,7 @@ pub fn render_music_chunk_track_wav(
     let total_cycles = u64::from(simulated_ticks)
         .checked_mul(DEFAULT_CYCLES_PER_TICK)
         .ok_or_else(|| Error::Malformed("music-chunk PSG render cycle count overflow".into()))?;
-    let max_allowed_frames = (OUTPUT_HZ as usize)
-        .saturating_mul(MAX_RENDER_SECONDS as usize)
-        .min(MAX_FRAMES);
-    let frames = usize::try_from(total_cycles / 128)
-        .map_err(|_| Error::Malformed("WAV frame count overflow".into()))?
-        .clamp(1, max_allowed_frames);
-
-    let pcm = render_cycles(&events, frames, CounterReload::NextPeriod)?;
-    pcm.to_wav_bytes()
+    render_events_to_wav(events, total_cycles)
 }
 
 #[cfg(test)]

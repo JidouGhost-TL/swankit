@@ -252,6 +252,7 @@ pub struct SdkDriver<'a> {
     si: u16,
     voice_reload: u8,
     voice_cycles: u32,
+    max_cells_per_tick: usize,
 }
 
 pub const MAX_WRITES: usize = 4_000_000;
@@ -290,6 +291,7 @@ impl<'a> SdkDriver<'a> {
             si: 0,
             voice_reload: 0,
             voice_cycles: 0,
+            max_cells_per_tick: super::MAX_RECORDS,
         })
     }
 
@@ -321,7 +323,15 @@ impl<'a> SdkDriver<'a> {
             si: 0,
             voice_reload: 0,
             voice_cycles: 0,
+            max_cells_per_tick: super::MAX_RECORDS,
         })
+    }
+
+    /// Override the maximum number of sequence cells processed in a single
+    /// `fetch()` call (defaults to [`super::MAX_RECORDS`]).
+    pub fn with_max_cells_per_tick(mut self, max_cells: usize) -> Self {
+        self.max_cells_per_tick = max_cells.max(1);
+        self
     }
 
     /// Advance hardware state (Channel 3 sweep readback and HBlank-pumped
@@ -720,7 +730,7 @@ impl<'a> SdkDriver<'a> {
         let phase = self.g(|g| g.phase_counter).wrapping_add(1);
         self.set_g(|g| g.phase_counter, phase);
         let mut slot = self.link.slots;
-        loop {
+        for _ in 0..8 {
             self.si = slot;
             if self.slot_rw(slot, POSITION) != 0xffff {
                 let channel = self.slot_rb(slot, CHANNEL_FLAGS) & 3;
@@ -1050,11 +1060,11 @@ impl<'a> SdkDriver<'a> {
                 .wrapping_add(self.slot_rw(slot, SEQUENCE));
             loop {
                 cells += 1;
-                if cells > super::MAX_RECORDS {
+                if cells > self.max_cells_per_tick {
                     return Err(Error::ResourceLimit {
                         resource: "SDK cells in one fetch",
                         requested: cells as u64,
-                        limit: super::MAX_RECORDS as u64,
+                        limit: self.max_cells_per_tick as u64,
                     });
                 }
                 let position = self.slot_rw(slot, POSITION).wrapping_add(1);

@@ -9,12 +9,9 @@
 //!   song tables, with per-channel wavetable, volume envelope, pitch envelope,
 //!   stereo pan, detune, counted loop, and 1-level subroutine call opcodes.
 
-use crate::hardware::{CPU_HZ, OUTPUT_HZ};
-use crate::preview::{
-    clamp_render_seconds, DiscoveredTrack, DEFAULT_CYCLES_PER_TICK, MAX_RENDER_SECONDS,
-    PREVIEW_MAX_EVENTS,
-};
-use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_FRAMES};
+use crate::drivers::common::{render_events_to_wav, vblank_max_ticks, PREVIEW_MAX_EVENTS};
+use crate::preview::{DiscoveredTrack, DEFAULT_CYCLES_PER_TICK};
+use crate::render::{Action, CycleEvent};
 use crate::WaveBank;
 use formatkit_core::{Error, Result};
 
@@ -495,10 +492,7 @@ pub fn render_compact_psg_track_wav(
         .get(track.seq_seg_file_offset..seq_end)
         .ok_or_else(|| Error::Malformed("compact PSG sequence segment out of bounds".into()))?;
 
-    let seconds = clamp_render_seconds(max_seconds);
-    let max_ticks = (((f64::from(seconds) * f64::from(CPU_HZ)) / DEFAULT_CYCLES_PER_TICK as f64)
-        .round() as u32)
-        .clamp(1, 20_000);
+    let max_ticks = vblank_max_ticks(max_seconds) as u32;
 
     let default_venv = read_u16_le(drv_seg, usize::from(disc.venv_off)).unwrap_or(0);
     let default_penv = read_u16_le(drv_seg, usize::from(disc.penv_off)).unwrap_or(0);
@@ -855,15 +849,7 @@ pub fn render_compact_psg_track_wav(
     let total_cycles = u64::from(simulated_ticks)
         .checked_mul(DEFAULT_CYCLES_PER_TICK)
         .ok_or_else(|| Error::Malformed("compact PSG render cycle count overflow".into()))?;
-    let max_allowed_frames = (OUTPUT_HZ as usize)
-        .saturating_mul(MAX_RENDER_SECONDS as usize)
-        .min(MAX_FRAMES);
-    let frames = usize::try_from(total_cycles / 128)
-        .map_err(|_| Error::Malformed("WAV frame count overflow".into()))?
-        .clamp(1, max_allowed_frames);
-
-    let pcm = render_cycles(&events, frames, CounterReload::NextPeriod)?;
-    pcm.to_wav_bytes()
+    render_events_to_wav(events, total_cycles)
 }
 
 #[cfg(test)]

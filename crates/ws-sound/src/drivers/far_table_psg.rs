@@ -13,12 +13,9 @@
 //!   (`0xF7`), pitch LFOs (`0xF5`), pan table (`0xFB`), and Ch4 LFSR noise
 //!   (`0xEF`). Pure PSG, no Sound DMA.
 
-use crate::hardware::{CPU_HZ, OUTPUT_HZ};
-use crate::preview::{
-    clamp_render_seconds, DiscoveredTrack, DEFAULT_CYCLES_PER_TICK, MAX_RENDER_SECONDS,
-    PREVIEW_MAX_EVENTS,
-};
-use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_FRAMES};
+use crate::drivers::common::{render_events_to_wav, vblank_max_ticks, PREVIEW_MAX_EVENTS};
+use crate::preview::{DiscoveredTrack, DEFAULT_CYCLES_PER_TICK};
+use crate::render::{Action, CycleEvent};
 use crate::WaveBank;
 use formatkit_core::{Error, Result};
 
@@ -144,10 +141,33 @@ pub fn discover_far_table_psg(rom: &[u8]) -> Result<FarTablePsgDiscovery> {
         ));
     }
 
-    let h = rom
-        .windows(PITCH_REF_SIG.len())
-        .position(|w| w == PITCH_REF_SIG)
-        .ok_or_else(|| Error::Malformed("far-table compact PSG signature not found".into()))?;
+    let mut scan = 0usize;
+    let mut last_err: Option<Error> = None;
+    while scan + PITCH_REF_SIG.len() <= rom.len() {
+        let Some(rel) = rom[scan..]
+            .windows(PITCH_REF_SIG.len())
+            .position(|w| w == PITCH_REF_SIG)
+        else {
+            break;
+        };
+        let h = scan + rel;
+        match discover_far_table_psg_at(rom, h) {
+            Ok(disc) => return Ok(disc),
+            Err(err) => {
+                if last_err.is_none() {
+                    last_err = Some(err);
+                }
+            }
+        }
+        scan = h + 1;
+    }
+
+    Err(last_err.unwrap_or_else(|| {
+        Error::Malformed("far-table compact PSG signature not found".into())
+    }))
+}
+
+fn discover_far_table_psg_at(rom: &[u8], h: usize) -> Result<FarTablePsgDiscovery> {
     let pitch_tbl_cs = read_u16_le(rom, h + PITCH_REF_SIG.len())
         .ok_or_else(|| Error::Malformed("pitch table offset truncated".into()))?;
 
@@ -409,10 +429,7 @@ pub fn render_far_table_psg_track_wav(
         value: track_index as u64,
     })?;
 
-    let seconds = clamp_render_seconds(max_seconds);
-    let max_ticks = (((f64::from(seconds) * f64::from(CPU_HZ)) / DEFAULT_CYCLES_PER_TICK as f64)
-        .round() as u32)
-        .clamp(1, 20_000);
+    let max_ticks = vblank_max_ticks(max_seconds) as u32;
 
     let mut wave_ram = [0u8; 64];
     for ch in 0..4 {
@@ -771,15 +788,7 @@ pub fn render_far_table_psg_track_wav(
     let total_cycles = u64::from(simulated_ticks)
         .checked_mul(DEFAULT_CYCLES_PER_TICK)
         .ok_or_else(|| Error::Malformed("sound render cycle count overflow".into()))?;
-    let max_allowed_frames = (OUTPUT_HZ as usize)
-        .saturating_mul(MAX_RENDER_SECONDS as usize)
-        .min(MAX_FRAMES);
-    let frames = usize::try_from(total_cycles / 128)
-        .map_err(|_| Error::Malformed("WAV frame count overflow".into()))?
-        .clamp(1, max_allowed_frames);
-
-    let pcm = render_cycles(&events, frames, CounterReload::NextPeriod)?;
-    pcm.to_wav_bytes()
+    render_events_to_wav(events, total_cycles)
 }
 
 #[cfg(test)]

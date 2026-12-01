@@ -3,6 +3,7 @@ pub mod byte;
 pub mod cell;
 pub mod cell_driver;
 pub mod cmd_psg;
+pub(crate) mod common;
 pub mod compact_psg;
 pub mod compact_v2_psg;
 pub mod dma_psg;

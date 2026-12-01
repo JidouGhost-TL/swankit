@@ -11,12 +11,9 @@
 //!   song pointer table, song headers, 4-byte Ch4 percussion descriptors, and
 //!   pointer-linked volume and pitch envelope streams.
 
-use crate::hardware::{CPU_HZ, OUTPUT_HZ};
-use crate::preview::{
-    clamp_render_seconds, DiscoveredTrack, DEFAULT_CYCLES_PER_TICK, MAX_RENDER_SECONDS,
-    PREVIEW_MAX_EVENTS,
-};
-use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_FRAMES};
+use crate::drivers::common::{render_events_to_wav, vblank_max_ticks, PREVIEW_MAX_EVENTS};
+use crate::preview::{DiscoveredTrack, DEFAULT_CYCLES_PER_TICK};
+use crate::render::{Action, CycleEvent};
 use crate::WaveBank;
 use formatkit_core::{Error, Result};
 use ws_rom::{BankState, RomGeometry};
@@ -1073,16 +1070,16 @@ pub fn render_cmd_psg_track_wav(
         .min(rom.len());
     let seg = &rom[disc.segment_file_offset..seg_end];
 
-    let seconds = clamp_render_seconds(max_seconds);
-    let max_ticks = (((f64::from(seconds) * f64::from(CPU_HZ)) / DEFAULT_CYCLES_PER_TICK as f64)
-        .round() as u32)
-        .clamp(1, 20_000);
+    let max_ticks = vblank_max_ticks(max_seconds) as u32;
 
     let mut sim = CmdPsgSim::new(seg, disc, track)?;
     let mut idle_ticks = 0u32;
     let mut simulated_ticks = 0u32;
 
     for t in 0..max_ticks {
+        if sim.events.len() >= PREVIEW_MAX_EVENTS {
+            break;
+        }
         let cycle = u64::from(t).saturating_mul(DEFAULT_CYCLES_PER_TICK);
         sim.tick(cycle)?;
         simulated_ticks = t + 1;
@@ -1101,16 +1098,7 @@ pub fn render_cmd_psg_track_wav(
     let total_cycles = u64::from(simulated_ticks)
         .checked_mul(DEFAULT_CYCLES_PER_TICK)
         .ok_or_else(|| Error::Malformed("sound render cycle count overflow".into()))?;
-    let max_allowed_frames = (OUTPUT_HZ as usize)
-        .saturating_mul(MAX_RENDER_SECONDS as usize)
-        .min(MAX_FRAMES);
-    let frames = usize::try_from(total_cycles / 128)
-        .map_err(|_| Error::Malformed("WAV frame count overflow".into()))?
-        .clamp(1, max_allowed_frames);
-
-    let events = sim.events;
-    let pcm = render_cycles(&events, frames, CounterReload::NextPeriod)?;
-    pcm.to_wav_bytes()
+    render_events_to_wav(sim.events, total_cycles)
 }
 
 #[cfg(test)]

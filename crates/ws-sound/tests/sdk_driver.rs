@@ -478,3 +478,31 @@ fn extended_indirect_envelope_and_ch3_noise_on_note() {
     let tick1 = ports(&model.writes, 1);
     assert!(tick1.contains(&(0x8b, 0x5f)));
 }
+
+#[test]
+fn tick_terminates_when_track_index_aliases_channel_index() {
+    let data = segment(0, &[0x00, 0x00, 0x0f, 0x00, 0x00, 0x04, 0xff, 0x00], 0x0400);
+    let mut lnk = link();
+    lnk.globals.track_index = lnk.globals.channel_index;
+    let mut model = SdkDriver::new(lnk, &data, true).unwrap();
+    model.reset(0).unwrap();
+    model.start(0, 1).unwrap();
+    model.tick().unwrap();
+    assert_eq!(model.ticks, 1);
+}
+
+#[test]
+fn fetch_respects_custom_max_cells_per_tick() {
+    // Self-looping non-note cells: set loop target 0 (FD 00), infinite jump to loop 0 (B0 F0).
+    let data = segment(0, &[0x00, 0x00, 0x0f, 0x00, 0xfd, 0x00, 0xb0, 0xf0], 0x0400);
+    let mut model = SdkDriver::new(link(), &data, true)
+        .unwrap()
+        .with_max_cells_per_tick(32);
+    model.reset(0).unwrap();
+    model.start(0, 1).unwrap();
+    let err = model.tick().unwrap_err();
+    match err {
+        formatkit_core::Error::ResourceLimit { limit, .. } => assert_eq!(limit, 32),
+        other => panic!("expected ResourceLimit(32), got {other:?}"),
+    }
+}

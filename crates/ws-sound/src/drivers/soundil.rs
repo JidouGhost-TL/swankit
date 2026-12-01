@@ -9,9 +9,9 @@
 //!   driven by a 750 Hz HBlank timer, i.e. 16 scanlines per base tick).
 //! - Pure 4-channel WonderSwan PSG + channel-4 LFSR noise (no Sound DMA).
 
-use crate::hardware::OUTPUT_HZ;
-use crate::preview::{clamp_render_seconds, DiscoveredTrack, MAX_RENDER_SECONDS, PREVIEW_MAX_EVENTS};
-use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_FRAMES};
+use crate::drivers::common::{render_events_to_wav, PREVIEW_MAX_EVENTS};
+use crate::preview::{clamp_render_seconds, DiscoveredTrack};
+use crate::render::{Action, CycleEvent};
 use crate::WaveBank;
 use formatkit_core::{Error, Result};
 
@@ -574,15 +574,7 @@ pub fn render_soundil_track_wav(
     }
 
     let total_cycles = cycle.max(CYCLES_PER_BASE_TICK);
-    let max_allowed_frames = (OUTPUT_HZ as usize)
-        .saturating_mul(MAX_RENDER_SECONDS as usize)
-        .min(MAX_FRAMES);
-    let frames = usize::try_from(total_cycles / 128)
-        .map_err(|_| Error::Malformed("WAV frame count overflow".into()))?
-        .clamp(1, max_allowed_frames);
-
-    let pcm = render_cycles(&synth.events, frames, CounterReload::NextPeriod)?;
-    pcm.to_wav_bytes()
+    render_events_to_wav(synth.events, total_cycles)
 }
 
 fn note_pitch(note: u8, transpose: i8) -> Option<u16> {

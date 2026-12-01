@@ -12,12 +12,12 @@
 //!   (`0x88`), Ch4 LFSR noise (`0x85`), subroutines (`0x92`/`0x93`), loops
 //!   (`0x95`/`0x96`), and Ch2 Sound DMA PCM playback (`0x8F`).
 
-use crate::hardware::{CPU_HZ, DMA_RATES, OUTPUT_HZ};
-use crate::preview::{
-    clamp_render_seconds, DiscoveredTrack, DEFAULT_CYCLES_PER_TICK, MAX_RENDER_SECONDS,
-    PREVIEW_MAX_EVENTS,
+use crate::drivers::common::{
+    find_subslice, render_events_to_wav, seg_off_to_rom, PREVIEW_MAX_EVENTS,
 };
-use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_FRAMES};
+use crate::hardware::{CPU_HZ, DMA_RATES};
+use crate::preview::{clamp_render_seconds, DiscoveredTrack, DEFAULT_CYCLES_PER_TICK};
+use crate::render::{Action, CycleEvent};
 use crate::WaveBank;
 use formatkit_core::{Error, Result};
 
@@ -100,16 +100,6 @@ impl DmaPsgDiscovery {
     }
 }
 
-/// Map a WonderSwan linear `seg:off` (in `0x40000..=0xFFFFF`) into the ROM image.
-fn seg_off_to_rom(rom_len: usize, seg: u16, off: u16) -> Option<usize> {
-    let lin = ((u32::from(seg) << 4).wrapping_add(u32::from(off))) & 0x000f_ffff;
-    if lin < 0x40000 {
-        return None;
-    }
-    let from_end = 0x100000usize.checked_sub(lin as usize)?;
-    rom_len.checked_sub(from_end).filter(|&pos| pos < rom_len)
-}
-
 fn read_u8_far(rom: &[u8], seg: u16, off: u16) -> Option<u8> {
     let pos = seg_off_to_rom(rom.len(), seg, off)?;
     rom.get(pos).copied()
@@ -139,19 +129,27 @@ pub fn discover_dma_psg(rom: &[u8]) -> Result<DmaPsgDiscovery> {
         return Err(Error::Malformed("ROM too small for VLQ PSG+DMA driver".into()));
     }
 
-    // 1. Locate the 108-word pitch table.
-    let pitch_off = rom
-        .windows(PITCH_TABLE_PREFIX.len())
-        .position(|w| w == PITCH_TABLE_PREFIX)
+    // 1. Locate the 108-word pitch table (try all signature hits in case of earlier coincidental bytes).
+    let mut pitch_scan = 0usize;
+    let mut pitch_table_opt: Option<[u16; PITCH_TABLE_LEN]> = None;
+    while pitch_scan + PITCH_TABLE_PREFIX.len() <= rom.len() {
+        let Some(rel) = find_subslice(&rom[pitch_scan..], &PITCH_TABLE_PREFIX) else {
+            break;
+        };
+        let pitch_off = pitch_scan + rel;
+        if pitch_off + PITCH_TABLE_LEN * 2 <= rom.len() {
+            let mut tbl = [0u16; PITCH_TABLE_LEN];
+            for (i, slot) in tbl.iter_mut().enumerate() {
+                let p = pitch_off + i * 2;
+                *slot = u16::from_le_bytes([rom[p], rom[p + 1]]);
+            }
+            pitch_table_opt = Some(tbl);
+            break;
+        }
+        pitch_scan = pitch_off + 1;
+    }
+    let pitch_table = pitch_table_opt
         .ok_or_else(|| Error::Malformed("VLQ PSG+DMA pitch table not found".into()))?;
-    if pitch_off + PITCH_TABLE_LEN * 2 > rom.len() {
-        return Err(Error::Malformed("VLQ PSG+DMA pitch table truncated".into()));
-    }
-    let mut pitch_table = [0u16; PITCH_TABLE_LEN];
-    for (i, slot) in pitch_table.iter_mut().enumerate() {
-        let p = pitch_off + i * 2;
-        *slot = u16::from_le_bytes([rom[p], rom[p + 1]]);
-    }
 
     // 2. Locate the song-table launcher (`cmp dh, cnt; jae rel; mov ax, seg; mov ds, ax; mov ch, dh; mov bx, off; ...`).
     let mut launcher: Option<(usize, u16, u16)> = None;
@@ -599,15 +597,7 @@ pub fn render_dma_psg_track_wav(
     let total_cycles = u64::from(simulated_ticks)
         .checked_mul(DEFAULT_CYCLES_PER_TICK)
         .ok_or_else(|| Error::Malformed("sound render cycle count overflow".into()))?;
-    let max_allowed_frames = (OUTPUT_HZ as usize)
-        .saturating_mul(MAX_RENDER_SECONDS as usize)
-        .min(MAX_FRAMES);
-    let frames = usize::try_from(total_cycles / 128)
-        .map_err(|_| Error::Malformed("WAV frame count overflow".into()))?
-        .clamp(1, max_allowed_frames);
-
-    let pcm = render_cycles(&synth.events, frames, CounterReload::NextPeriod)?;
-    pcm.to_wav_bytes()
+    render_events_to_wav(synth.events, total_cycles)
 }
 
 fn fetch_next(

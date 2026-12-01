@@ -10,9 +10,9 @@
 //!   stream offsets (`0x0000` = channel inactive). Each SFX entry points
 //!   directly to a channel-4 sequence stream.
 
-use crate::hardware::OUTPUT_HZ;
-use crate::preview::{clamp_render_seconds, DiscoveredTrack, MAX_RENDER_SECONDS, PREVIEW_MAX_EVENTS};
-use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_FRAMES};
+use crate::drivers::common::{render_events_to_wav, PREVIEW_MAX_EVENTS};
+use crate::preview::{clamp_render_seconds, DiscoveredTrack};
+use crate::render::{Action, CycleEvent};
 use crate::WaveBank;
 use formatkit_core::{Error, Result};
 use ws_rom::{BankState, RomGeometry};
@@ -906,6 +906,9 @@ pub fn render_far_psg_track_wav(
         }
 
         simulated_hblanks = hb + 1;
+        if sim.events.len() >= PREVIEW_MAX_EVENTS {
+            break;
+        }
         let any_active = sim.channels.iter().any(|c| c.ptr.is_some());
         if !any_active {
             idle_hblanks += 1;
@@ -920,16 +923,7 @@ pub fn render_far_psg_track_wav(
     let total_cycles = simulated_hblanks
         .checked_mul(CYCLES_PER_HBLANK)
         .ok_or_else(|| Error::Malformed("sound render cycle count overflow".into()))?;
-    let max_allowed_frames = (OUTPUT_HZ as usize)
-        .saturating_mul(MAX_RENDER_SECONDS as usize)
-        .min(MAX_FRAMES);
-    let frames = usize::try_from(total_cycles / 128)
-        .map_err(|_| Error::Malformed("WAV frame count overflow".into()))?
-        .clamp(1, max_allowed_frames);
-
-    let events = sim.events;
-    let pcm = render_cycles(&events, frames, CounterReload::NextPeriod)?;
-    pcm.to_wav_bytes()
+    render_events_to_wav(sim.events, total_cycles)
 }
 
 #[cfg(test)]
