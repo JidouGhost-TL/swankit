@@ -2,10 +2,14 @@
 pub mod byte;
 pub mod cell;
 pub mod cell_driver;
+pub mod compact_v2_psg;
+pub mod dma_psg;
 pub mod far_psg;
+pub mod far_table_psg;
 pub mod sdk;
 pub mod sdk_discover;
 pub mod sdk_driver;
+pub mod soundil;
 
 use formatkit_core::{bytes_at, Error, Result};
 use ws_rom::{BankState, RomGeometry};
