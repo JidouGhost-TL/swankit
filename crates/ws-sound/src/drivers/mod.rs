@@ -2,6 +2,7 @@
 pub mod byte;
 pub mod cell;
 pub mod cell_driver;
+pub mod far_psg;
 pub mod sdk;
 pub mod sdk_discover;
 pub mod sdk_driver;

@@ -2556,4 +2556,54 @@ mod tests {
         assert_eq!(w, MAX_TILES_DIM * 8, "width must clamp to MAX_TILES_DIM * 8");
         assert_eq!(h, 32, "128 2x2 cells at 64 cells/row => 2 rows => 32px");
     }
+
+    #[test]
+    fn sound_preview_discovers_and_renders_far_psg_driver() {
+        let mut rom = vec![0u8; 0x20000];
+        let pitch_off: u16 = 0x0800;
+        let pitch_file = 0x10000 + usize::from(pitch_off);
+        let prefix: [u8; 16] = [
+            0x23, 0x01, 0x7e, 0x01, 0xd0, 0x01, 0x31, 0x02, 0x88, 0x02, 0xd4, 0x02, 0x29, 0x03,
+            0x65, 0x03,
+        ];
+        rom[pitch_file..pitch_file + 16].copy_from_slice(&prefix);
+        for i in 8..88usize {
+            let val = (0x0380u16 + (i as u16) * 8).min(0x07f4);
+            rom[pitch_file + i * 2..pitch_file + i * 2 + 2].copy_from_slice(&val.to_le_bytes());
+        }
+        let tempo_sig: [u8; 9] = [0xd1, 0xe8, 0x05, 0x98, 0x3a, 0x33, 0xd2, 0xf7, 0xf3];
+        rom[pitch_file + 0x04a0..pitch_file + 0x04a0 + 9].copy_from_slice(&tempo_sig);
+
+        let set_bgm_off = pitch_off.wrapping_add(0x00ca);
+        rom[0x12000..0x1200b].copy_from_slice(&[
+            0xb8,
+            0x00,
+            0x02,
+            0xbb,
+            0x00,
+            0xe0,
+            0x9a,
+            set_bgm_off as u8,
+            (set_bgm_off >> 8) as u8,
+            0x00,
+            0xf0,
+        ]);
+        for i in 0..8usize {
+            rom[0x50 + i] = 0xff;
+        }
+        rom[0x200..0x204].copy_from_slice(&[0x04, 0x02, 0x00, 0xe0]);
+        rom[0x204..0x20a].copy_from_slice(&[0x06, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        let seq: &[u8] = &[0xf1, 0x78, 0xf2, 0x50, 0x00, 0xf0, 0xee, 0x24, 0x10, 0x0c, 0xff];
+        rom[0x20a..0x20a + seq.len()].copy_from_slice(seq);
+
+        let report = discover_rom_sound(&rom).expect("far-psg discovery");
+        assert_eq!(report.driver, "ws.sound.far-psg");
+        assert_eq!(report.tracks.len(), 1);
+        assert_eq!(report.tracks[0].kind, "bgm");
+
+        let wav = render_rom_track_wav(&rom, 0, 2.0).expect("far-psg WAV render");
+        assert!(wav.len() > 44);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+    }
 }

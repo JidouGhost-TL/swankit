@@ -5,6 +5,7 @@
 //! without filesystem access or panics on malformed inputs.
 
 use crate::drivers::{
+    far_psg::{discover_far_psg, render_far_psg_track_wav},
     sdk_discover::{discover_sdk_link, FetchVariant, SdkDiscovery},
     sdk_driver::{field, SdkDriver, Target, VoiceTrigger},
 };
@@ -164,15 +165,29 @@ pub fn discover_rom_sound(rom: &[u8]) -> Result<SoundDiscovery> {
     if rom.is_empty() {
         return Err(Error::Malformed("ROM image is empty".into()));
     }
-    let disc = discover_sdk_link(rom)?;
-    let tracks = scan_sdk_tracks(rom, &disc);
-    Ok(SoundDiscovery {
-        driver: "ws.sound.sdk".to_owned(),
-        driver_label: driver_label(disc.fetch_variant).to_owned(),
-        segment_file_offset: disc.segment_file_offset,
-        data_segment: disc.data_segment,
-        tracks,
-    })
+    if let Ok(disc) = discover_sdk_link(rom) {
+        let tracks = scan_sdk_tracks(rom, &disc);
+        return Ok(SoundDiscovery {
+            driver: "ws.sound.sdk".to_owned(),
+            driver_label: driver_label(disc.fetch_variant).to_owned(),
+            segment_file_offset: disc.segment_file_offset,
+            data_segment: disc.data_segment,
+            tracks,
+        });
+    }
+    if let Ok(disc) = discover_far_psg(rom) {
+        let tracks = disc.to_discovered_tracks();
+        return Ok(SoundDiscovery {
+            driver: "ws.sound.far-psg".to_owned(),
+            driver_label: "Far-pointer envelope PSG (3-ch BGM + 1-ch SFX)".to_owned(),
+            segment_file_offset: disc.segment_file_offset,
+            data_segment: disc.data_segment,
+            tracks,
+        });
+    }
+    Err(Error::Malformed(
+        "no supported WonderSwan sound driver found".into(),
+    ))
 }
 
 /// Clamp `max_seconds` to a safe, bounded duration for WASM/native rendering.
@@ -190,7 +205,17 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
     if rom.is_empty() {
         return Err(Error::Malformed("ROM image is empty".into()));
     }
-    let disc = discover_sdk_link(rom)?;
+    let disc = match discover_sdk_link(rom) {
+        Ok(disc) => disc,
+        Err(_) => {
+            if let Ok(far_disc) = discover_far_psg(rom) {
+                return render_far_psg_track_wav(rom, &far_disc, track_index, max_seconds);
+            }
+            return Err(Error::Malformed(
+                "no supported WonderSwan sound driver found".into(),
+            ));
+        }
+    };
     let tracks = scan_sdk_tracks(rom, &disc);
     let track = tracks.get(track_index).ok_or(Error::InvalidField {
         what: "sound track index",
