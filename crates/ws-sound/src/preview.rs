@@ -8,6 +8,7 @@ use crate::drivers::{
     far_psg::{discover_far_psg, render_far_psg_track_wav},
     sdk_discover::{discover_sdk_link, FetchVariant, SdkDiscovery},
     sdk_driver::{field, SdkDriver, Target, VoiceTrigger},
+    table_psg::{discover_table_psg, render_table_psg_track_wav},
 };
 use crate::hardware::{CPU_HZ, OUTPUT_HZ};
 use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_FRAMES};
@@ -185,6 +186,16 @@ pub fn discover_rom_sound(rom: &[u8]) -> Result<SoundDiscovery> {
             tracks,
         });
     }
+    if let Ok(disc) = discover_table_psg(rom) {
+        let tracks = disc.to_discovered_tracks();
+        return Ok(SoundDiscovery {
+            driver: "ws.sound.table-psg".to_owned(),
+            driver_label: "Fixed-record ADSR table PSG (4-ch BGM/SFX)".to_owned(),
+            segment_file_offset: disc.segment_file_offset,
+            data_segment: disc.data_segment,
+            tracks,
+        });
+    }
     Err(Error::Malformed(
         "no supported WonderSwan sound driver found".into(),
     ))
@@ -210,6 +221,9 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
         Err(_) => {
             if let Ok(far_disc) = discover_far_psg(rom) {
                 return render_far_psg_track_wav(rom, &far_disc, track_index, max_seconds);
+            }
+            if let Ok(table_disc) = discover_table_psg(rom) {
+                return render_table_psg_track_wav(rom, &table_disc, track_index, max_seconds);
             }
             return Err(Error::Malformed(
                 "no supported WonderSwan sound driver found".into(),
