@@ -484,3 +484,155 @@ fn preview_discovers_tracks_and_synthesizes_wav() {
     assert!(discover_rom_sound(&[0x55; 256]).is_err());
     assert!(render_rom_track_wav(&[0x55; 256], 0, 2.0).is_err());
 }
+
+#[test]
+fn discovers_and_renders_banked_low_segment_in_separate_rom_bank() {
+    use ws_sound::preview::{discover_rom_sound, render_rom_track_wav};
+
+    let expected = sample_link(MuteTail::SavedPointer, None);
+    let mut code_bank = build_synthetic_sdk_rom(&expected, 0x3000, false, false);
+
+    // Populate pitch table & wave 0 in the code bank (CS:).
+    for class in 0..12u16 {
+        let period = 1024u16.saturating_sub(class * 40);
+        let at = usize::from(expected.pitch_table) + usize::from(class) * 2;
+        code_bank[at..at + 2].copy_from_slice(&period.to_le_bytes());
+    }
+    let wb = usize::from(expected.wave_bank);
+    code_bank[wb..wb + 8].fill(0x00);
+    code_bank[wb + 8..wb + 16].fill(0xff);
+
+    // Place a 4-bank (256 KiB) ROM:
+    //   bank 0 (0x00000): unrelated data with one coincidental 6-byte tuple
+    //   bank 1 (0x10000): actual banked ES: sequence bank (2-track BGM)
+    //   bank 2 (0x20000): caller bank with `MOV AL, 0xFD; OUT 0xC3, AL` (0xFD % 4 == 1)
+    //   bank 3 (0x30000): SDK driver code bank (no track table at track_table)
+    let mut rom = vec![0x90u8; 0x40000];
+    let tt = usize::from(expected.track_table);
+
+    // Bank 0: single coincidental entry (must not win over bank 1).
+    rom[tt..tt + 6].copy_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x20]);
+    rom[tt + 6..tt + 12].fill(0xff);
+
+    // Bank 1: genuine 2-track BGM at track_table + sequences at 0x2000 / 0x2020.
+    let b1 = 0x10000usize;
+    rom[b1 + tt..b1 + tt + 6].copy_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x20]);
+    rom[b1 + tt + 6..b1 + tt + 12].copy_from_slice(&[42, 0x00, 0x01, 0x00, 0x20, 0x20]);
+    rom[b1 + tt + 12..b1 + tt + 18].fill(0xff);
+    rom[b1 + 0x2000..b1 + 0x2008]
+        .copy_from_slice(&[0x00, 0x00, 0x0f, 0x00, 0x40, 0x08, 0xff, 0x00]);
+    rom[b1 + 0x2020..b1 + 0x2028]
+        .copy_from_slice(&[0x00, 0x00, 0x0f, 0x00, 0x44, 0x08, 0xff, 0x00]);
+
+    // Bank 2: bank-switch caller (`MOV AL, 0xFD; OUT 0xC3, AL`).
+    rom[0x20100..0x20104].copy_from_slice(&[0xb0, 0xfd, 0xe6, 0xc3]);
+
+    // Bank 3: code bank (track_table bytes are 0x90 -> invalid slot_off).
+    rom[0x30000..0x40000].copy_from_slice(&code_bank);
+
+    let disc = discover_sdk_link(&rom).expect("discover banked low-segment SDK");
+    assert_eq!(disc.segment_file_offset, 0x30000);
+    assert_eq!(disc.data_segment, 0x3000);
+    assert_eq!(disc.sequence_bank_offset, Some(0x10000));
+    assert_eq!(disc.sequence_segment_offset(rom.len()), 0x10000);
+
+    let report = discover_rom_sound(&rom).expect("discover sound report");
+    assert_eq!(report.tracks.len(), 1);
+    assert_eq!(report.tracks[0].offset, 0x12000);
+    assert_eq!(report.tracks[0].channels, vec![0, 1]);
+
+    let wav = render_rom_track_wav(&rom, 0, 2.0).expect("render banked wav");
+    assert!(wav.len() > 44);
+    assert_eq!(&wav[0..4], b"RIFF");
+    let has_non_zero = wav[44..].chunks_exact(2).any(|c| c != [0, 0]);
+    assert!(has_non_zero, "banked low-segment WAV should be non-silent");
+}
+
+#[test]
+fn banked_low_segment_without_valid_bank_returns_no_false_positive() {
+    use ws_sound::preview::discover_rom_sound;
+
+    let expected = sample_link(MuteTail::SavedPointer, None);
+    let code_bank = build_synthetic_sdk_rom(&expected, 0x3000, false, false);
+
+    // 2-bank ROM where bank 0 is all zeros (coincidental 0x0000 slot_off) and
+    // bank 1 has the driver code with no track table.
+    let mut rom = vec![0x00u8; 0x20000];
+    rom[0x10000..0x20000].copy_from_slice(&code_bank);
+
+    let disc = discover_sdk_link(&rom).expect("discover driver");
+    assert_eq!(disc.sequence_bank_offset, None);
+    let report = discover_rom_sound(&rom).expect("discover sound");
+    assert!(report.tracks.is_empty());
+}
+
+#[test]
+fn discovers_es_envelope_factored_deferred_call_and_post_fetch_helpers() {
+    let expected = sample_link(MuteTail::SavedPointer, None);
+    let mut rom = build_synthetic_sdk_rom(&expected, 0x2000, false, false);
+
+    // 1. Switch ENV_PAT segment overrides from CS: (0x2E) to ES: (0x26).
+    let env_sig = [0x83u8, 0xef, 0x10, 0x03, 0xf8, 0x8a, 0x64, 0x08, 0x2e, 0x8a, 0x05];
+    let env_pos = rom
+        .windows(env_sig.len())
+        .position(|w| w == env_sig)
+        .expect("find ENV_PAT");
+    rom[env_pos + 8] = 0x26;
+    rom[env_pos + 22] = 0x26;
+
+    // 2. Factor the deferred-apply tail of CTRL_PAT into a near helper at 0x0680.
+    let ctrl_head = [0xe4u8, 0x90, 0x8a, 0x26];
+    let ctrl_pos = rom
+        .windows(ctrl_head.len())
+        .position(|w| w == ctrl_head)
+        .expect("find CTRL_PAT");
+    let tail_start = ctrl_pos + 22;
+    let tail = rom[tail_start..tail_start + 16].to_vec();
+    rom[tail_start..tail_start + 16].fill(0x90);
+    let helper_off = 0x0680usize;
+    rom[helper_off..helper_off + tail.len()].copy_from_slice(&tail);
+    rom[helper_off + tail.len()] = 0xc3;
+    let rel = (helper_off as isize - (tail_start + 3) as isize) as i16;
+    rom[tail_start] = 0xe8;
+    rom[tail_start + 1..tail_start + 3].copy_from_slice(&rel.to_le_bytes());
+
+    // 3. Move the fetch helper block (0x0480..0x0580) AFTER fetch_off (0x0580) to 0x0700.
+    let helpers = rom[0x0480..0x0580].to_vec();
+    rom[0x0480..0x0580].fill(0x90);
+    rom[0x0700..0x0800].copy_from_slice(&helpers);
+
+    let disc = discover_sdk_link(&rom).expect("discover ES-envelope + factored deferred variant");
+    assert_eq!(disc.data_segment, 0x2000);
+    assert_eq!(disc.link, expected);
+}
+
+#[test]
+fn prefers_active_fetch_candidate_when_multiple_driver_copies_exist() {
+    use ws_sound::preview::discover_rom_sound;
+
+    let expected = sample_link(MuteTail::SavedPointer, None);
+    let dead_copy = build_synthetic_sdk_rom(&expected, 0xf000, false, false);
+    let mut active_copy = build_synthetic_sdk_rom(&expected, 0xf000, false, false);
+
+    // Populate a valid track table ONLY in the second copy (bank 1 = 0xF000).
+    let tt = usize::from(expected.track_table);
+    active_copy[tt..tt + 6].copy_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x20]);
+    active_copy[tt + 6..tt + 12].copy_from_slice(&[42, 0x00, 0x01, 0x00, 0x20, 0x20]);
+    active_copy[tt + 12..tt + 18].fill(0xff);
+    active_copy[0x2000..0x2008]
+        .copy_from_slice(&[0x00, 0x00, 0x0f, 0x00, 0x40, 0x08, 0xff, 0x00]);
+    active_copy[0x2020..0x2028]
+        .copy_from_slice(&[0x00, 0x00, 0x0f, 0x00, 0x44, 0x08, 0xff, 0x00]);
+
+    // Give the dead copy a different track_table offset (0x0c00) that is empty in bank 1.
+    let mut rom = vec![0x90u8; 0x20000];
+    rom[0x00000..0x10000].copy_from_slice(&dead_copy);
+    rom[0x00105..0x00107].copy_from_slice(&0x0c00u16.to_le_bytes());
+    rom[0x10000..0x20000].copy_from_slice(&active_copy);
+
+    let disc = discover_sdk_link(&rom).expect("select active copy");
+    assert_eq!(disc.segment_file_offset, 0x10000);
+    assert_eq!(disc.link.track_table, expected.track_table);
+    let report = discover_rom_sound(&rom).expect("discover tracks from active copy");
+    assert_eq!(report.tracks.len(), 1);
+}
