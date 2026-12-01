@@ -5,7 +5,9 @@
 //! without filesystem access or panics on malformed inputs.
 
 use crate::drivers::{
+    compact_psg::{discover_compact_psg, render_compact_psg_track_wav},
     far_psg::{discover_far_psg, render_far_psg_track_wav},
+    music_chunk_psg::{discover_music_chunk_psg, render_music_chunk_track_wav},
     sdk_discover::{discover_sdk_link, FetchVariant, SdkDiscovery},
     sdk_driver::{field, SdkDriver, Target, VoiceTrigger},
 };
@@ -75,16 +77,22 @@ fn driver_label(variant: FetchVariant) -> &'static str {
     }
 }
 
-fn scan_sdk_tracks(rom: &[u8], disc: &SdkDiscovery) -> Vec<DiscoveredTrack> {
-    let seq_seg_off = disc.sequence_segment_offset(rom.len());
+fn scan_sdk_tracks_in_segment(
+    rom: &[u8],
+    disc: &SdkDiscovery,
+    seq_seg_off: usize,
+    tracks: &mut Vec<DiscoveredTrack>,
+    bgm_num: &mut usize,
+    sfx_num: &mut usize,
+) {
     if seq_seg_off >= rom.len() {
-        return Vec::new();
+        return;
     }
     let seg_end = seq_seg_off.saturating_add(0x10000).min(rom.len());
     let seq_seg = &rom[seq_seg_off..seg_end];
     let stride = disc.link.slot_stride;
     if stride == 0 {
-        return Vec::new();
+        return;
     }
 
     let mut raw = Vec::new();
@@ -114,9 +122,6 @@ fn scan_sdk_tracks(rom: &[u8], disc: &SdkDiscovery) -> Vec<DiscoveredTrack> {
     // Group consecutive track entries into playable songs/SFX.
     // A new group begins when slot index wraps/repeats, crosses the BGM (0..3) /
     // SFX (4..7) boundary, or reaches 4 tracks.
-    let mut tracks = Vec::new();
-    let mut bgm_num = 0usize;
-    let mut sfx_num = 0usize;
     let mut i = 0usize;
     while i < raw.len() {
         let first = raw[i];
@@ -137,11 +142,11 @@ fn scan_sdk_tracks(rom: &[u8], disc: &SdkDiscovery) -> Vec<DiscoveredTrack> {
 
         let is_sfx = is_sfx_bank && group.len() == 1;
         let (kind, name, estimated_seconds) = if is_sfx {
-            sfx_num += 1;
-            ("sfx".to_owned(), format!("SFX {sfx_num:02}"), 3.0f32)
+            *sfx_num += 1;
+            ("sfx".to_owned(), format!("SFX {:02}", *sfx_num), 3.0f32)
         } else {
-            bgm_num += 1;
-            ("bgm".to_owned(), format!("BGM {bgm_num:02}"), 30.0f32)
+            *bgm_num += 1;
+            ("bgm".to_owned(), format!("BGM {:02}", *bgm_num), 30.0f32)
         };
 
         tracks.push(DiscoveredTrack {
@@ -155,6 +160,21 @@ fn scan_sdk_tracks(rom: &[u8], disc: &SdkDiscovery) -> Vec<DiscoveredTrack> {
             kind,
         });
         i = end;
+    }
+}
+
+fn scan_sdk_tracks(rom: &[u8], disc: &SdkDiscovery) -> Vec<DiscoveredTrack> {
+    let mut tracks = Vec::new();
+    let mut bgm_num = 0usize;
+    let mut sfx_num = 0usize;
+    let mut seen_offsets = Vec::new();
+    for seg in disc.all_sequence_segments() {
+        let seq_seg_off = disc.segment_offset_for(rom.len(), seg);
+        if seen_offsets.contains(&seq_seg_off) {
+            continue;
+        }
+        seen_offsets.push(seq_seg_off);
+        scan_sdk_tracks_in_segment(rom, disc, seq_seg_off, &mut tracks, &mut bgm_num, &mut sfx_num);
     }
     tracks
 }
@@ -185,6 +205,26 @@ pub fn discover_rom_sound(rom: &[u8]) -> Result<SoundDiscovery> {
             tracks,
         });
     }
+    if let Ok(disc) = discover_compact_psg(rom) {
+        let tracks = disc.to_discovered_tracks();
+        return Ok(SoundDiscovery {
+            driver: "ws.sound.compact-psg".to_owned(),
+            driver_label: "Compact 4-channel PSG (3-ch wave + 1-ch noise)".to_owned(),
+            segment_file_offset: disc.driver_seg_file_offset,
+            data_segment: disc.data_segment,
+            tracks,
+        });
+    }
+    if let Ok(disc) = discover_music_chunk_psg(rom) {
+        let tracks = disc.to_discovered_tracks();
+        return Ok(SoundDiscovery {
+            driver: "ws.sound.music-chunk".to_owned(),
+            driver_label: "Chunk-header 4-channel PSG (MUSIC chunks)".to_owned(),
+            segment_file_offset: disc.pitch_table_offset,
+            data_segment: 0,
+            tracks,
+        });
+    }
     Err(Error::Malformed(
         "no supported WonderSwan sound driver found".into(),
     ))
@@ -211,6 +251,12 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
             if let Ok(far_disc) = discover_far_psg(rom) {
                 return render_far_psg_track_wav(rom, &far_disc, track_index, max_seconds);
             }
+            if let Ok(compact_disc) = discover_compact_psg(rom) {
+                return render_compact_psg_track_wav(rom, &compact_disc, track_index, max_seconds);
+            }
+            if let Ok(chunk_disc) = discover_music_chunk_psg(rom) {
+                return render_music_chunk_track_wav(rom, &chunk_disc, track_index, max_seconds);
+            }
             return Err(Error::Malformed(
                 "no supported WonderSwan sound driver found".into(),
             ));
@@ -228,7 +274,12 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
         .clamp(1, 20_000);
 
     let code_off = disc.segment_file_offset;
-    let seq_off = disc.sequence_segment_offset(rom.len());
+    let seq_off = disc
+        .all_sequence_segments()
+        .into_iter()
+        .map(|seg| disc.segment_offset_for(rom.len(), seg))
+        .find(|&off| track.offset >= off && track.offset < off.saturating_add(0x10000))
+        .unwrap_or_else(|| disc.sequence_segment_offset(rom.len()));
     if code_off >= rom.len() || seq_off >= rom.len() {
         return Err(Error::Malformed(
             "discovered SDK sound segment exceeds ROM length".into(),
