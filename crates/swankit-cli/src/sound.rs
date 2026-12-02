@@ -12,6 +12,9 @@ use swankit::{
             sdk_discover::discover_sdk_link,
             sdk_driver::{field, SdkDriver, SdkLink, Target, VoiceTrigger},
         },
+        preview::{
+            clamp_render_seconds, discover_rom_sound, render_rom_track_wav, DEFAULT_MAX_SECONDS,
+        },
         render::{render_cycles, Action, CounterReload, CycleEvent},
         WaveBank,
     },
@@ -29,17 +32,19 @@ const DEFAULT_TRACKS_PER_SONG: u16 = 4;
 const MAX_TICKS: u32 = 100_000;
 
 pub const HELP: &str =
-    "swankit sound sdk-discover --rom ROM [--out-json JSON] [--force] [--json]
+    "swankit sound list --rom ROM [--json]
+swankit sound render --rom ROM --track N [--seconds F] --out-wav WAV [--force] [--json]
+swankit sound sdk-discover --rom ROM [--out-json JSON] [--force] [--json]
 swankit sound sdk-render --rom ROM (--link LINK.json | --auto-link) --song N --ticks N --out-json JSON
   [--out-wav WAV] [--out-events FILE] [--reload-mode next-period|immediate]
   [--tracks N] [--initial-phase N] [--force] [--json]
 swankit sound cell-render --rom ROM --link LINK.json --song N --ticks N --out-json JSON
   [--out-wav WAV] [--out-events FILE] [--reload-mode next-period|immediate]
   [--force] [--json]
-Discover linked SDK sound-driver tables from ROM bytes or simulate the SDK
-two-byte-cell or four-byte-cell sound driver and emit metadata, optional
-per-tick register events (.json or .tsv), and an optional 24 kHz cycle-timed
-stereo WAV. Integers accept decimal or 0x hexadecimal.";
+Auto-detect linked WonderSwan sound drivers and list or render tracks to 24 kHz
+stereo WAV, or discover/simulate the SDK two-byte-cell or four-byte-cell sound
+driver with metadata and per-tick register events (.json or .tsv). Integers
+accept decimal or 0x hexadecimal.";
 
 #[derive(Debug, Deserialize)]
 struct CellLinkConfig {
@@ -93,14 +98,109 @@ struct TrackMetadata {
 
 pub fn run(a: Args, json_mode: bool) -> Result<()> {
     let action = a.positional.get(1).cloned().ok_or(
-        "sound requires a subcommand (sdk-discover, sdk-render, cell-render); see swankit sound --help",
+        "sound requires a subcommand (list, render, sdk-discover, sdk-render, cell-render); see swankit sound --help",
     )?;
     match action.as_str() {
+        "list" => list(a, json_mode),
+        "render" => render(a, json_mode),
         "sdk-discover" => sdk_discover(a, json_mode),
         "sdk-render" => sdk_render(a, json_mode),
         "cell-render" => cell_render(a, json_mode),
         _ => Err(format!("unknown sound subcommand: {action}; see swankit sound --help").into()),
     }
+}
+
+fn list(mut a: Args, json_mode: bool) -> Result<()> {
+    let rom_path = a.require("--rom")?;
+    a.finish(2)?;
+
+    let rom = io::read(&rom_path, MAX_FILE)?;
+    let discovery = discover_rom_sound(&rom)?;
+
+    if json_mode {
+        println!("{}", serde_json::to_string_pretty(&discovery)?);
+    } else {
+        println!("Driver: {} ({})", discovery.driver, discovery.driver_label);
+        println!(
+            "Segment: 0x{:x} (data_segment 0x{:04x}), {} track(s)",
+            discovery.segment_file_offset,
+            discovery.data_segment,
+            discovery.tracks.len()
+        );
+        if !discovery.tracks.is_empty() {
+            println!(
+                "{:>5}  {:<6}  {:<24}  {:>8}  {:>6}  CHANNELS",
+                "IDX", "KIND", "NAME", "OFFSET", "SEC"
+            );
+            for t in &discovery.tracks {
+                let channels = t
+                    .channels
+                    .iter()
+                    .map(u8::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                println!(
+                    "{:>5}  {:<6}  {:<24}  0x{:06x}  {:>6.1}  [{}]",
+                    t.index, t.kind, t.name, t.offset, t.estimated_seconds, channels
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn render(mut a: Args, json_mode: bool) -> Result<()> {
+    let rom_path = a.require("--rom")?;
+    let track_raw = a.require("--track")?;
+    let out_wav = a.require("--out-wav")?;
+    let seconds_raw = a.value("--seconds");
+    let force = a.flag("--force");
+    a.finish(2)?;
+
+    let track = args::number(&track_raw)?;
+    let requested_seconds = match seconds_raw {
+        Some(raw) => {
+            let parsed: f32 = raw
+                .parse()
+                .map_err(|_| format!("invalid --seconds value: {raw}"))?;
+            if !parsed.is_finite() || parsed <= 0.0 {
+                return Err(format!("--seconds must be a positive finite number: {raw}").into());
+            }
+            parsed
+        }
+        None => DEFAULT_MAX_SECONDS,
+    };
+    let seconds = clamp_render_seconds(requested_seconds);
+
+    if !force && Path::new(&out_wav).exists() {
+        return Err(format!(
+            "write {out_wav}: output already exists; use --force to replace an existing output"
+        )
+        .into());
+    }
+
+    let rom = io::read(&rom_path, MAX_FILE)?;
+    let wav_bytes = render_rom_track_wav(&rom, track, seconds)?;
+    io::write(&out_wav, &wav_bytes, force)?;
+
+    if json_mode {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "ok": true,
+                "track": track,
+                "seconds": seconds,
+                "out_wav": out_wav,
+                "bytes": wav_bytes.len(),
+            }))?
+        );
+    } else {
+        println!(
+            "Rendered track {track} ({seconds:.1}s, {} bytes) -> {out_wav}",
+            wav_bytes.len()
+        );
+    }
+    Ok(())
 }
 
 fn cell_render(mut a: Args, json_mode: bool) -> Result<()> {
