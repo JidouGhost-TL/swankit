@@ -284,6 +284,9 @@ pub fn discover_arc_psg(rom: &[u8]) -> Result<ArcPsgDiscovery> {
             if file_offset.saturating_add(10) > rom.len() {
                 break;
             }
+            let Some(num_ch) = read_u16_le(rom, file_offset) else {
+                break;
+            };
             let (Some(c0), Some(c3), Some(c2), Some(c1)) = (
                 read_u16_le(rom, file_offset + 2),
                 read_u16_le(rom, file_offset + 4),
@@ -292,8 +295,8 @@ pub fn discover_arc_psg(rom: &[u8]) -> Result<ArcPsgDiscovery> {
             ) else {
                 break;
             };
-            // Sanity check: channel offsets must be >= 10 and within 64 KiB
-            if c0 < 10 || c2 < 10 || c3 < 10 {
+            // Sanity check: header must declare 4 channels with ch0 immediately following the 10-byte header.
+            if num_ch != 4 || c0 != 10 || c2 < 10 || c3 < 10 {
                 break;
             }
             if seen_offsets.contains(&file_offset) {
@@ -659,8 +662,9 @@ mod tests {
             rom[drv + 0x0f00 + v * 8..drv + 0x0f00 + (v + 1) * 8].fill(b);
             rom[drv + 0x0f40 + v * 8..drv + 0x0f40 + (v + 1) * 8].fill(b);
         }
-        // BGM table @ 0x1000: song 0 at 0x6000:0x0200
+        // BGM table @ 0x1000: song 0 at 0x6000:0x0200, phantom garbage entry 1 at 0x6000:0x0300.
         rom[drv + 0x1000..drv + 0x1004].copy_from_slice(&[0x00, 0x02, 0x00, 0x60]);
+        rom[drv + 0x1004..drv + 0x1008].copy_from_slice(&[0x00, 0x03, 0x00, 0x60]);
 
         // Wave & pitch table at 0x6000:0x0000 (file 0x60000)
         for ch in 0..4 {
@@ -669,13 +673,16 @@ mod tests {
         // Note 0x30 -> idx = 0x30 - 0x13 = 0x1d
         rom[0x60040 + 0x1d * 2..0x60040 + 0x1e * 2].copy_from_slice(&0x0600u16.to_le_bytes());
 
-        // Song 0 at 0x6000:0x0200 (file 0x60200)
+        // Song 0 at 0x6000:0x0200 (file 0x60200): num_ch=4, c0=10
         let s = 0x60200usize;
-        rom[s..s + 10].copy_from_slice(&[0, 0, 10, 0, 20, 0, 20, 0, 20, 0]);
+        rom[s..s + 10].copy_from_slice(&[4, 0, 10, 0, 20, 0, 20, 0, 20, 0]);
         // ch0 @ +10: init_dt=0, 0xb2 0x1c (vol=7), dt=0, 0x9f 0x30 (note on), dt=30, 0xff
         rom[s + 10..s + 19].copy_from_slice(&[0x00, 0xb2, 0x1c, 0x00, 0x9f, 0x30, 30, 0xff, 0x00]);
         // ch2/ch3 @ +20: immediate stop
         rom[s + 20..s + 22].copy_from_slice(&[0x00, 0xff]);
+        // Phantom entry 1 at 0x6000:0x0300: invalid num_ch and c0 != 10 (must be rejected)
+        let g = 0x60300usize;
+        rom[g..g + 10].copy_from_slice(&[0xd2, 0x94, 0x16, 0xa7, 0x20, 0x00, 0x20, 0x00, 0x20, 0x00]);
         rom
     }
 

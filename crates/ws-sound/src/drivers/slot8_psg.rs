@@ -166,7 +166,9 @@ pub fn discover_slot8_psg(rom: &[u8]) -> Option<Slot8PsgDiscovery> {
             continue;
         }
 
-        let data_segment = read_u16_le(rom, pos + 3)?;
+        let Some(data_segment) = read_u16_le(rom, pos + 3) else {
+            continue;
+        };
         let Some(ds_file_off) = linear_seg_to_file_offset(rom.len(), data_segment) else {
             continue;
         };
@@ -185,7 +187,9 @@ pub fn discover_slot8_psg(rom: &[u8]) -> Option<Slot8PsgDiscovery> {
         let Some(p_rel) = find_subslice(&rom[win_start..win_end], &PITCH_REF_SIG) else {
             continue;
         };
-        let pitch_tbl_cs = read_u16_le(rom, win_start + p_rel + PITCH_REF_SIG.len())?;
+        let Some(pitch_tbl_cs) = read_u16_le(rom, win_start + p_rel + PITCH_REF_SIG.len()) else {
+            continue;
+        };
 
         // Infer CS base from pos (aligned to 0x10000 in top linear window).
         let code_seg_file_offset = pos & !0xffff;
@@ -197,8 +201,12 @@ pub fn discover_slot8_psg(rom: &[u8]) -> Option<Slot8PsgDiscovery> {
         if pitch_off + 65 * 2 > cs.len() {
             continue;
         }
-        let p0 = read_u16_le(cs, pitch_off)?;
-        let p64 = read_u16_le(cs, pitch_off + 64 * 2)?;
+        let Some(p0) = read_u16_le(cs, pitch_off) else {
+            continue;
+        };
+        let Some(p64) = read_u16_le(cs, pitch_off + 64 * 2) else {
+            continue;
+        };
         if p0 >= p64 || p64 > 0x07ff {
             continue;
         }

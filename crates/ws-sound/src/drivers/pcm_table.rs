@@ -107,11 +107,17 @@ pub fn discover_pcm_table(rom: &[u8]) -> Option<PcmTableDiscovery> {
         }
 
         let table_bank = rom[pos + 7];
-        let far_ptr_off = read_u16_le(rom, pos + 13)?;
+        let Some(far_ptr_off) = read_u16_le(rom, pos + 13) else {
+            continue;
+        };
         let cs_base = pos & !0xffff;
         let ptr_file_off = cs_base.saturating_add(usize::from(far_ptr_off));
-        let tbl_off = read_u16_le(rom, ptr_file_off)?;
-        let tbl_seg = read_u16_le(rom, ptr_file_off + 2)?;
+        let Some(tbl_off) = read_u16_le(rom, ptr_file_off) else {
+            continue;
+        };
+        let Some(tbl_seg) = read_u16_le(rom, ptr_file_off + 2) else {
+            continue;
+        };
         if tbl_seg != 0x2000 {
             continue;
         }
@@ -122,8 +128,13 @@ pub fn discover_pcm_table(rom: &[u8]) -> Option<PcmTableDiscovery> {
         if tbl_file_off + 4 > rom.len() {
             continue;
         }
-        let count = usize::from(read_u16_le(rom, tbl_file_off)?);
-        let base_off = read_u16_le(rom, tbl_file_off + 2)?;
+        let Some(count_u16) = read_u16_le(rom, tbl_file_off) else {
+            continue;
+        };
+        let count = usize::from(count_u16);
+        let Some(base_off) = read_u16_le(rom, tbl_file_off + 2) else {
+            continue;
+        };
         if count == 0 || count > MAX_SAMPLES {
             continue;
         }

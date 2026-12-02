@@ -222,6 +222,7 @@ pub fn discover_stream_pcm(rom: &[u8]) -> Result<StreamPcmDiscovery> {
         }
 
         let mut tracks = bgm_tracks;
+        tracks.truncate(MAX_DISCOVERED_TRACKS);
         let rem = MAX_DISCOVERED_TRACKS.saturating_sub(tracks.len());
         tracks.extend(sfx_tracks.into_iter().take(rem));
         if tracks.is_empty() {

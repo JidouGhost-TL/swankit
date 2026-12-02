@@ -470,6 +470,13 @@ fn scan_sdk_tracks_in_segment(
             end += 1;
         }
         let group = &raw[i..end];
+        if group
+            .iter()
+            .all(|e| is_sdk_immediate_stop_stub(seq_seg, e.sequence_offset))
+        {
+            i = end;
+            continue;
+        }
         let mut channels: Vec<u8> = group.iter().map(|e| e.channel).collect();
         channels.sort_unstable();
         channels.dedup();

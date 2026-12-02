@@ -29,6 +29,8 @@ use ws_sound::preview::{discover_rom_sound, render_rom_track_wav};
 const DEFAULT_PCM_SAMPLE_RATE: u32 = 12_000;
 /// Maximum RGBA image buffer allowed in WASM preview/composite rendering (16 MiB).
 const MAX_WASM_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum ROM buffer size accepted by WASM sound discovery and synthesis (64 MiB).
+const MAX_WASM_ROM_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum width or height in tiles for composite tilemap / sheet overrides (128 * 8 = 1024 px).
 const MAX_TILES_DIM: u32 = 128;
 
@@ -910,6 +912,13 @@ pub fn edit_save(save: &[u8], title_id: &str, edits_json: &str) -> Result<Vec<u8
 
 /// Pure-Rust core implementation of [`discover_sound_tracks`].
 pub fn discover_sound_tracks_impl(rom: &[u8]) -> Result<String, String> {
+    if rom.len() > MAX_WASM_ROM_BYTES {
+        return Err(format!(
+            "ROM size {} exceeds maximum {} bytes",
+            rom.len(),
+            MAX_WASM_ROM_BYTES
+        ));
+    }
     let report = discover_rom_sound(rom).map_err(|e| e.to_string())?;
     serde_json::to_string(&report).map_err(|e| e.to_string())
 }
@@ -920,6 +929,13 @@ pub fn render_sound_track_wav_impl(
     track_index: usize,
     max_seconds: f32,
 ) -> Result<Vec<u8>, String> {
+    if rom.len() > MAX_WASM_ROM_BYTES {
+        return Err(format!(
+            "ROM size {} exceeds maximum {} bytes",
+            rom.len(),
+            MAX_WASM_ROM_BYTES
+        ));
+    }
     render_rom_track_wav(rom, track_index, max_seconds).map_err(|e| e.to_string())
 }
 

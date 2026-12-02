@@ -13,6 +13,10 @@ use crate::drivers::common::{
 use crate::hardware::CPU_HZ;
 use crate::preview::{clamp_render_seconds, DiscoveredTrack};
 use formatkit_core::{Error, Result};
+use std::collections::HashSet;
+
+/// Maximum number of discovered tracks per ROM.
+const MAX_TRACKS: usize = 256;
 
 /// Unique HBlank PSG ISR note-fetch signature:
 /// `mov bx, [0x0c46]; mov al, [bx+0x84]; mov ah, 0; add ax, ax; mov dx, imm16`
@@ -172,7 +176,7 @@ pub fn discover_note_dma_psg(rom: &[u8]) -> Result<NoteDmaDiscovery> {
         let sdma_off = sdma_start_fo.checked_sub(call_seg_fo).and_then(|d| u16::try_from(d).ok());
 
         let mut tracks = Vec::new();
-        let mut seen_offsets = Vec::new();
+        let mut seen_offsets = HashSet::new();
 
         // 1. Scan far calls to the PSG start entry point.
         if let Some(poff) = psg_off {
@@ -185,6 +189,9 @@ pub fn discover_note_dma_psg(rom: &[u8]) -> Result<NoteDmaDiscovery> {
             ];
             let mut p = 0usize;
             while let Some(r) = find_subslice(&rom[p..], &call_pat) {
+                if tracks.len() >= MAX_TRACKS {
+                    break;
+                }
                 let pos = p + r;
                 p = pos + 1;
                 if pos < 23 {
@@ -212,7 +219,7 @@ pub fn discover_note_dma_psg(rom: &[u8]) -> Result<NoteDmaDiscovery> {
                     continue;
                 }
                 if let Some(byte_len) = measure_psg_stream(rom, fo) {
-                    seen_offsets.push(fo);
+                    seen_offsets.insert(fo);
                     let idx = tracks.len();
                     tracks.push(NoteDmaTrack {
                         index: idx,
@@ -238,6 +245,9 @@ pub fn discover_note_dma_psg(rom: &[u8]) -> Result<NoteDmaDiscovery> {
             ];
             let mut p = 0usize;
             while let Some(r) = find_subslice(&rom[p..], &call_pat) {
+                if tracks.len() >= MAX_TRACKS {
+                    break;
+                }
                 let pos = p + r;
                 p = pos + 1;
                 if pos < 15 {
@@ -264,7 +274,7 @@ pub fn discover_note_dma_psg(rom: &[u8]) -> Result<NoteDmaDiscovery> {
                 if fo.saturating_add(len) > rom.len() || seen_offsets.contains(&fo) {
                     continue;
                 }
-                seen_offsets.push(fo);
+                seen_offsets.insert(fo);
                 let idx = tracks.len();
                 tracks.push(NoteDmaTrack {
                     index: idx,

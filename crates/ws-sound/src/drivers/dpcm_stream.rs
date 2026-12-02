@@ -487,6 +487,7 @@ pub fn render_dpcm_stream_track_wav(
         }
     }
 
+    drop(chunk_buf);
     if stereo_pcm.is_empty() {
         stereo_pcm.push(0);
         stereo_pcm.push(0);

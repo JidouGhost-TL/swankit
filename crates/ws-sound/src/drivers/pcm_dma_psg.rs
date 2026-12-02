@@ -4,7 +4,7 @@
 //! Architecture:
 //! - Song launcher indexes a 4-byte far-pointer table `(hdr_off: u16, hdr_seg: u16)`.
 //! - Each song header starts with `ch_mask: u8`:
-//!   - `ch_mask == 0`: direct Channel-2 Sound DMA PCM sample `(flags, off, seg, len)`.
+//!   - `ch_mask == 0`: direct Channel-2 Sound DMA PCM sample `(0x00, bank, rate_flags, off, seg, len)`.
 //!   - `ch_mask != 0`: 5-byte sequence header `(ch_mask, prio, bank, seq_seg)`
 //!     followed by one `u16` stream offset per set bit in `ch_mask`.
 //! - Sequence streams use 7-bit big-endian VLQ durations scaled by per-channel
@@ -55,6 +55,7 @@ pub enum PcmDmaTrackKind {
     },
     /// Direct Channel-2 Sound DMA PCM sample.
     DirectDma {
+        bank: u8,
         flags: u8,
         seg: u16,
         off: u16,
@@ -249,20 +250,23 @@ pub fn discover_pcm_dma_psg(rom: &[u8]) -> Result<PcmDmaPsgDiscovery> {
                 continue;
             };
             if ch_mask == 0 {
-                // Direct Sound DMA PCM entry: [flags, off:u16, seg:u16, len:u16].
-                if hdr_rom + 7 > rom.len() {
+                // Direct Sound DMA PCM entry (9 bytes):
+                // [0x00, bank, rate_flags, off:u16, seg:u16, len:u16].
+                if hdr_rom + 9 > rom.len() {
                     continue;
                 }
-                let flags = rom[hdr_rom];
-                let d_off = u16::from_le_bytes([rom[hdr_rom + 1], rom[hdr_rom + 2]]);
-                let d_seg = u16::from_le_bytes([rom[hdr_rom + 3], rom[hdr_rom + 4]]);
-                let d_len = u16::from_le_bytes([rom[hdr_rom + 5], rom[hdr_rom + 6]]);
-                if d_len > 0 && seg_off_to_rom(rom.len(), d_seg, d_off).is_some() {
+                let bank = rom[hdr_rom + 1];
+                let flags = rom[hdr_rom + 2];
+                let d_off = u16::from_le_bytes([rom[hdr_rom + 3], rom[hdr_rom + 4]]);
+                let d_seg = u16::from_le_bytes([rom[hdr_rom + 5], rom[hdr_rom + 6]]);
+                let d_len = u16::from_le_bytes([rom[hdr_rom + 7], rom[hdr_rom + 8]]);
+                if d_len > 0 && resolve_banked_rom(rom.len(), bank, d_seg, d_off).is_some() {
                     dma_tracks.push(PcmDmaTrack {
                         index: idx,
                         is_bgm: false,
                         header_offset: hdr_rom,
                         kind: PcmDmaTrackKind::DirectDma {
+                            bank,
                             flags,
                             seg: d_seg,
                             off: d_off,
@@ -464,6 +468,18 @@ fn fetch_next(
 
         if op < 0x80 {
             ch.pc = ch.pc.wrapping_add(1);
+            // In Ch4 noise mode (`flags & 0x0080 != 0`), notes carry a raw 2-byte
+            // big-endian 11-bit period `(op, lo)` before the VLQ gate/off durations.
+            let raw_pitch_lo = if (ch.flags & 0x0080) != 0 {
+                let Some(lo) = read_u8_banked(rom, ch.bank, ch.seg, ch.pc) else {
+                    ch.active = false;
+                    return;
+                };
+                ch.pc = ch.pc.wrapping_add(1);
+                Some(lo)
+            } else {
+                None
+            };
             let Some((v1, n1)) = read_vlq_banked(rom, ch.bank, ch.seg, ch.pc) else {
                 ch.active = false;
                 return;
@@ -492,14 +508,18 @@ fn fetch_next(
                 ch.off_time = 0;
                 return;
             }
-            let mut note_signed = i32::from(op) + i32::from(ch.transpose);
-            if (ch.flags & 0x100) != 0 {
-                note_signed -= 12;
+            if let Some(lo) = raw_pitch_lo {
+                ch.pitch = ((u16::from(op) << 8) | u16::from(lo)) & 0x07ff;
+            } else {
+                let mut note_signed = i32::from(op) + i32::from(ch.transpose);
+                if (ch.flags & 0x100) != 0 {
+                    note_signed -= 12;
+                }
+                let idx = (PITCH_BASE_INDEX as i32 + note_signed)
+                    .clamp(0, (PITCH_TABLE_LEN - 1) as i32) as usize;
+                let base_pitch = pitch_table[idx];
+                ch.pitch = base_pitch.wrapping_add(ch.detune as i16 as u16);
             }
-            let idx = (PITCH_BASE_INDEX as i32 + note_signed)
-                .clamp(0, (PITCH_TABLE_LEN - 1) as i32) as usize;
-            let base_pitch = pitch_table[idx];
-            ch.pitch = base_pitch.wrapping_add(ch.detune as i16 as u16);
 
             ch.note_off = false;
             ch.flags |= 0x2000;
@@ -554,14 +574,14 @@ fn fetch_next(
                 if ch.hw_ch == 3 {
                     let val =
                         read_u8_banked(rom, ch.bank, ch.seg, ch.pc.wrapping_add(1)).unwrap_or(0);
-                    ch.flags |= 0x840;
+                    ch.flags |= 0x08c0;
                     sink.write_port(cycle, 0x8e, (val & 7) | 0x18);
                 }
                 ch.pc = ch.pc.wrapping_add(2);
             }
             0x86 => {
                 if ch.hw_ch == 3 {
-                    ch.flags &= 0xe3bf;
+                    ch.flags &= 0xe33f;
                 }
                 ch.pc = ch.pc.wrapping_add(1);
             }
@@ -736,6 +756,7 @@ pub fn render_pcm_dma_psg_track_wav(
 
     match &track.kind {
         PcmDmaTrackKind::DirectDma {
+            bank,
             flags,
             seg,
             off,
@@ -747,16 +768,17 @@ pub fn render_pcm_dma_psg_track_wav(
             sink.write_port(0, 0x94, 0x0f);
             sink.write_port(0, 0x90, 0x22);
             let mut cycle = 0u64;
-            let mut cur_off = *off;
-            for _ in 0..usize::from(*len) {
-                if cycle >= max_cycles || sink.is_full() {
-                    break;
-                }
-                if let Some(sample) = read_u8_banked(rom, 0, *seg, cur_off) {
+            if let Some(base) = resolve_banked_rom(rom.len(), *bank, *seg, *off) {
+                for i in 0..usize::from(*len) {
+                    if cycle >= max_cycles || sink.is_full() {
+                        break;
+                    }
+                    let Some(&sample) = rom.get(base.saturating_add(i)) else {
+                        break;
+                    };
                     sink.write_port(cycle, 0x89, sample);
+                    cycle = cycle.saturating_add(step);
                 }
-                cur_off = cur_off.wrapping_add(1);
-                cycle = cycle.saturating_add(step);
             }
             let end_cycle = cycle.saturating_add(DEFAULT_CYCLES_PER_TICK * 4);
             sink.write_port(cycle, 0x89, 0);
@@ -931,7 +953,7 @@ mod tests {
         rom[l..l + 12].copy_from_slice(&[
             0x80,
             0xfe,
-            0x02,
+            0x03,
             0x73,
             0x1e,
             0x68,
@@ -944,11 +966,14 @@ mod tests {
         ]);
         rom[l + 12..l + 12 + LAUNCHER_TAIL.len()].copy_from_slice(&LAUNCHER_TAIL);
 
-        // Song table: entry 0 = PSG BGM at 0x0220, entry 1 = Direct DMA at 0x0240.
+        // Song table: entry 0 = PSG BGM at 0x0220, entry 1 = Direct DMA at 0x0240,
+        // entry 2 = Ch4 noise SFX with raw 11-bit period at 0x0280.
         rom[seg_off + 0x200..seg_off + 0x204]
             .copy_from_slice(&[0x20, 0x02, seg as u8, (seg >> 8) as u8]);
         rom[seg_off + 0x204..seg_off + 0x208]
             .copy_from_slice(&[0x40, 0x02, seg as u8, (seg >> 8) as u8]);
+        rom[seg_off + 0x208..seg_off + 0x20c]
+            .copy_from_slice(&[0x80, 0x02, seg as u8, (seg >> 8) as u8]);
 
         // Entry 0 header: ch_mask=0x10 (BGM ch0), prio=8, bank=0, seq_seg=0xF000, ch0=0x0260.
         rom[seg_off + 0x220..seg_off + 0x227].copy_from_slice(&[
@@ -967,19 +992,35 @@ mod tests {
         ];
         rom[seg_off + 0x260..seg_off + 0x260 + stream.len()].copy_from_slice(&stream);
 
-        // Entry 1 header: direct DMA PCM at 0x0300, len=512.
-        rom[seg_off + 0x240..seg_off + 0x247].copy_from_slice(&[
-            0x00,
-            0x00,
-            0x03,
-            seg as u8,
-            (seg >> 8) as u8,
-            0x00,
-            0x02,
+        // Entry 1 header (9 bytes): direct DMA PCM in bank 0, seg 0x3000, off=0x0300, len=512.
+        rom[seg_off + 0x240..seg_off + 0x249].copy_from_slice(&[
+            0x00, // ch_mask == 0 (DirectDma)
+            0x00, // bank 0
+            0x00, // rate_flags = 0 (12 kHz)
+            0x00, 0x03, // d_off = 0x0300
+            0x00, 0x30, // d_seg = 0x3000 (banked ROM1)
+            0x00, 0x02, // d_len = 512
         ]);
         for i in 0..512usize {
-            rom[seg_off + 0x300 + i] = if (i / 8) % 2 == 0 { 0xe0 } else { 0x20 };
+            rom[0x0300 + i] = if (i / 8) % 2 == 0 { 0xe0 } else { 0x20 };
         }
+
+        // Entry 2 header: ch_mask=0x08 (SFX ch4 noise), prio=4, bank=0, seq_seg=0xF000, ch3=0x0290.
+        rom[seg_off + 0x280..seg_off + 0x287].copy_from_slice(&[
+            0x08,
+            0x04,
+            0x00,
+            seg as u8,
+            (seg >> 8) as u8,
+            0x90,
+            0x02,
+        ]);
+        // Ch4 noise stream: timebase=1, noise mode 0 (`0x85 0x00`), vol=0x0f,
+        // raw 11-bit pitch `0x07 0xc0`, gate=4, off=0, stop (`0xff`).
+        let noise_stream: [u8; 11] = [
+            0x87, 0x01, 0x85, 0x00, 0x80, 0x0f, 0x07, 0xc0, 0x04, 0x00, 0xff,
+        ];
+        rom[seg_off + 0x290..seg_off + 0x290 + noise_stream.len()].copy_from_slice(&noise_stream);
         rom
     }
 
@@ -987,11 +1028,12 @@ mod tests {
     fn discover_and_render_synthetic_pcm_dma_psg() {
         let rom = build_synthetic_rom();
         let disc = discover_pcm_dma_psg(&rom).expect("discover synthetic pcm-dma-psg");
-        assert_eq!(disc.tracks.len(), 2);
+        assert_eq!(disc.tracks.len(), 3);
         assert!(disc.tracks[0].is_bgm);
         assert!(!disc.tracks[1].is_bgm);
+        assert!(!disc.tracks[2].is_bgm);
 
-        for idx in 0..2 {
+        for idx in 0..3 {
             let wav = render_pcm_dma_psg_track_wav(&rom, &disc, idx, 2.0).expect("render wav");
             assert!(wav.len() > 44);
             let (samples, _) = wav[44..].as_chunks::<2>();
@@ -1001,6 +1043,15 @@ mod tests {
                 .max()
                 .unwrap_or(0);
             assert!(peak > 100, "track {idx} expected audible WAV, peak={peak}");
+            if idx == 1 {
+                // Ch4 noise SFX with `0x07 0xc0 0x04 0x00 0xff` should finish quickly (< 0.5s),
+                // not hang on `0xc0 0x04` as a 2-byte VLQ.
+                let frames = samples.len() / 2;
+                assert!(
+                    frames < 12_000,
+                    "Ch4 noise SFX should finish quickly, got {frames} frames"
+                );
+            }
         }
     }
 }

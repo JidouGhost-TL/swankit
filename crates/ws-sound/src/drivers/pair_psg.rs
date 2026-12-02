@@ -125,9 +125,15 @@ pub fn discover_pair_psg(rom: &[u8]) -> Option<PairPsgDiscovery> {
             continue;
         }
 
-        let song_tbl_ds = read_u16_le(rom, pos + 10)?;
-        let ch_tbl_ds = read_u16_le(rom, pos + 15)?;
-        let data_segment = read_u16_le(rom, pos + 18)?;
+        let Some(song_tbl_ds) = read_u16_le(rom, pos + 10) else {
+            continue;
+        };
+        let Some(ch_tbl_ds) = read_u16_le(rom, pos + 15) else {
+            continue;
+        };
+        let Some(data_segment) = read_u16_le(rom, pos + 18) else {
+            continue;
+        };
 
         let Some(ds_file_off) = linear_seg_to_file_offset(rom.len(), data_segment) else {
             continue;
@@ -140,7 +146,9 @@ pub fn discover_pair_psg(rom: &[u8]) -> Option<PairPsgDiscovery> {
         let Some(i_rel) = find_subslice(&rom[pos..i_win_end], &INST_TBL_SIG) else {
             continue;
         };
-        let inst_tbl_ds = read_u16_le(rom, pos + i_rel + INST_TBL_SIG.len())?;
+        let Some(inst_tbl_ds) = read_u16_le(rom, pos + i_rel + INST_TBL_SIG.len()) else {
+            continue;
+        };
 
         // Find pitch table reference within +0x100..+0x300 of song start.
         let p_win_start = pos.saturating_add(0x100);
@@ -151,7 +159,10 @@ pub fn discover_pair_psg(rom: &[u8]) -> Option<PairPsgDiscovery> {
         let Some(p_rel) = find_subslice(&rom[p_win_start..p_win_end], &PITCH_TBL_SIG) else {
             continue;
         };
-        let pitch_tbl_ds = read_u16_le(rom, p_win_start + p_rel + PITCH_TBL_SIG.len())?;
+        let Some(pitch_tbl_ds) = read_u16_le(rom, p_win_start + p_rel + PITCH_TBL_SIG.len())
+        else {
+            continue;
+        };
 
         // Parse 4x5-byte channel descriptors at `ch_tbl_ds`.
         let ch_off = usize::from(ch_tbl_ds);
@@ -177,8 +188,12 @@ pub fn discover_pair_psg(rom: &[u8]) -> Option<PairPsgDiscovery> {
         if p_off + 64 * 2 > ds.len() {
             continue;
         }
-        let p0 = read_u16_le(ds, p_off)?;
-        let p48 = read_u16_le(ds, p_off + 48 * 2)?;
+        let Some(p0) = read_u16_le(ds, p_off) else {
+            continue;
+        };
+        let Some(p48) = read_u16_le(ds, p_off + 48 * 2) else {
+            continue;
+        };
         if p0 >= p48 || p48 > 0x07ff {
             continue;
         }
@@ -195,7 +210,10 @@ pub fn discover_pair_psg(rom: &[u8]) -> Option<PairPsgDiscovery> {
             let mut streams = [(0u8, 0u16); 4];
             let mut ok = true;
             for c in 0..4 {
-                let ptr = read_u16_le(ds, entry_off + c * 2)?;
+                let Some(ptr) = read_u16_le(ds, entry_off + c * 2) else {
+                    ok = false;
+                    break;
+                };
                 let pu = usize::from(ptr);
                 // Stream pointers must point into data segment after instrument table and
                 // have a valid instrument index byte (`0..=24`).

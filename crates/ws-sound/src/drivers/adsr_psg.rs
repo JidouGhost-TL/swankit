@@ -254,7 +254,10 @@ pub fn render_adsr_psg_track_wav(
         .tracks
         .get(track_index)
         .ok_or_else(|| Error::Malformed("ADSR-PSG track index out of range".into()))?;
-    let data = &rom[disc.data_file_offset..(disc.data_file_offset + 0x10000).min(rom.len())];
+    let data_end = disc.data_file_offset.saturating_add(0x10000).min(rom.len());
+    let data = rom
+        .get(disc.data_file_offset..data_end)
+        .ok_or_else(|| Error::Malformed("ADSR-PSG data segment out of bounds".into()))?;
 
     let max_ticks = vblank_max_ticks(seconds);
     let mut sink = PsgEventSink::new();

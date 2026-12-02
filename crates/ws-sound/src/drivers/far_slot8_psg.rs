@@ -42,6 +42,7 @@ pub struct FarSlot8Song {
     pub is_sfx: bool,
     pub data_segment: u16,
     pub header_offset: u16,
+    pub header_file_offset: usize,
     pub slots: Vec<(u8, u16)>, // (slot_idx 0..7, seq_off)
 }
 
@@ -79,7 +80,7 @@ impl FarSlot8Discovery {
                 DiscoveredTrack {
                     index: idx,
                     name,
-                    offset: usize::from(song.header_offset),
+                    offset: song.header_file_offset,
                     first_track: song.song_id,
                     track_count: song.slots.len() as u16,
                     channels: hw_ch,
@@ -229,6 +230,7 @@ pub fn discover_far_slot8_psg(rom: &[u8]) -> Result<FarSlot8Discovery> {
                 is_sfx,
                 data_segment: seg_num,
                 header_offset: hdr_off,
+                header_file_offset: seg_file_off.saturating_add(usize::from(hdr_off)),
                 slots,
             });
         }

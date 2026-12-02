@@ -157,7 +157,10 @@ pub fn discover_flag_psg(rom: &[u8]) -> Result<FlagPsgDiscovery> {
             let mut slots = Vec::new();
             let mut p = usize::from(hdr_off) + 2;
             let mut valid = true;
-            while slots.len() < 8 {
+            for _ in 0..16 {
+                if slots.len() >= 8 {
+                    break;
+                }
                 let Some(&ch_slot) = seg.get(p) else {
                     valid = false;
                     break;
@@ -290,7 +293,13 @@ pub fn render_flag_psg_track_wav(
         .tracks
         .get(track_index)
         .ok_or_else(|| Error::Malformed("flag-PSG track index out of range".into()))?;
-    let seg = &rom[disc.segment_file_offset..(disc.segment_file_offset + 0x10000).min(rom.len())];
+    let seg_end = disc
+        .segment_file_offset
+        .saturating_add(0x10000)
+        .min(rom.len());
+    let seg = rom
+        .get(disc.segment_file_offset..seg_end)
+        .ok_or_else(|| Error::Malformed("flag-PSG segment out of bounds".into()))?;
 
     let max_ticks = vblank_max_ticks(seconds);
     let mut sink = PsgEventSink::new();

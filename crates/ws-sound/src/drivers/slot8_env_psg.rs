@@ -215,7 +215,10 @@ pub fn discover_slot8_env_psg(rom: &[u8]) -> Result<Slot8EnvDiscovery> {
         // Extract song_table from `mov bx, imm16; mov ax, cs:[bx+di]` (`bb <lo> <hi> 2e 8b 01`)
         let after_start = (match_pos - seg_off).saturating_add(START_SIG.len());
         let scan_end = after_start.saturating_add(48).min(seg.len());
-        let song_table = seg[after_start..scan_end]
+        let Some(window) = seg.get(after_start..scan_end) else {
+            continue;
+        };
+        let song_table = window
             .windows(6)
             .find_map(|w| {
                 if w[0] == 0xbb && w[3] == 0x2e && w[4] == 0x8b && w[5] == 0x01 {
@@ -1054,5 +1057,13 @@ mod tests {
             .max()
             .unwrap_or(0);
         assert!(peak > 500, "rendered WAV should be audible, peak={peak}");
+    }
+
+    #[test]
+    fn start_sig_straddling_64k_boundary_does_not_panic() {
+        let mut rom = vec![0u8; 0x20000];
+        let straddle_off = 0xfff5usize;
+        rom[straddle_off..straddle_off + START_SIG.len()].copy_from_slice(START_SIG);
+        assert!(discover_slot8_env_psg(&rom).is_err());
     }
 }
