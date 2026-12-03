@@ -310,3 +310,43 @@ fn pro_mahjong_kiwame_streak_counters_split_into_independent_bcd_bytes() {
     assert_eq!(sram[0x122], 0x99);
     assert_eq!(sram[0x123], 0x42);
 }
+
+#[test]
+fn sram_32k_action_rpg_fighter_batch_round_trips_and_rejects_blank() {
+    let ids = [
+        "Dokodemo_Hamster_3_-_Odekake_Saffron_Japan_Rev_2",
+        "From_TV_Animation_One_Piece_-_Grand_Battle_Swan_Colosseum_Japan",
+        "Naruto_-_Konoha_Ninpouchou_Japan",
+        "Pocket_Fighter_Japan",
+        "Rockman_EXE_WS_Japan",
+        "Rockman_Forte_-_Mirai_Kara_no_Chousensha_Japan",
+        "Senkaiden_-_TV_Animation_Senkaiden_Houshin_Engi_Yori_Japan",
+    ];
+    let ctx = ws_saves::DecodeContext::default();
+    let zeros = vec![0u8; 32768];
+    let ffs = vec![0xffu8; 32768];
+
+    for id in ids {
+        let format = ws_saves::format(id).expect(id);
+        assert_eq!(format.decode(&zeros, "blank0.sram").unwrap()["valid"], false);
+        assert!(format
+            .recognize_with_context(&zeros, "blank0.sram", &ctx)
+            .unwrap()
+            .is_none());
+        assert_eq!(format.decode(&ffs, "blankf.sram").unwrap()["valid"], false);
+        assert!(format
+            .recognize_with_context(&ffs, "blankf.sram", &ctx)
+            .unwrap()
+            .is_none());
+
+        let mut img = vec![0u8; 32768];
+        format.fix(&mut img, "repaired.sram").unwrap();
+        let decoded = format.decode(&img, "repaired.sram").unwrap();
+        assert_eq!(decoded["valid"], true, "{id} repaired not valid");
+        assert_eq!(decoded["checksum_ok"], true, "{id} repaired checksum_ok != true");
+        assert!(format
+            .recognize_with_context(&img, "repaired.sram", &ctx)
+            .unwrap()
+            .is_some());
+    }
+}
