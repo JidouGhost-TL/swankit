@@ -1749,7 +1749,8 @@ mod tests {
         let defs: Value =
             serde_json::from_str(&list_save_defs_impl().expect("list_save_defs")).expect("json");
         let arr = defs.as_array().expect("array");
-        assert_eq!(arr.len(), 142);
+        assert_eq!(arr.len(), ws_saves::format_summaries().len());
+        assert!(arr.len() >= 149);
         assert!(arr.iter().all(|d| {
             d["id"].is_string()
                 && d["title"].is_string()
