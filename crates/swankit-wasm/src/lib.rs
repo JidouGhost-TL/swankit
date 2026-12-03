@@ -2622,4 +2622,54 @@ mod tests {
         assert_eq!(&wav[0..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
     }
+
+    #[test]
+    fn preview_asset_renders_script_sjis_as_utf8_text() {
+        let mut rom = synthetic_rom();
+        let mut script = Vec::new();
+        script.extend_from_slice(&[0x01, 0x05]);
+        script.extend_from_slice(&[0x82, 0xA0, 0x82, 0xA2, 0x82, 0xA4]); // あいう
+        script.extend_from_slice(&[0x0D, 0x0A]);
+        script.extend_from_slice(&[0x82, 0xA6, 0x82, 0xA8]); // えお
+        script.push(0x00);
+        let off = 0x0600usize;
+        rom[off..off + script.len()].copy_from_slice(&script);
+        let _ = ws_assets::fix_checksum(&mut rom).expect("checksum");
+
+        let map = serde_json::json!({
+            "schema": "formatkit.asset-map.v1",
+            "schema_version": 1,
+            "kit": "swankit",
+            "media": {
+                "kind": "flat-rom",
+                "fingerprint": { "rom_sha256": ws_assets::sha256_hex(&rom) },
+                "total_bytes": rom.len()
+            },
+            "entries": [{
+                "id": "script.sample",
+                "offset": off,
+                "size": script.len(),
+                "status": "mapped",
+                "format_id": "ws.text.script-sjis",
+                "mapping": {
+                    "kind": "opaque",
+                    "opaque_class": "script",
+                    "params": {
+                        "line_break": [13, 10],
+                        "terminators": [[0]]
+                    }
+                }
+            }]
+        })
+        .to_string();
+
+        let out = preview_asset_impl(&rom, &map, "script.sample", None, None, None)
+            .expect("script-sjis preview");
+        assert_eq!(
+            out,
+            PreviewOutput::Text {
+                text: "<0x01><0x05>あいう\nえお<0x00>".to_owned()
+            }
+        );
+    }
 }

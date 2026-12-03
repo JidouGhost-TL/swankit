@@ -618,6 +618,19 @@ pub struct Format {
     /// Text: decoded spelling of the control fragment that starts a new page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_break: Option<String>,
+    /// Text: built-in text encoding mode (`charmap` default, or `script-sjis`
+    /// for bytecode-interleaved Shift-JIS dialogue scripts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_format: Option<String>,
+    /// `script-sjis`: byte sequence rendered as a line break (e.g. `[13, 10]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_break: Option<Vec<u8>>,
+    /// `script-sjis`: terminator byte sequences (e.g. `[[0]]`, `[[26, 26]]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminators: Option<Vec<Vec<u8>>>,
+    /// `script-sjis`: minimum contiguous Shift-JIS dialogue run length in bytes (default 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_run: Option<u32>,
     /// Font: pixels a glyph advances (default `tiles_wide` * 8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advance: Option<u32>,
@@ -918,6 +931,7 @@ impl AssetMap {
                 return Err(malformed(format!("{}: okumura needs decoded_length", a.id)));
             }
             crate::data::validate_codec_params(a)?;
+            crate::script_sjis::validate_format(a)?;
             for r in &a.references {
                 check_encoding(&r.encoding(), &a.id)?;
             }

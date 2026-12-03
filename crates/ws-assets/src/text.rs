@@ -1,6 +1,10 @@
-//! Named character maps resolved through `ws-text`.
+//! Named character maps resolved through `ws-text`, plus built-in
+//! `ws.text.script-sjis` script decoding and encoding.
 use crate::malformed;
 use crate::map::{Asset, AssetMap, CharmapSource};
+use crate::script_sjis::{
+    decode_script_sjis, encode_script_sjis, is_script_sjis, params_for_asset,
+};
 use formatkit_core::Result;
 use std::collections::BTreeMap;
 use ws_text::{
@@ -118,6 +122,10 @@ impl Charmaps {
     /// Decode a text payload; a declared length must be consumed up to its end
     /// control (trailing slot padding after the end is allowed).
     pub fn decode(&self, asset: &Asset, bytes: &[u8]) -> Result<DecodedText> {
+        if is_script_sjis(asset) {
+            return decode_script_sjis(bytes, &params_for_asset(asset))
+                .map_err(|e| malformed(format!("{}: {e}", asset.id)));
+        }
         let window = &bytes[..bytes.len().min(MAX_TEXT_BYTES)];
         let decoded = self.for_asset(asset)?.decode(window, Self::limits())?;
         if !decoded.terminated && decoded.consumed != bytes.len() {
@@ -128,6 +136,12 @@ impl Charmaps {
 
     /// Stored length of an unterminated-by-length text: through its end control.
     pub fn terminated_length(&self, asset: &Asset, window: &[u8]) -> Result<usize> {
+        if is_script_sjis(asset) {
+            return Err(malformed(format!(
+                "{}: script-sjis asset requires an explicit length",
+                asset.id
+            )));
+        }
         let window = &window[..window.len().min(MAX_TEXT_BYTES)];
         let decoded = self.for_asset(asset)?.decode(window, Self::limits())?;
         if !decoded.terminated {
@@ -138,12 +152,23 @@ impl Charmaps {
 
     /// Canonical bytes for replacement text, including the end control.
     pub fn encode(&self, asset: &Asset, text: &str) -> Result<Vec<u8>> {
+        if is_script_sjis(asset) {
+            return encode_script_sjis(text, &params_for_asset(asset))
+                .map_err(|e| malformed(format!("{}: {e}", asset.id)));
+        }
         self.for_asset(asset)?.encode(text, MAX_TEXT_BYTES)
     }
 
     /// Bytes for an edited text: `ws_text::CharacterMap::encode_edit` keeps
     /// unchanged tokens and the edited span's hidden attribute bits.
     pub fn encode_edit(&self, asset: &Asset, original: &[u8], text: &str) -> Result<Vec<u8>> {
+        if is_script_sjis(asset) {
+            let params = params_for_asset(asset);
+            let _ = decode_script_sjis(original, &params)
+                .map_err(|e| malformed(format!("{}: {e}", asset.id)))?;
+            return encode_script_sjis(text, &params)
+                .map_err(|e| malformed(format!("{}: {e}", asset.id)));
+        }
         let old = self.decode(asset, original)?;
         self.for_asset(asset)?
             .encode_edit(&original[..old.consumed], text, Self::limits())
@@ -161,6 +186,12 @@ impl Charmaps {
         let f = &asset.format;
         if f.line_width.is_none() && f.lines.is_none() {
             return Ok(Vec::new());
+        }
+        if is_script_sjis(asset) {
+            return Err(malformed(format!(
+                "{}: script-sjis assets do not support charmap line_width/lines limits",
+                asset.id
+            )));
         }
         let font =
             asset.relations.font.as_deref().ok_or_else(|| {

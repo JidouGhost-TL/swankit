@@ -20,6 +20,7 @@ pub mod map;
 pub mod parameters;
 mod refs;
 mod replace;
+pub mod script_sjis;
 mod text;
 mod verify;
 
@@ -46,6 +47,10 @@ pub use map::{AssetMap, Kind, SCHEMA};
 pub use refs::{encode_reference, read_reference, references_for, ResolvedReference};
 pub use replace::{
     fix_checksum, replace, replace_with, ReplaceInput, ReplaceOptions, ReplaceOutcome, Replacement,
+};
+pub use script_sjis::{
+    decode_script_sjis, encode_script_sjis, is_script_sjis, ScriptSjisParams, DEFAULT_MIN_RUN,
+    MAX_SCRIPT_BYTES,
 };
 pub use text::Charmaps;
 pub use verify::{verify, Finding, VerifyReport};

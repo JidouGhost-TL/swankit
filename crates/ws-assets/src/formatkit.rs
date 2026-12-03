@@ -688,7 +688,10 @@ pub fn format_id_for(asset: &Asset) -> String {
                 let entry = asset.format.entry.as_deref().unwrap_or("ws-oam");
                 format!("ws.sprite-table.{entry}")
             }
-            Kind::Text => "ws.text.charmap".into(),
+            Kind::Text => match asset.format.text_format.as_deref() {
+                Some("script-sjis") => "ws.text.script-sjis".into(),
+                _ => "ws.text.charmap".into(),
+            },
             Kind::PointerTable => "ws.pointer-table".into(),
             Kind::Pcm => match asset.format.sample_format.as_deref().unwrap_or("u8") {
                 "s8" => "ws.pcm.s8".into(),
@@ -1267,6 +1270,8 @@ fn infer_format(entry: &FormatkitEntry) -> Format {
             if sf == "s8" {
                 format.sample_format = Some("s8".to_owned());
             }
+        } else if fid == "ws.text.script-sjis" {
+            format.text_format = Some("script-sjis".to_owned());
         }
     }
     format
@@ -1285,6 +1290,96 @@ fn parse_param<T: serde::de::DeserializeOwned>(
         .map_err(|e| malformed(format!("{entry_id}: invalid mapping.params.{key}: {e}")))
 }
 
+fn parse_byte_seq_value(val: &Value, label: &str) -> Result<Vec<u8>> {
+    match val {
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let n = item
+                    .as_u64()
+                    .and_then(|v| u8::try_from(v).ok())
+                    .ok_or_else(|| malformed(format!("{label}: byte array elements must be 0..=255")))?;
+                out.push(n);
+            }
+            Ok(out)
+        }
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Ok(Vec::new());
+            }
+            if trimmed.contains(char::is_whitespace) {
+                let mut out = Vec::new();
+                for part in trimmed.split_whitespace() {
+                    let hex = part
+                        .strip_prefix("0x")
+                        .or_else(|| part.strip_prefix("0X"))
+                        .unwrap_or(part);
+                    let byte = u8::from_str_radix(hex, 16)
+                        .map_err(|_| malformed(format!("{label}: invalid hex byte {part:?}")))?;
+                    out.push(byte);
+                }
+                Ok(out)
+            } else {
+                let hex = trimmed
+                    .strip_prefix("0x")
+                    .or_else(|| trimmed.strip_prefix("0X"))
+                    .unwrap_or(trimmed);
+                if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
+                    return Err(malformed(format!(
+                        "{label}: hex byte sequence {s:?} must be even-length ASCII hex"
+                    )));
+                }
+                let mut out = Vec::with_capacity(hex.len() / 2);
+                for idx in (0..hex.len()).step_by(2) {
+                    let pair = &hex[idx..idx + 2];
+                    let byte = u8::from_str_radix(pair, 16)
+                        .map_err(|_| malformed(format!("{label}: invalid hex byte {pair:?}")))?;
+                    out.push(byte);
+                }
+                Ok(out)
+            }
+        }
+        _ => Err(malformed(format!(
+            "{label}: expected byte array or hex string"
+        ))),
+    }
+}
+
+fn parse_byte_seq_param(
+    params: Option<&Map<String, Value>>,
+    key: &str,
+    entry_id: &str,
+) -> Result<Option<Vec<u8>>> {
+    let Some(val) = params.and_then(|p| p.get(key)) else {
+        return Ok(None);
+    };
+    parse_byte_seq_value(val, &format!("{entry_id}: mapping.params.{key}")).map(Some)
+}
+
+fn parse_byte_seq_list_param(
+    params: Option<&Map<String, Value>>,
+    key: &str,
+    entry_id: &str,
+) -> Result<Option<Vec<Vec<u8>>>> {
+    let Some(val) = params.and_then(|p| p.get(key)) else {
+        return Ok(None);
+    };
+    let items = val.as_array().ok_or_else(|| {
+        malformed(format!(
+            "{entry_id}: mapping.params.{key} must be an array of byte sequences"
+        ))
+    })?;
+    let mut out = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        out.push(parse_byte_seq_value(
+            item,
+            &format!("{entry_id}: mapping.params.{key}[{idx}]"),
+        )?);
+    }
+    Ok(Some(out))
+}
+
 fn entry_to_asset(
     entry: &FormatkitEntry,
     offset: u64,
@@ -1301,6 +1396,20 @@ fn entry_to_asset(
         parse_param::<Format>(params, "format", &entry.id)?.unwrap_or_else(|| infer_format(entry));
     if format.sample_format.is_none() && entry.format_id.as_deref() == Some("ws.pcm.s8") {
         format.sample_format = Some("s8".to_owned());
+    }
+    if format.text_format.is_none() && entry.format_id.as_deref() == Some("ws.text.script-sjis") {
+        format.text_format = Some("script-sjis".to_owned());
+    }
+    if format.text_format.as_deref() == Some("script-sjis") {
+        if format.line_break.is_none() {
+            format.line_break = parse_byte_seq_param(params, "line_break", &entry.id)?;
+        }
+        if format.terminators.is_none() {
+            format.terminators = parse_byte_seq_list_param(params, "terminators", &entry.id)?;
+        }
+        if format.min_run.is_none() {
+            format.min_run = parse_param::<u32>(params, "min_run", &entry.id)?;
+        }
     }
     let mut relations =
         parse_param::<Relations>(params, "relations", &entry.id)?.unwrap_or_default();

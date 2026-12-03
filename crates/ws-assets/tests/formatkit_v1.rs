@@ -2048,3 +2048,163 @@ fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
         assert!(encode_payload(&map.assets[0], &pcm).is_err());
     }
 }
+
+#[test]
+fn formatkit_v1_script_sjis_verify_extract_replace_and_reject_garbage() {
+    use formatkit_core::text::encode_cp932;
+    use ws_assets::{replace, ReplaceInput, Replacement};
+
+    let mut script_blob = Vec::new();
+    script_blob.extend_from_slice(&[0x02, 0x10]);
+    script_blob.extend_from_slice(&encode_cp932("ようこそ！").unwrap());
+    script_blob.extend_from_slice(&[0x0D, 0x0A]);
+    script_blob.extend_from_slice(&encode_cp932("ぼうけんのはじまり").unwrap());
+    script_blob.extend_from_slice(&[0x00, 0x00]);
+
+    let mut rom = vec![0xffu8; 65536];
+    let script_off = 0x200usize;
+    rom[script_off..script_off + script_blob.len()].copy_from_slice(&script_blob);
+
+    // Put a repeated VRAM-fill garbage slice at 0x400 to test verify rejection.
+    let garbage_off = 0x400usize;
+    let mut garbage = Vec::new();
+    for _ in 0..64 {
+        garbage.extend_from_slice(&[0x82, 0xD9]);
+    }
+    rom[garbage_off..garbage_off + garbage.len()].copy_from_slice(&garbage);
+
+    // Fix ROM footer checksum.
+    let _ = ws_assets::fix_checksum(&mut rom).unwrap();
+
+    let fk_doc = serde_json::json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": 1,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "script.dialogue",
+                "offset": script_off,
+                "size": script_blob.len(),
+                "sha256": sha256_hex(&script_blob),
+                "status": "mapped",
+                "format_id": "ws.text.script-sjis",
+                "mapping": {
+                    "kind": "opaque",
+                    "opaque_class": "script",
+                    "params": {
+                        "line_break": "0d 0a",
+                        "terminators": ["00 00"],
+                        "min_run": 4
+                    }
+                },
+                "verified": true
+            }
+        ]
+    });
+
+    let fk_bytes = serde_json::to_vec(&fk_doc).unwrap();
+    let loaded = LoadedAssetMap::from_json(&fk_bytes).unwrap();
+    let asset_map = loaded.to_asset_map().unwrap();
+    let charmaps = Charmaps::load(&asset_map, |_| unreachable!()).unwrap();
+
+    // 1. Verify passes cleanly.
+    let report = loaded.verify(&charmaps, &rom).unwrap();
+    assert!(report.ok(), "{:?}", report.errors);
+
+    // 2. Round-trip back to formatkit v1 preserves ws.text.script-sjis.
+    let round_tripped = to_formatkit_v1(&asset_map, &rom).unwrap();
+    assert_eq!(
+        round_tripped.entries[0].format_id.as_deref(),
+        Some("ws.text.script-sjis")
+    );
+
+    // 3. Extract produces readable Japanese UTF-8 text with <0xXX> control tokens.
+    let extracted = extract(&asset_map, &charmaps, &rom).unwrap();
+    assert_eq!(extracted.failures, 0);
+    let txt_bytes = extracted
+        .files
+        .iter()
+        .find_map(|(name, f)| match (name == "script.dialogue.txt", f) {
+            (true, ws_assets::ExtractedFile::Bytes(b)) => Some(b.as_slice()),
+            _ => None,
+        })
+        .expect("script.dialogue.txt");
+    let txt = std::str::from_utf8(txt_bytes).unwrap();
+    assert_eq!(
+        txt,
+        "<0x02><0x10>ようこそ！\nぼうけんのはじまり<0x00><0x00>\n"
+    );
+
+    // 4. Unchanged replace reproduces exact bytes.
+    let unchanged_text = txt.strip_suffix('\n').unwrap().to_owned();
+    let same = replace(
+        &asset_map,
+        &charmaps,
+        &rom,
+        &Replacement {
+            id: "script.dialogue".into(),
+            input: ReplaceInput::Text(unchanged_text.clone()),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        &same.rom[script_off..script_off + script_blob.len()],
+        script_blob.as_slice()
+    );
+
+    // 5. Edited replace (same byte length) patches Japanese text while preserving opcodes.
+    let edited_text = unchanged_text.replace("ようこそ！", "ありがとう");
+    let edited = replace(
+        &asset_map,
+        &charmaps,
+        &rom,
+        &Replacement {
+            id: "script.dialogue".into(),
+            input: ReplaceInput::Text(edited_text),
+        },
+    )
+    .unwrap();
+    let mut expected_bytes = Vec::new();
+    expected_bytes.extend_from_slice(&[0x02, 0x10]);
+    expected_bytes.extend_from_slice(&encode_cp932("ありがとう").unwrap());
+    expected_bytes.extend_from_slice(&[0x0D, 0x0A]);
+    expected_bytes.extend_from_slice(&encode_cp932("ぼうけんのはじまり").unwrap());
+    expected_bytes.extend_from_slice(&[0x00, 0x00]);
+    assert_eq!(
+        &edited.rom[script_off..script_off + expected_bytes.len()],
+        expected_bytes.as_slice()
+    );
+
+    // 6. Garbage binary marked as ws.text.script-sjis MUST fail verify!
+    let bad_doc = serde_json::json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": 1,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "bad.garbage",
+                "offset": garbage_off,
+                "size": garbage.len(),
+                "sha256": sha256_hex(&garbage),
+                "status": "mapped",
+                "format_id": "ws.text.script-sjis",
+                "mapping": { "kind": "opaque", "opaque_class": "script" }
+            }
+        ]
+    });
+    let bad_loaded = LoadedAssetMap::from_json(&serde_json::to_vec(&bad_doc).unwrap()).unwrap();
+    let bad_map = bad_loaded.to_asset_map().unwrap();
+    let bad_cm = Charmaps::load(&bad_map, |_| unreachable!()).unwrap();
+    let bad_report = bad_loaded.verify(&bad_cm, &rom).unwrap();
+    assert!(!bad_report.ok(), "garbage binary must fail ws.text.script-sjis verify");
+}
