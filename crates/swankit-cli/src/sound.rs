@@ -13,7 +13,8 @@ use swankit::{
             sdk_driver::{field, SdkDriver, SdkLink, Target, VoiceTrigger},
         },
         preview::{
-            clamp_render_seconds, discover_rom_sound, render_rom_track_wav, DEFAULT_MAX_SECONDS,
+            clamp_render_seconds, discover_rom_sound, render_rom_track_wav,
+            render_rom_track_wav_with_options, RomSoundSession, DEFAULT_MAX_SECONDS,
         },
         render::{render_cycles, Action, CounterReload, CycleEvent},
         WaveBank,
@@ -33,7 +34,8 @@ const MAX_TICKS: u32 = 100_000;
 
 pub const HELP: &str =
     "swankit sound list --rom ROM [--json]
-swankit sound render --rom ROM --track N [--seconds F] --out-wav WAV [--force] [--json]
+swankit sound render --rom ROM --track N [--seconds F] [--fade-seconds F] [--channels 0,1,2,3] --out-wav WAV [--force] [--json]
+swankit sound render-all --rom ROM --out-dir DIR [--seconds 30] [--fade-seconds 2] [--channels 0,1,2,3] [--force] [--json]
 swankit sound sdk-discover --rom ROM [--out-json JSON] [--force] [--json]
 swankit sound sdk-render --rom ROM (--link LINK.json | --auto-link) --song N --ticks N --out-json JSON
   [--out-wav WAV] [--out-events FILE] [--reload-mode next-period|immediate]
@@ -42,9 +44,10 @@ swankit sound cell-render --rom ROM --link LINK.json --song N --ticks N --out-js
   [--out-wav WAV] [--out-events FILE] [--reload-mode next-period|immediate]
   [--force] [--json]
 Auto-detect linked WonderSwan sound drivers and list or render tracks to 24 kHz
-stereo WAV, or discover/simulate the SDK two-byte-cell or four-byte-cell sound
-driver with metadata and per-tick register events (.json or .tsv). Integers
-accept decimal or 0x hexadecimal.";
+stereo WAV (with DC-blocking filter, smooth fade-out, and per-channel mute/solo),
+or discover/simulate the SDK two-byte-cell or four-byte-cell sound driver with
+metadata and per-tick register events (.json or .tsv). Integers accept decimal
+or 0x hexadecimal.";
 
 #[derive(Debug, Deserialize)]
 struct CellLinkConfig {
@@ -98,11 +101,12 @@ struct TrackMetadata {
 
 pub fn run(a: Args, json_mode: bool) -> Result<()> {
     let action = a.positional.get(1).cloned().ok_or(
-        "sound requires a subcommand (list, render, sdk-discover, sdk-render, cell-render); see swankit sound --help",
+        "sound requires a subcommand (list, render, render-all, sdk-discover, sdk-render, cell-render); see swankit sound --help",
     )?;
     match action.as_str() {
         "list" => list(a, json_mode),
         "render" => render(a, json_mode),
+        "render-all" => render_all(a, json_mode),
         "sdk-discover" => sdk_discover(a, json_mode),
         "sdk-render" => sdk_render(a, json_mode),
         "cell-render" => cell_render(a, json_mode),
@@ -149,11 +153,82 @@ fn list(mut a: Args, json_mode: bool) -> Result<()> {
     Ok(())
 }
 
+fn parse_fade_seconds(raw: &str) -> Result<f32> {
+    let parsed: f32 = raw
+        .parse()
+        .map_err(|_| format!("invalid --fade-seconds value: {raw}"))?;
+    if !parsed.is_finite() || parsed < 0.0 {
+        return Err(format!("--fade-seconds must be a non-negative finite number: {raw}").into());
+    }
+    Ok(parsed)
+}
+
+fn parse_channels_mask(raw: &str) -> Result<u8> {
+    let mut mask = 0u8;
+    let mut count = 0usize;
+    for part in raw.split(',') {
+        let token = part.trim();
+        if token.is_empty() {
+            return Err(format!("invalid --channels list: {raw}").into());
+        }
+        let ch: u8 = token
+            .parse()
+            .map_err(|_| format!("invalid channel '{token}' in --channels (expected 0..=3)"))?;
+        if ch > 3 {
+            return Err(format!("channel {ch} out of range in --channels (expected 0..=3)").into());
+        }
+        mask |= 1 << ch;
+        count += 1;
+    }
+    if count == 0 {
+        return Err("empty --channels list; expected comma-separated channels in 0..=3".into());
+    }
+    Ok(mask)
+}
+
+fn wav_rendered_seconds(wav: &[u8]) -> f64 {
+    let data_bytes = wav.len().saturating_sub(44);
+    let secs = data_bytes as f64 / (4.0 * 24_000.0);
+    (secs * 1000.0).round() / 1000.0
+}
+
+fn sanitize_track_filename(index: usize, name: &str, kind: &str) -> String {
+    let mut slug = String::with_capacity(name.len());
+    let mut prev_underscore = false;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_underscore = false;
+        } else if !prev_underscore && !slug.is_empty() {
+            slug.push('_');
+            prev_underscore = true;
+        }
+    }
+    while slug.ends_with('_') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        let fallback: String = kind
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        slug = if fallback.is_empty() {
+            "track".to_owned()
+        } else {
+            fallback
+        };
+    }
+    format!("{:03}_{slug}.wav", index + 1)
+}
+
 fn render(mut a: Args, json_mode: bool) -> Result<()> {
     let rom_path = a.require("--rom")?;
     let track_raw = a.require("--track")?;
     let out_wav = a.require("--out-wav")?;
     let seconds_raw = a.value("--seconds");
+    let fade_raw = a.value("--fade-seconds");
+    let channels_raw = a.value("--channels");
     let force = a.flag("--force");
     a.finish(2)?;
 
@@ -171,6 +246,14 @@ fn render(mut a: Args, json_mode: bool) -> Result<()> {
         None => DEFAULT_MAX_SECONDS,
     };
     let seconds = clamp_render_seconds(requested_seconds);
+    let fade_opt = match fade_raw {
+        Some(ref raw) => Some(parse_fade_seconds(raw)?),
+        None => None,
+    };
+    let channel_mask = match channels_raw {
+        Some(ref raw) => parse_channels_mask(raw)?,
+        None => 0x0F,
+    };
 
     if !force && Path::new(&out_wav).exists() {
         return Err(format!(
@@ -180,8 +263,23 @@ fn render(mut a: Args, json_mode: bool) -> Result<()> {
     }
 
     let rom = io::read(&rom_path, MAX_FILE)?;
-    let wav_bytes = render_rom_track_wav(&rom, track, seconds)?;
+    let wav_bytes = match fade_opt {
+        Some(fade_seconds) => {
+            render_rom_track_wav_with_options(&rom, track, seconds, fade_seconds, channel_mask)?
+        }
+        None if channel_mask != 0x0F => {
+            let default_fade = if seconds >= 10.0 { 2.0 } else { 0.0 };
+            render_rom_track_wav_with_options(&rom, track, seconds, default_fade, channel_mask)?
+        }
+        None => render_rom_track_wav(&rom, track, seconds)?,
+    };
     io::write(&out_wav, &wav_bytes, force)?;
+    let rendered_seconds = wav_rendered_seconds(&wav_bytes);
+    let reported_fade = fade_opt.unwrap_or(if seconds >= 10.0 && rendered_seconds >= f64::from(seconds) - 0.5 {
+        2.0
+    } else {
+        0.0
+    });
 
     if json_mode {
         println!(
@@ -190,15 +288,160 @@ fn render(mut a: Args, json_mode: bool) -> Result<()> {
                 "ok": true,
                 "track": track,
                 "seconds": seconds,
+                "rendered_seconds": rendered_seconds,
+                "fade_seconds": reported_fade,
+                "channel_mask": channel_mask,
                 "out_wav": out_wav,
                 "bytes": wav_bytes.len(),
             }))?
         );
     } else {
         println!(
-            "Rendered track {track} ({seconds:.1}s, {} bytes) -> {out_wav}",
+            "Rendered track {track} ({rendered_seconds:.2}s, {} bytes) -> {out_wav}",
             wav_bytes.len()
         );
+    }
+    Ok(())
+}
+
+fn render_all(mut a: Args, json_mode: bool) -> Result<()> {
+    let rom_path = a.require("--rom")?;
+    let out_dir = a.require("--out-dir")?;
+    let seconds_raw = a.value("--seconds");
+    let fade_raw = a.value("--fade-seconds");
+    let channels_raw = a.value("--channels");
+    let force = a.flag("--force");
+    a.finish(2)?;
+
+    let requested_seconds = match seconds_raw {
+        Some(raw) => {
+            let parsed: f32 = raw
+                .parse()
+                .map_err(|_| format!("invalid --seconds value: {raw}"))?;
+            if !parsed.is_finite() || parsed <= 0.0 {
+                return Err(format!("--seconds must be a positive finite number: {raw}").into());
+            }
+            parsed
+        }
+        None => DEFAULT_MAX_SECONDS,
+    };
+    let seconds = clamp_render_seconds(requested_seconds);
+    let fade_opt = match fade_raw {
+        Some(ref raw) => Some(parse_fade_seconds(raw)?),
+        None => None,
+    };
+    let channel_mask = match channels_raw {
+        Some(ref raw) => parse_channels_mask(raw)?,
+        None => 0x0F,
+    };
+
+    let rom = io::read(&rom_path, MAX_FILE)?;
+    let session = RomSoundSession::open(&rom)?;
+    let discovery = session.discovery();
+
+    let out_dir_path = Path::new(&out_dir);
+    let planned: Vec<(usize, String, String, String, std::path::PathBuf)> = discovery
+        .tracks
+        .iter()
+        .map(|t| {
+            let file_name = sanitize_track_filename(t.index, &t.name, &t.kind);
+            let full_path = out_dir_path.join(&file_name);
+            (t.index, t.name.clone(), t.kind.clone(), file_name, full_path)
+        })
+        .collect();
+
+    if !force {
+        for (_, _, _, _, path) in &planned {
+            if path.exists() {
+                return Err(format!(
+                    "write {}: output already exists; use --force to replace an existing output",
+                    path.display()
+                )
+                .into());
+            }
+        }
+    }
+
+    std::fs::create_dir_all(out_dir_path)?;
+
+    let mut rendered_entries = Vec::with_capacity(planned.len());
+    let mut errors = Vec::new();
+
+    for (index, name, kind, file_name, full_path) in &planned {
+        let wav_result = match fade_opt {
+            Some(fade_seconds) => session.render_track_wav_with_options(
+                &rom,
+                *index,
+                seconds,
+                fade_seconds,
+                channel_mask,
+            ),
+            None if channel_mask != 0x0F => {
+                let default_fade = if seconds >= 10.0 { 2.0 } else { 0.0 };
+                session.render_track_wav_with_options(
+                    &rom,
+                    *index,
+                    seconds,
+                    default_fade,
+                    channel_mask,
+                )
+            }
+            None => session.render_track_wav(&rom, *index, seconds),
+        };
+
+        match wav_result {
+            Ok(wav_bytes) => {
+                let path_str = full_path.to_string_lossy().into_owned();
+                io::write(&path_str, &wav_bytes, force)?;
+                let rendered_seconds = wav_rendered_seconds(&wav_bytes);
+                rendered_entries.push(json!({
+                    "index": index,
+                    "name": name,
+                    "kind": kind,
+                    "file": file_name,
+                    "path": path_str,
+                    "bytes": wav_bytes.len(),
+                    "rendered_seconds": rendered_seconds,
+                }));
+            }
+            Err(err) => {
+                errors.push(json!({
+                    "index": index,
+                    "name": name,
+                    "error": err.to_string(),
+                }));
+            }
+        }
+    }
+
+    let summary = json!({
+        "ok": errors.is_empty(),
+        "driver": discovery.driver,
+        "driver_label": discovery.driver_label,
+        "out_dir": out_dir,
+        "total_tracks": planned.len(),
+        "rendered": rendered_entries.len(),
+        "failed": errors.len(),
+        "seconds": seconds,
+        "fade_seconds": fade_opt.unwrap_or(2.0),
+        "channel_mask": channel_mask,
+        "tracks": rendered_entries,
+        "errors": errors,
+    });
+
+    if json_mode {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+    } else {
+        println!(
+            "Rendered {}/{} track(s) ({}, {}) -> {out_dir}",
+            summary["rendered"],
+            summary["total_tracks"],
+            discovery.driver,
+            discovery.driver_label
+        );
+        if !errors.is_empty() {
+            println!("Failed: {} track(s)", errors.len());
+        }
     }
     Ok(())
 }

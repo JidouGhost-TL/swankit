@@ -278,6 +278,22 @@ and a positive `sample_rate`; samples become signed 16-bit values using
 `(n - 128) * 256`. The rate is supplied by the caller, not detected from bytes.
 These operations export JSON; Python's `Pcm.s16le()` supplies raw PCM bytes.
 
+### Auto-detected ROM sound listing and WAV rendering (33 drivers)
+
+```sh
+swankit sound list --rom cartridge.ws --json
+swankit sound render --rom cartridge.ws --track 0 --seconds 30 \
+  --fade-seconds 2 --channels 0,1,2,3 --out-wav track0.wav --json
+swankit sound render-all --rom cartridge.ws --out-dir soundtrack \
+  --seconds 30 --fade-seconds 2 --json
+```
+
+`sound list` probes the ROM across all 33 built-in WonderSwan sound drivers (covering PSG wavetables, LFSR noise, Channel 2 voice/DMA, and DPCM/PCM streamers) and reports the detected driver ID, label, segment offset, and discovered BGM/SFX tracks.
+
+`sound render` synthesizes a single discovered track (`--track N`) to 24 kHz 16-bit stereo PCM WAV (`--out-wav WAV`), clamping `--seconds` to `1.0..=180.0` (default `30.0`). Preview renders apply a first-order DC-blocking high-pass filter (`R = 0.996`) per stereo channel to remove the WonderSwan PSG's unipolar positive DC bias, and automatically apply a `2.0s` smooth fade-out when a long preview (`>= 10s`) reaches `--seconds`. Use `--fade-seconds F` (`0` to disable) to set an explicit fade-out tail, and `--channels 0,1,2,3` to mute or solo individual hardware PSG channels (0 = Ch1, 1 = Ch2 / Voice DMA, 2 = Ch3 / Sweep, 3 = Ch4 / LFSR Noise). In `--json` mode, output includes both the requested `seconds` cap and the actual `rendered_seconds` derived from the WAV frame count.
+
+`sound render-all` detects the ROM's sound driver once and batch-renders every discovered track into `--out-dir DIR` as cleanly named `.wav` files (`001_bgm_01.wav`, etc.), accepting `--seconds`, `--fade-seconds`, `--channels`, `--force`, and `--json` for structured batch summary output. Existing files in `--out-dir` are never overwritten unless `--force` is passed.
+
 ### SDK and cell sound driver simulation and rendering
 
 ```sh
