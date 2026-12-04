@@ -93,6 +93,14 @@ fn puzzle_bobble_cart_eeprom_decode_and_repair() {
     f.fix(&mut img, "save.eeprom").unwrap();
     assert_eq!(f.decode(&img, "save.eeprom").unwrap()["valid"], true);
     assert_eq!(img[0x7b], 1);
+
+    // Must not hijack a Bandai SDK internal EEPROM (e.g. Trump_Collection) with LRU header.
+    let mut trump = [0u8; 128];
+    trump[0..7].copy_from_slice(&[0, 1, 2, 3, 4, 5, 6]);
+    trump[12..14].copy_from_slice(&0x0017u16.to_le_bytes());
+    trump[14] = 1;
+    trump[17] = 100;
+    assert_eq!(f.decode(&trump, "trump.ieep").unwrap()["valid"], false);
 }
 
 #[test]

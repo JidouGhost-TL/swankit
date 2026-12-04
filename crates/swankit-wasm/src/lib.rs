@@ -62,6 +62,14 @@ pub struct ReplaceDiffOutput {
     pub ips_patch: Vec<u8>,
 }
 
+/// Internal typed-replacement output converted to a JS object at the WASM boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplaceWithKindOutput {
+    pub patched_rom: Vec<u8>,
+    pub ips_patch: Vec<u8>,
+    pub updated_map_json: String,
+}
+
 #[derive(Debug, Serialize)]
 struct RomIdentityJson {
     sha256: String,
@@ -479,6 +487,59 @@ pub fn replace_asset_and_diff_impl(
     })
 }
 
+/// Pure-Rust core implementation of [`replace_asset_with_kind`].
+pub fn replace_asset_with_kind_impl(
+    rom: &[u8],
+    map_json: &str,
+    entry_id: &str,
+    input_kind: &str,
+    new_bytes: &[u8],
+) -> Result<ReplaceWithKindOutput, String> {
+    let bundle = load_map_and_charmaps(map_json)?;
+    let asset_map = &bundle.asset_map;
+    let charmaps = &bundle.charmaps;
+    let input = match input_kind {
+        "bytes" => ReplaceInput::Bytes(new_bytes.to_vec()),
+        "text" => {
+            let text = std::str::from_utf8(new_bytes)
+                .map_err(|e| format!("replacement text is not valid UTF-8: {e}"))?;
+            ReplaceInput::Text(text.to_owned())
+        }
+        "png" => {
+            let max_pixels = (MAX_WASM_IMAGE_BYTES / 4) as u64;
+            let img = formatkit_codec::decode_png_rgba(new_bytes, max_pixels)
+                .map_err(|e| format!("replacement PNG could not be decoded: {e}"))?;
+            ReplaceInput::Image(img)
+        }
+        other => {
+            return Err(format!(
+                "unsupported input_kind {other:?}; expected \"bytes\", \"text\", or \"png\""
+            ));
+        }
+    };
+    let replacement = Replacement {
+        id: entry_id.to_owned(),
+        input,
+    };
+    let outcome = replace(asset_map, charmaps, rom, &replacement).map_err(|e| e.to_string())?;
+    let ips_patch = ws_patch::create(rom, &outcome.rom).map_err(|e| e.to_string())?;
+    let updated_map_json = match &bundle.loaded {
+        LoadedAssetMap::FormatkitV1(_) => {
+            let fk = ws_assets::to_formatkit_v1(&outcome.map, &outcome.rom)
+                .map_err(|e| e.to_string())?;
+            serde_json::to_string(&fk).map_err(|e| e.to_string())?
+        }
+        LoadedAssetMap::SwankitV1(_) => {
+            serde_json::to_string(&outcome.map).map_err(|e| e.to_string())?
+        }
+    };
+    Ok(ReplaceWithKindOutput {
+        patched_rom: outcome.rom,
+        ips_patch,
+        updated_map_json,
+    })
+}
+
 /// Pure-Rust core implementation of [`apply_ips`].
 pub fn apply_ips_impl(rom: &[u8], ips: &[u8]) -> Result<Vec<u8>, String> {
     let patch = Patch::parse(ips).map_err(|e| e.to_string())?;
@@ -771,8 +832,12 @@ pub fn edit_save_impl(save: &[u8], title_id: &str, edits_json: &str) -> Result<V
     }
 
     let ctx = DecodeContext::default();
-    fmt.fix_with_context(&mut out, "save.bin", &ctx)
-        .map_err(|e| e.to_string())?;
+    if let Err(err) = fmt.fix_with_context(&mut out, "save.bin", &ctx) {
+        let msg = err.to_string();
+        if !msg.contains("no checksum to repair") && !msg.contains("refuse_repair") {
+            return Err(msg);
+        }
+    }
     Ok(out)
 }
 
@@ -876,6 +941,38 @@ pub fn replace_asset_and_diff(
         &obj,
         "ips_patch",
         &Uint8Array::from(out.ips_patch.as_slice()).into(),
+    )?;
+    Ok(obj.into())
+}
+
+/// Replace a mapped asset with typed input (`"bytes"`, `"text"`, or `"png"`),
+/// encoding tiles/text and recompressing as needed, updating the ROM footer
+/// checksum, and returning `{ patched_rom, ips_patch, updated_map_json }`.
+#[wasm_bindgen]
+pub fn replace_asset_with_kind(
+    rom: &[u8],
+    map_json: &str,
+    entry_id: &str,
+    input_kind: &str,
+    new_bytes: &[u8],
+) -> Result<JsValue, JsValue> {
+    let out = replace_asset_with_kind_impl(rom, map_json, entry_id, input_kind, new_bytes)
+        .map_err(|e| JsValue::from_str(&e))?;
+    let obj = Object::new();
+    set_prop(
+        &obj,
+        "patched_rom",
+        &Uint8Array::from(out.patched_rom.as_slice()).into(),
+    )?;
+    set_prop(
+        &obj,
+        "ips_patch",
+        &Uint8Array::from(out.ips_patch.as_slice()).into(),
+    )?;
+    set_prop(
+        &obj,
+        "updated_map_json",
+        &JsValue::from_str(&out.updated_map_json),
     )?;
     Ok(obj.into())
 }
@@ -2672,5 +2769,177 @@ mod tests {
                 text: "<0x01><0x05>あいう\nえお<0x00>".to_owned()
             }
         );
+    }
+
+    #[test]
+    fn replace_asset_with_kind_encodes_png_text_and_chains_updated_map_json() {
+        let mut rom = synthetic_rom();
+
+        // 1. Tiles asset (2bpp planar, 2 tiles = 32 bytes at 0x0400)
+        let tiles_off = 0x0400usize;
+        let orig_tiles = [0x00u8; 32];
+        rom[tiles_off..tiles_off + 32].copy_from_slice(&orig_tiles);
+
+        // 2. script-sjis text asset at 0x0600
+        let mut script = Vec::new();
+        script.extend_from_slice(&[0x01, 0x05]);
+        script.extend_from_slice(&[0x82, 0xA0, 0x82, 0xA2, 0x82, 0xA4, 0x82, 0xA6]); // あいうえ
+        script.push(0x00);
+        let script_off = 0x0600usize;
+        rom[script_off..script_off + script.len()].copy_from_slice(&script);
+
+        let _ = ws_assets::fix_checksum(&mut rom).expect("checksum");
+
+        let map_json = serde_json::json!({
+            "schema": "formatkit.asset-map.v1",
+            "schema_version": 1,
+            "kit": "swankit",
+            "media": {
+                "kind": "flat-rom",
+                "fingerprint": { "rom_sha256": ws_assets::sha256_hex(&rom) },
+                "total_bytes": rom.len()
+            },
+            "entries": [
+                {
+                    "id": "tiles.two",
+                    "offset": tiles_off,
+                    "size": 32,
+                    "status": "mapped",
+                    "format_id": "ws.gfx.tiles.2bpp-planar",
+                    "mapping": {
+                        "kind": "raw-image",
+                        "inner_format": "tiles",
+                        "params": { "bpp": 2, "layout": "planar" }
+                    }
+                },
+                {
+                    "id": "script.dialogue",
+                    "offset": script_off,
+                    "size": script.len(),
+                    "status": "mapped",
+                    "format_id": "ws.text.script-sjis",
+                    "mapping": {
+                        "kind": "opaque",
+                        "opaque_class": "script",
+                        "params": {
+                            "terminators": [[0]]
+                        }
+                    }
+                }
+            ]
+        })
+        .to_string();
+
+        // Build a real 128x8 PNG (matching ws-assets' default 16-column extracted sheet)
+        // where tile 0 is solid black (index 3), tile 1 is solid white (index 0), and
+        // unused sheet padding columns 2..16 remain transparent.
+        let mut rgba = vec![0u8; 128 * 8 * 4];
+        for y in 0..8usize {
+            for x in 0..8usize {
+                let p0 = (y * 128 + x) * 4;
+                rgba[p0] = 0;
+                rgba[p0 + 1] = 0;
+                rgba[p0 + 2] = 0;
+                rgba[p0 + 3] = 255;
+
+                let p1 = (y * 128 + 8 + x) * 4;
+                rgba[p1] = 255;
+                rgba[p1 + 1] = 255;
+                rgba[p1 + 2] = 255;
+                rgba[p1 + 3] = 255;
+            }
+        }
+        let img = Image {
+            width: 128,
+            height: 8,
+            rgba,
+        };
+        let png_bytes = encode_rgba_png(&img).expect("encode test png");
+        assert_eq!(&png_bytes[0..4], b"\x89PNG");
+
+        // Step 1: Replace tiles via input_kind = "png"
+        let step1 = replace_asset_with_kind_impl(&rom, &map_json, "tiles.two", "png", &png_bytes)
+            .expect("png replace");
+        // Must NOT write raw PNG header bytes into the ROM
+        assert_ne!(&step1.patched_rom[tiles_off..tiles_off + 4], b"\x89PNG");
+        // Tile 0 should be all index 3 (both planes 0xFF), tile 1 all index 0 (0x00)
+        assert!(step1.patched_rom[tiles_off..tiles_off + 16]
+            .iter()
+            .all(|&b| b == 0xFF));
+        assert!(step1.patched_rom[tiles_off + 16..tiles_off + 32]
+            .iter()
+            .all(|&b| b == 0x00));
+        assert_eq!(
+            apply_ips_impl(&rom, &step1.ips_patch).expect("apply step1 ips"),
+            step1.patched_rom
+        );
+
+        // Verify updated_map_json is valid formatkit.asset-map.v1 JSON
+        let updated_v1: Value =
+            serde_json::from_str(&step1.updated_map_json).expect("valid updated map json");
+        assert_eq!(updated_v1["schema"], "formatkit.asset-map.v1");
+
+        // Step 2: Chain (step1.patched_rom, step1.updated_map_json) into a second
+        // replace_asset_with_kind call with input_kind = "text" (Japanese Shift-JIS + <0x01> opcodes)
+        let new_script_utf8 = "<0x01><0x05>ここには<0x00>";
+        let step2 = replace_asset_with_kind_impl(
+            &step1.patched_rom,
+            &step1.updated_map_json,
+            "script.dialogue",
+            "text",
+            new_script_utf8.as_bytes(),
+        )
+        .expect("chained text replace");
+
+        // Must NOT write raw UTF-8 bytes of "ここには"
+        let written = &step2.patched_rom[script_off..script_off + script.len()];
+        assert_ne!(written, new_script_utf8.as_bytes());
+        // Expected CP932 bytes: 01 05 + こ(82 B1) こ(82 B1) に(82 C9) は(82 CD) + 00
+        assert_eq!(
+            written,
+            &[0x01, 0x05, 0x82, 0xB1, 0x82, 0xB1, 0x82, 0xC9, 0x82, 0xCD, 0x00]
+        );
+        // Previewing the chained ROM + map decodes back cleanly
+        let preview = preview_asset_impl(
+            &step2.patched_rom,
+            &step2.updated_map_json,
+            "script.dialogue",
+            None,
+            None,
+            None,
+        )
+        .expect("preview after chained text replace");
+        assert_eq!(
+            preview,
+            PreviewOutput::Text {
+                text: "<0x01><0x05>ここには<0x00>".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn edit_save_succeeds_on_checksumless_definitions() {
+        // Buffers_Evolution_Japan (2048 B EEPROM, entry.fix = refuse_repair / no checksum)
+        let mut be = vec![0u8; 2048];
+        be[0] = 0x01; // course_clear_mask_lo
+        let edited_be = edit_save_impl(
+            &be,
+            "Buffers_Evolution_Japan",
+            r#"[{"name":"course_clear_mask_lo","value":7}]"#,
+        )
+        .expect("edit Buffers_Evolution_Japan without checksum");
+        assert_eq!(u16::from_le_bytes([edited_be[0], edited_be[1]]), 7);
+
+        // GunPey_Japan (2048 B EEPROM, entry.fix = refuse_repair / no checksum)
+        let mut gp = vec![0u8; 2048];
+        gp[0] = 0x01;
+        gp[1] = 0x51;
+        let edited_gp = edit_save_impl(
+            &gp,
+            "GunPey_Japan",
+            r#"[{"name":"puzzle_best_no","value":12}]"#,
+        )
+        .expect("edit GunPey_Japan without checksum");
+        assert_eq!(edited_gp[18], 12);
     }
 }

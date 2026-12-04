@@ -203,13 +203,21 @@ fn is_genuine_dialogue_run(chars: &[char]) -> bool {
         return false;
     }
     if chars.len() >= 6 {
-        let mut max_freq = 0usize;
+        // 2-pass O(N) Boyer-Moore majority vote: any character appearing in > 85%
+        // of positions is strictly a > 50% majority and must be the vote winner.
+        let mut candidate = '\0';
+        let mut votes = 0usize;
         for &c in chars {
-            let freq = chars.iter().filter(|&&x| x == c).count();
-            if freq > max_freq {
-                max_freq = freq;
+            if votes == 0 {
+                candidate = c;
+                votes = 1;
+            } else if c == candidate {
+                votes += 1;
+            } else {
+                votes -= 1;
             }
         }
+        let max_freq = chars.iter().filter(|&&x| x == candidate).count();
         if max_freq * 100 > chars.len() * 85 {
             return false;
         }
@@ -394,7 +402,12 @@ pub fn encode_script_sjis(text: &str, params: &ScriptSjisParams<'_>) -> Result<V
     while i < text.len() {
         let rest = &text[i..];
         let first = rest.as_bytes()[0];
-        if first == b'\n' {
+        if rest.starts_with("\r\n") {
+            if let Some(lb) = params.line_break {
+                out.extend_from_slice(lb);
+            }
+            i += 2;
+        } else if first == b'\n' {
             if let Some(lb) = params.line_break {
                 out.extend_from_slice(lb);
             }
@@ -516,5 +529,54 @@ mod tests {
             random_blob.push((state >> 24) as u8);
         }
         assert!(decode_script_sjis(&random_blob, &params).is_err());
+    }
+
+    #[test]
+    fn linear_time_majority_check_on_64k_alternating_input() {
+        let input = "AB".repeat(32_768);
+        assert_eq!(input.len(), 65_536);
+        let chars: Vec<char> = input.chars().collect();
+        let start = std::time::Instant::now();
+        assert!(!is_genuine_dialogue_run(&chars));
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_millis(50),
+            "is_genuine_dialogue_run took {elapsed:?} on 65,536-byte input"
+        );
+
+        let params = ScriptSjisParams::default();
+        let start_dec = std::time::Instant::now();
+        assert!(decode_script_sjis(input.as_bytes(), &params).is_err());
+        let elapsed_dec = start_dec.elapsed();
+        assert!(
+            elapsed_dec < std::time::Duration::from_millis(250),
+            "decode_script_sjis took {elapsed_dec:?} on 65,536-byte input"
+        );
+    }
+
+    #[test]
+    fn encode_normalizes_crlf_line_endings() {
+        let params_with_lb = ScriptSjisParams {
+            line_break: Some(&[0x0D, 0x0A]),
+            terminators: None,
+            min_run: 4,
+        };
+        let crlf_text = "<0x01>こんにちは\r\n世界！<0x00>";
+        let lf_text = "<0x01>こんにちは\n世界！<0x00>";
+        assert_eq!(
+            encode_script_sjis(crlf_text, &params_with_lb).expect("crlf with lb"),
+            encode_script_sjis(lf_text, &params_with_lb).expect("lf with lb")
+        );
+
+        let params_default = ScriptSjisParams::default();
+        let crlf_visual = "アイテム<0x00>\r\nせつめい<0x00>";
+        let lf_visual = "アイテム<0x00>\nせつめい<0x00>";
+        assert_eq!(
+            encode_script_sjis(crlf_visual, &params_default).expect("crlf visual"),
+            encode_script_sjis(lf_visual, &params_default).expect("lf visual")
+        );
+
+        // Bare CR without LF is still rejected.
+        assert!(encode_script_sjis("こんにちは\r世界", &params_with_lb).is_err());
     }
 }

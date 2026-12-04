@@ -350,3 +350,38 @@ fn sram_32k_action_rpg_fighter_batch_round_trips_and_rejects_blank() {
             .is_some());
     }
 }
+
+#[test]
+fn no_bundled_definition_accepts_blank_zero_or_ff_images() {
+    let ctx = ws_saves::DecodeContext::default();
+    let summaries = ws_saves::format_summaries();
+    assert!(
+        summaries.len() >= 193,
+        "expected at least 193 bundled definitions, found {}",
+        summaries.len()
+    );
+    let mut offenders = Vec::new();
+    for summary in summaries {
+        let format = ws_saves::format(summary.id).expect(summary.id);
+        let mut sizes: Vec<usize> = summary
+            .media
+            .iter()
+            .flat_map(|m| m.sizes.iter().map(|&s| s as usize))
+            .collect();
+        sizes.sort_unstable();
+        sizes.dedup();
+        for size in sizes {
+            for (label, fill) in [("0x00", 0x00u8), ("0xFF", 0xFFu8)] {
+                let blank = vec![fill; size];
+                if let Ok(Some(ev)) = format.recognize_with_context(&blank, "blank.sav", &ctx) {
+                    offenders.push(format!("{} ({size} B, {label}): {ev:?}", summary.id));
+                }
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "bundled save definitions accepted blank images:\n{}",
+        offenders.join("\n")
+    );
+}

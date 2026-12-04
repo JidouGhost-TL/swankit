@@ -124,6 +124,12 @@ fn gunpey_and_tare_panda_validate_magic_digits_and_unlocks() {
     assert_eq!(td["extra_mode_unlock"], 3);
     assert_eq!(td["history_index"], 1);
     assert_eq!(td["history"][0]["flag"], 2);
+    // GunPey must not hijack a Tare_Panda save image.
+    assert_eq!(gp.decode(&timg, "tare.eep").unwrap()["valid"], false);
+    assert!(gp
+        .recognize_with_context(&timg, "tare.eep", &DecodeContext::default())
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -147,6 +153,16 @@ fn nice_on_slot_commit_flag_recognition() {
         .recognize_with_context(&img, "niceon.eep", &DecodeContext::default())
         .unwrap()
         .is_some());
+
+    // Stray 0x01 at slot boundary with non-zero/non-FF tail must not match Nice_On.
+    let mut other = [0u8; 2048];
+    other[40] = 1;
+    other[1000] = 0x42;
+    assert_eq!(f.decode(&other, "other.eep").unwrap()["valid"], false);
+    assert!(f
+        .recognize_with_context(&other, "other.eep", &DecodeContext::default())
+        .unwrap()
+        .is_none());
 }
 
 #[test]
