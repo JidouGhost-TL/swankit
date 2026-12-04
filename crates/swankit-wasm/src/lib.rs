@@ -24,7 +24,9 @@ use ws_assets::{
 use ws_patch::{ApplyOptions, Patch};
 use ws_rom::{publisher_name, Orientation, RomFacts};
 use ws_saves::{DecodeContext, Format as SaveFormat};
-use ws_sound::preview::{discover_rom_sound, render_rom_track_wav};
+use ws_sound::preview::{
+    discover_rom_sound, render_rom_track_wav, render_rom_track_wav_with_options,
+};
 
 const DEFAULT_PCM_SAMPLE_RATE: u32 = 12_000;
 /// Maximum RGBA image buffer allowed in WASM preview/composite rendering (16 MiB).
@@ -1161,6 +1163,52 @@ pub fn render_sound_track_wav(
     max_seconds: f32,
 ) -> Result<Vec<u8>, JsValue> {
     render_sound_track_wav_impl(rom, track_index, max_seconds).map_err(|e| JsValue::from_str(&e))
+}
+
+/// Pure-Rust core implementation of [`render_sound_track_wav_with_options`].
+pub fn render_sound_track_wav_with_options_impl(
+    rom: &[u8],
+    track_index: usize,
+    max_seconds: f32,
+    fade_out_seconds: f32,
+    channel_mask: u8,
+) -> Result<Vec<u8>, String> {
+    if rom.len() > MAX_WASM_ROM_BYTES {
+        return Err(format!(
+            "ROM size {} exceeds maximum {} bytes",
+            rom.len(),
+            MAX_WASM_ROM_BYTES
+        ));
+    }
+    render_rom_track_wav_with_options(
+        rom,
+        track_index,
+        max_seconds,
+        fade_out_seconds,
+        channel_mask,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Synthesize a discovered sound track from `rom` with explicit fade-out
+/// duration (in seconds, `0.0` = no fade) and 4-bit PSG channel enable mask
+/// (`bit 0..=3` = Ch1..=Ch4, `0x0F` = all 4 channels enabled).
+#[wasm_bindgen]
+pub fn render_sound_track_wav_with_options(
+    rom: &[u8],
+    track_index: usize,
+    max_seconds: f32,
+    fade_out_seconds: f32,
+    channel_mask: u8,
+) -> Result<Vec<u8>, JsValue> {
+    render_sound_track_wav_with_options_impl(
+        rom,
+        track_index,
+        max_seconds,
+        fade_out_seconds,
+        channel_mask,
+    )
+    .map_err(|e| JsValue::from_str(&e))
 }
 
 // ---------------------------------------------------------------------------
@@ -2823,6 +2871,19 @@ mod tests {
         assert!(wav.len() > 44);
         assert_eq!(&wav[0..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
+
+        let wav_faded = render_sound_track_wav_with_options_impl(&rom, 0, 2.0, 0.25, 0x0F)
+            .expect("far-psg WAV render with fade");
+        assert!(wav_faded.len() > 44);
+        let samples_faded: Vec<i16> = wav_faded[44..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        assert_eq!(&samples_faded[samples_faded.len() - 2..], &[0, 0]);
+
+        let wav_muted = render_sound_track_wav_with_options_impl(&rom, 0, 1.0, 0.0, 0x00)
+            .expect("far-psg muted WAV render");
+        assert!(wav_muted[44..].iter().all(|&b| b == 0));
     }
 
     #[test]

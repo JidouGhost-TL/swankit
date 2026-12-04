@@ -17,7 +17,7 @@ use crate::drivers::{
         discover_banked_seq_psg, render_banked_seq_psg_track_wav, BankedSeqPsgDiscovery,
     },
     cmd_psg::{discover_cmd_psg, render_cmd_psg_track_wav, CmdPsgDiscovery},
-    common::{render_events_to_wav, vblank_max_ticks},
+    common::{render_events_to_wav, vblank_max_ticks, with_render_context, RenderContext},
     compact_psg::{discover_compact_psg, render_compact_psg_track_wav, CompactPsgDiscovery},
     compact_v2_psg::{discover_compact_v2_psg, render_compact_v2_psg_track_wav, CompactV2Discovery},
     dma_psg::{discover_dma_psg, render_dma_psg_track_wav, DmaPsgDiscovery},
@@ -53,7 +53,7 @@ use crate::drivers::{
     voice_psg::{discover_voice_psg, render_voice_psg_track_wav, VoicePsgDiscovery},
     wave_stream_pcm::{discover_wave_stream_pcm, render_wave_stream_track_wav, WaveStreamDiscovery},
 };
-use crate::render::{Action, CycleEvent};
+use crate::render::{Action, CycleEvent, RenderOptions};
 use crate::WaveBank;
 use formatkit_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -772,253 +772,325 @@ fn detect_driver(rom: &[u8]) -> Result<DetectedDriver> {
 /// Auto-detect a supported WonderSwan sound driver in `rom` and enumerate its
 /// playable tracks.
 pub fn discover_rom_sound(rom: &[u8]) -> Result<SoundDiscovery> {
-    match detect_driver(rom)? {
-        DetectedDriver::Soundil(disc) => Ok(SoundDiscovery {
+    let driver = detect_driver(rom)?;
+    Ok(discovery_for_driver(rom, &driver))
+}
+
+fn discovery_for_driver(rom: &[u8], driver: &DetectedDriver) -> SoundDiscovery {
+    match driver {
+        DetectedDriver::Soundil(disc) => SoundDiscovery {
             driver: "ws.sound.soundil".to_owned(),
             driver_label: "SoundIL FRMD/FRSI PSG (4-ch)".to_owned(),
             segment_file_offset: disc.frsi_offset,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::MusicChunk(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::MusicChunk(disc) => SoundDiscovery {
             driver: "ws.sound.music-chunk".to_owned(),
             driver_label: "Chunk-header 4-channel PSG (MUSIC chunks)".to_owned(),
             segment_file_offset: disc.pitch_table_offset,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
+        },
         DetectedDriver::Sdk(disc) => {
             let tracks = if let Some(dir) = &disc.bank_directory {
-                scan_sdk_banked_tracks(rom, &disc, dir)
+                scan_sdk_banked_tracks(rom, disc, dir)
                     .into_iter()
                     .map(|(t, _)| t)
                     .collect()
             } else if let Some(dir_off) = disc.song_directory {
-                scan_sdk_song_directory(rom, &disc, dir_off)
+                scan_sdk_song_directory(rom, disc, dir_off)
                     .into_iter()
                     .map(|(t, _)| t)
                     .collect()
             } else {
-                scan_sdk_tracks(rom, &disc)
+                scan_sdk_tracks(rom, disc)
             };
-            Ok(SoundDiscovery {
+            SoundDiscovery {
                 driver: "ws.sound.sdk".to_owned(),
-                driver_label: driver_label(&disc).to_owned(),
+                driver_label: driver_label(disc).to_owned(),
                 segment_file_offset: disc.segment_file_offset,
                 data_segment: disc.data_segment,
                 tracks,
-            })
+            }
         }
-        DetectedDriver::FarPsg(disc) => Ok(SoundDiscovery {
+        DetectedDriver::FarPsg(disc) => SoundDiscovery {
             driver: "ws.sound.far-psg".to_owned(),
             driver_label: "Far-pointer envelope PSG (3-ch BGM + 1-ch SFX)".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::TablePsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::TablePsg(disc) => SoundDiscovery {
             driver: "ws.sound.table-psg".to_owned(),
             driver_label: "Fixed-record ADSR table PSG (4-ch BGM/SFX)".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::CmdPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::CmdPsg(disc) => SoundDiscovery {
             driver: "ws.sound.cmd-psg".to_owned(),
             driver_label: "Command-table 4-channel PSG (6-slot VBlank)".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::CompactPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::CompactPsg(disc) => SoundDiscovery {
             driver: "ws.sound.compact-psg".to_owned(),
             driver_label: "Compact 4-channel PSG (3-ch wave + 1-ch noise)".to_owned(),
             segment_file_offset: disc.driver_seg_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::DmaPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::DmaPsg(disc) => SoundDiscovery {
             driver: "ws.sound.dma-psg".to_owned(),
             driver_label: "VLQ PSG+DMA (4-ch PSG + Ch2 DMA PCM)".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::CompactV2Psg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::CompactV2Psg(disc) => SoundDiscovery {
             driver: "ws.sound.compact-v2-psg".to_owned(),
             driver_label: "Compact Jump-Table PSG (4-ch BGM + 4-ch SFX)".to_owned(),
             segment_file_offset: disc.stream_base,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::FarTablePsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::FarTablePsg(disc) => SoundDiscovery {
             driver: "ws.sound.far-table-psg".to_owned(),
             driver_label: "Far-Table Compact PSG (4-ch BGM + 4-ch SFX)".to_owned(),
             segment_file_offset: disc.cs_base,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::VoicePsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::VoicePsg(disc) => SoundDiscovery {
             driver: "ws.sound.voice-psg".to_owned(),
             driver_label: "Multi-Segment Envelope PSG+Voice (4-ch BGM + 4-ch SFX)".to_owned(),
             segment_file_offset: disc.drv_file_offset,
             data_segment: disc.drv_seg,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::BankedSeqPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::BankedSeqPsg(disc) => SoundDiscovery {
             driver: "ws.sound.banked-seq-psg".to_owned(),
             driver_label: "Banked ROM0 PSG (4-ch BGM + 4-ch SFX)".to_owned(),
             segment_file_offset: disc.drv_base,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::ArcPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::ArcPsg(disc) => SoundDiscovery {
             driver: "ws.sound.arc-psg".to_owned(),
             driver_label: "VLQ Delta-Time PSG+PCM (4-ch BGM)".to_owned(),
             segment_file_offset: disc.drv_base,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::EarlyPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::EarlyPsg(disc) => SoundDiscovery {
             driver: "ws.sound.early-psg".to_owned(),
             driver_label: "Interleaved Channel-Mask PSG+Voice (4-ch)".to_owned(),
             segment_file_offset: disc.data_file_offset,
             data_segment: disc.data_seg,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::SunPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::SunPsg(disc) => SoundDiscovery {
             driver: "ws.sound.tri-psg".to_owned(),
             driver_label: "ADSR Byte-Stream PSG (4-ch BGM/SFX)".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::PcmDmaPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::PcmDmaPsg(disc) => SoundDiscovery {
             driver: "ws.sound.pcm-dma-psg".to_owned(),
             driver_label: "Banked Far-Pointer VLQ PSG+DMA (4-ch PSG + Ch2 DMA PCM)".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::ActionDmaPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::ActionDmaPsg(disc) => SoundDiscovery {
             driver: "ws.sound.action-dma-psg".to_owned(),
             driver_label: "4-Byte-Record PSG+DMA (3-ch wave + Ch4 noise)".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::DpcmStream(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::DpcmStream(disc) => SoundDiscovery {
             driver: "ws.sound.dpcm-stream".to_owned(),
             driver_label: "Banked 6-bit DPCM / RLE PCM Voice Streamer".to_owned(),
             segment_file_offset: disc.code_seg_offset,
             data_segment: disc.asset_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::Slot8EnvPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::Slot8EnvPsg(disc) => SoundDiscovery {
             driver: "ws.sound.slot8-env-psg".to_owned(),
             driver_label: "8-Slot Envelope/Vibrato/Sweep PSG".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::QuadRecordPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::QuadRecordPsg(disc) => SoundDiscovery {
             driver: "ws.sound.quad-record-psg".to_owned(),
             driver_label: "4-Channel Fixed-Record PSG + Ch2 Voice".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::Dual4Psg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::Dual4Psg(disc) => SoundDiscovery {
             driver: "ws.sound.dual4-psg".to_owned(),
             driver_label: "Dual 4-Channel Relative-Pointer PSG (4-BGM + 4-SFX)".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::Banked5BytePsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::Banked5BytePsg(disc) => SoundDiscovery {
             driver: "ws.sound.banked-5byte-psg".to_owned(),
             driver_label: "5-Byte-Table Multi-Envelope PSG (8-BGM + 8-SFX)".to_owned(),
             segment_file_offset: disc.driver_seg_offset,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::FarSlot8Psg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::FarSlot8Psg(disc) => SoundDiscovery {
             driver: "ws.sound.far-slot8-psg".to_owned(),
             driver_label: "Far-Pointer 8-Slot ADSR PSG (4-BGM + 4-SFX)".to_owned(),
             segment_file_offset: disc.driver_base,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::StreamPcm(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::StreamPcm(disc) => SoundDiscovery {
             driver: "ws.sound.stream-pcm".to_owned(),
             driver_label: "Banked 12 kHz Streaming PCM (Ch2 Voice)".to_owned(),
             segment_file_offset: disc.dir_file_offset,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::FlagPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::FlagPsg(disc) => SoundDiscovery {
             driver: "ws.sound.flag-psg".to_owned(),
             driver_label: "Flag-Driven Bytecode PSG (4-ch BGM + 4-ch SFX)".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::AdsrPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::AdsrPsg(disc) => SoundDiscovery {
             driver: "ws.sound.adsr-psg".to_owned(),
             driver_label: "ADSR Bytecode PSG (4-ch BGM + 4-ch SFX)".to_owned(),
             segment_file_offset: disc.data_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::WaveStreamPcm(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::WaveStreamPcm(disc) => SoundDiscovery {
             driver: "ws.sound.wave-stream-pcm".to_owned(),
             driver_label: "4-Bit Wave-RAM Streaming PCM (4-ch 12 kHz)".to_owned(),
             segment_file_offset: disc.driver_file_offset,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::NoteDmaPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::NoteDmaPsg(disc) => SoundDiscovery {
             driver: "ws.sound.note-dma-psg".to_owned(),
             driver_label: "HBlank Note-Pair PSG + Sound DMA PCM".to_owned(),
             segment_file_offset: disc.pitch_file_offset,
             data_segment: disc.pitch_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::Slot8Psg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::Slot8Psg(disc) => SoundDiscovery {
             driver: "ws.sound.slot8-psg".to_owned(),
             driver_label: "8-slot envelope PSG (4-ch BGM + 4-ch SFX)".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::PairPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::PairPsg(disc) => SoundDiscovery {
             driver: "ws.sound.pair-psg".to_owned(),
             driver_label: "2-byte-pair 4-channel envelope PSG".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::MidiPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::MidiPsg(disc) => SoundDiscovery {
             driver: "ws.sound.midi-psg".to_owned(),
             driver_label: "SMF MIDI 4-channel PSG".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::StreamPsg(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::StreamPsg(disc) => SoundDiscovery {
             driver: "ws.sound.stream-psg".to_owned(),
             driver_label: "Wavetable-stream 4-channel PSG + Ch2 PCM".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: disc.data_segment,
             tracks: disc.to_discovered_tracks(),
-        }),
-        DetectedDriver::PcmTable(disc) => Ok(SoundDiscovery {
+        },
+        DetectedDriver::PcmTable(disc) => SoundDiscovery {
             driver: "ws.sound.pcm-table".to_owned(),
             driver_label: "Banked Ch2 PCM sample table (12 kHz)".to_owned(),
             segment_file_offset: disc.segment_file_offset,
             data_segment: 0,
             tracks: disc.to_discovered_tracks(),
-        }),
+        },
+    }
+}
+
+/// Reusable sound-driver discovery session for batch rendering multiple tracks
+/// from the same ROM without re-scanning all 33 drivers per track.
+pub struct RomSoundSession {
+    driver: DetectedDriver,
+    discovery: SoundDiscovery,
+}
+
+impl RomSoundSession {
+    /// Detect the ROM's sound driver once and enumerate its playable tracks.
+    pub fn open(rom: &[u8]) -> Result<Self> {
+        let driver = detect_driver(rom)?;
+        let discovery = discovery_for_driver(rom, &driver);
+        Ok(Self { driver, discovery })
+    }
+
+    /// Borrow the discovered driver metadata and track list.
+    pub fn discovery(&self) -> &SoundDiscovery {
+        &self.discovery
+    }
+
+    /// Synthesize a single track using default listening options (DC blocking
+    /// enabled, all 4 channels active, automatic 2.0s fade-out on long tracks
+    /// `>= 10s` that reach `max_seconds`).
+    pub fn render_track_wav(
+        &self,
+        rom: &[u8],
+        track_index: usize,
+        max_seconds: f32,
+    ) -> Result<Vec<u8>> {
+        let clamped = clamp_render_seconds(max_seconds);
+        let ctx = RenderContext {
+            options: RenderOptions::preview(),
+            auto_fade: true,
+            max_seconds: clamped,
+        };
+        render_detected_driver_track(&self.driver, rom, track_index, clamped, ctx)
+    }
+
+    /// Synthesize a single track with explicit fade-out duration (seconds) and
+    /// 4-bit PSG channel enable mask (`0x0F` = all 4 channels).
+    pub fn render_track_wav_with_options(
+        &self,
+        rom: &[u8],
+        track_index: usize,
+        max_seconds: f32,
+        fade_out_seconds: f32,
+        channel_mask: u8,
+    ) -> Result<Vec<u8>> {
+        let clamped = clamp_render_seconds(max_seconds);
+        let fade = if fade_out_seconds.is_finite() && fade_out_seconds > 0.0 {
+            fade_out_seconds.min(clamped)
+        } else {
+            0.0
+        };
+        let ctx = RenderContext {
+            options: RenderOptions {
+                dc_block: true,
+                fade_out_seconds: fade,
+                channel_mask: channel_mask & 0x0F,
+            },
+            auto_fade: false,
+            max_seconds: clamped,
+        };
+        render_detected_driver_track(&self.driver, rom, track_index, clamped, ctx)
     }
 }
 
@@ -1033,106 +1105,166 @@ pub fn clamp_render_seconds(max_seconds: f32) -> f32 {
 
 /// Synthesize a single discovered track from `rom` into a 16-bit stereo 24 kHz
 /// PCM WAV buffer, clamped safely to `1.0..=180.0` seconds (default `30.0`).
+///
+/// Applies the DC-blocking high-pass filter and an automatic `2.0s` smooth
+/// fade-out when a long preview (`>= 10s`) reaches `max_seconds`.
 pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) -> Result<Vec<u8>> {
-    let disc = match detect_driver(rom)? {
-        DetectedDriver::Soundil(sil_disc) => {
-            return render_soundil_track_wav(rom, &sil_disc, track_index, max_seconds);
-        }
-        DetectedDriver::MusicChunk(chunk_disc) => {
-            return render_music_chunk_track_wav(rom, &chunk_disc, track_index, max_seconds);
-        }
-        DetectedDriver::Sdk(disc) => disc,
-        DetectedDriver::FarPsg(far_disc) => {
-            return render_far_psg_track_wav(rom, &far_disc, track_index, max_seconds);
-        }
-        DetectedDriver::TablePsg(table_disc) => {
-            return render_table_psg_track_wav(rom, &table_disc, track_index, max_seconds);
-        }
-        DetectedDriver::CmdPsg(cmd_disc) => {
-            return render_cmd_psg_track_wav(rom, &cmd_disc, track_index, max_seconds);
-        }
-        DetectedDriver::CompactPsg(compact_disc) => {
-            return render_compact_psg_track_wav(rom, &compact_disc, track_index, max_seconds);
-        }
-        DetectedDriver::DmaPsg(dma_disc) => {
-            return render_dma_psg_track_wav(rom, &dma_disc, track_index, max_seconds);
-        }
-        DetectedDriver::CompactV2Psg(cv2_disc) => {
-            return render_compact_v2_psg_track_wav(rom, &cv2_disc, track_index, max_seconds);
-        }
-        DetectedDriver::FarTablePsg(ft_disc) => {
-            return render_far_table_psg_track_wav(rom, &ft_disc, track_index, max_seconds);
-        }
-        DetectedDriver::VoicePsg(v_disc) => {
-            return render_voice_psg_track_wav(rom, &v_disc, track_index, max_seconds);
-        }
-        DetectedDriver::BankedSeqPsg(bs_disc) => {
-            return render_banked_seq_psg_track_wav(rom, &bs_disc, track_index, max_seconds);
-        }
-        DetectedDriver::ArcPsg(arc_disc) => {
-            return render_arc_psg_track_wav(rom, &arc_disc, track_index, max_seconds);
-        }
-        DetectedDriver::EarlyPsg(early_disc) => {
-            return render_early_psg_track_wav(rom, &early_disc, track_index, max_seconds);
-        }
-        DetectedDriver::SunPsg(sun_disc) => {
-            return render_sun_psg_track_wav(rom, &sun_disc, track_index, max_seconds);
-        }
-        DetectedDriver::PcmDmaPsg(pcm_disc) => {
-            return render_pcm_dma_psg_track_wav(rom, &pcm_disc, track_index, max_seconds);
-        }
-        DetectedDriver::ActionDmaPsg(act_disc) => {
-            return render_action_dma_psg_track_wav(rom, &act_disc, track_index, max_seconds);
-        }
-        DetectedDriver::DpcmStream(d_disc) => {
-            return render_dpcm_stream_track_wav(rom, &d_disc, track_index, max_seconds);
-        }
-        DetectedDriver::Slot8EnvPsg(se_disc) => {
-            return render_slot8_env_track_wav(rom, &se_disc, track_index, max_seconds);
-        }
-        DetectedDriver::QuadRecordPsg(qr_disc) => {
-            return render_quad_record_track_wav(rom, &qr_disc, track_index, max_seconds);
-        }
-        DetectedDriver::Dual4Psg(d4_disc) => {
-            return render_dual4_track_wav(rom, &d4_disc, track_index, max_seconds);
-        }
-        DetectedDriver::Banked5BytePsg(b5_disc) => {
-            return render_banked_5byte_track_wav(rom, &b5_disc, track_index, max_seconds);
-        }
-        DetectedDriver::FarSlot8Psg(fs8_disc) => {
-            return render_far_slot8_track_wav(rom, &fs8_disc, track_index, max_seconds);
-        }
-        DetectedDriver::StreamPcm(sp_disc) => {
-            return render_stream_pcm_track_wav(rom, &sp_disc, track_index, max_seconds);
-        }
-        DetectedDriver::FlagPsg(fp_disc) => {
-            return render_flag_psg_track_wav(rom, &fp_disc, track_index, max_seconds);
-        }
-        DetectedDriver::AdsrPsg(ap_disc) => {
-            return render_adsr_psg_track_wav(rom, &ap_disc, track_index, max_seconds);
-        }
-        DetectedDriver::WaveStreamPcm(ws_disc) => {
-            return render_wave_stream_track_wav(rom, &ws_disc, track_index, max_seconds);
-        }
-        DetectedDriver::NoteDmaPsg(nd_disc) => {
-            return render_note_dma_track_wav(rom, &nd_disc, track_index, max_seconds);
-        }
-        DetectedDriver::Slot8Psg(s8_disc) => {
-            return render_slot8_psg_track_wav(rom, &s8_disc, track_index, max_seconds);
-        }
-        DetectedDriver::PairPsg(pair_disc) => {
-            return render_pair_psg_track_wav(rom, &pair_disc, track_index, max_seconds);
-        }
-        DetectedDriver::MidiPsg(midi_disc) => {
-            return render_midi_psg_track_wav(rom, &midi_disc, track_index, max_seconds);
-        }
-        DetectedDriver::StreamPsg(stream_disc) => {
-            return render_stream_psg_track_wav(rom, &stream_disc, track_index, max_seconds);
-        }
-        DetectedDriver::PcmTable(pcm_disc) => {
-            return render_pcm_table_track_wav(rom, &pcm_disc, track_index, max_seconds);
-        }
+    let driver = detect_driver(rom)?;
+    let clamped = clamp_render_seconds(max_seconds);
+    let ctx = RenderContext {
+        options: RenderOptions::preview(),
+        auto_fade: true,
+        max_seconds: clamped,
     };
+    render_detected_driver_track(&driver, rom, track_index, clamped, ctx)
+}
+
+/// Synthesize a single discovered track from `rom` with explicit fade-out
+/// duration (in seconds, `0.0` = no fade) and 4-bit PSG channel enable mask
+/// (`bit 0..=3` = Ch1..=Ch4, `0x0F` = all 4 channels enabled).
+pub fn render_rom_track_wav_with_options(
+    rom: &[u8],
+    track_index: usize,
+    max_seconds: f32,
+    fade_out_seconds: f32,
+    channel_mask: u8,
+) -> Result<Vec<u8>> {
+    let driver = detect_driver(rom)?;
+    let clamped = clamp_render_seconds(max_seconds);
+    let fade = if fade_out_seconds.is_finite() && fade_out_seconds > 0.0 {
+        fade_out_seconds.min(clamped)
+    } else {
+        0.0
+    };
+    let ctx = RenderContext {
+        options: RenderOptions {
+            dc_block: true,
+            fade_out_seconds: fade,
+            channel_mask: channel_mask & 0x0F,
+        },
+        auto_fade: false,
+        max_seconds: clamped,
+    };
+    render_detected_driver_track(&driver, rom, track_index, clamped, ctx)
+}
+
+fn render_detected_driver_track(
+    driver: &DetectedDriver,
+    rom: &[u8],
+    track_index: usize,
+    max_seconds: f32,
+    ctx: RenderContext,
+) -> Result<Vec<u8>> {
+    with_render_context(ctx, || {
+        let disc = match driver {
+            DetectedDriver::Soundil(sil_disc) => {
+                return render_soundil_track_wav(rom, sil_disc, track_index, max_seconds);
+            }
+            DetectedDriver::MusicChunk(chunk_disc) => {
+                return render_music_chunk_track_wav(rom, chunk_disc, track_index, max_seconds);
+            }
+            DetectedDriver::Sdk(disc) => disc,
+            DetectedDriver::FarPsg(far_disc) => {
+                return render_far_psg_track_wav(rom, far_disc, track_index, max_seconds);
+            }
+            DetectedDriver::TablePsg(table_disc) => {
+                return render_table_psg_track_wav(rom, table_disc, track_index, max_seconds);
+            }
+            DetectedDriver::CmdPsg(cmd_disc) => {
+                return render_cmd_psg_track_wav(rom, cmd_disc, track_index, max_seconds);
+            }
+            DetectedDriver::CompactPsg(compact_disc) => {
+                return render_compact_psg_track_wav(rom, compact_disc, track_index, max_seconds);
+            }
+            DetectedDriver::DmaPsg(dma_disc) => {
+                return render_dma_psg_track_wav(rom, dma_disc, track_index, max_seconds);
+            }
+            DetectedDriver::CompactV2Psg(cv2_disc) => {
+                return render_compact_v2_psg_track_wav(rom, cv2_disc, track_index, max_seconds);
+            }
+            DetectedDriver::FarTablePsg(ft_disc) => {
+                return render_far_table_psg_track_wav(rom, ft_disc, track_index, max_seconds);
+            }
+            DetectedDriver::VoicePsg(v_disc) => {
+                return render_voice_psg_track_wav(rom, v_disc, track_index, max_seconds);
+            }
+            DetectedDriver::BankedSeqPsg(bs_disc) => {
+                return render_banked_seq_psg_track_wav(rom, bs_disc, track_index, max_seconds);
+            }
+            DetectedDriver::ArcPsg(arc_disc) => {
+                return render_arc_psg_track_wav(rom, arc_disc, track_index, max_seconds);
+            }
+            DetectedDriver::EarlyPsg(early_disc) => {
+                return render_early_psg_track_wav(rom, early_disc, track_index, max_seconds);
+            }
+            DetectedDriver::SunPsg(sun_disc) => {
+                return render_sun_psg_track_wav(rom, sun_disc, track_index, max_seconds);
+            }
+            DetectedDriver::PcmDmaPsg(pcm_disc) => {
+                return render_pcm_dma_psg_track_wav(rom, pcm_disc, track_index, max_seconds);
+            }
+            DetectedDriver::ActionDmaPsg(act_disc) => {
+                return render_action_dma_psg_track_wav(rom, act_disc, track_index, max_seconds);
+            }
+            DetectedDriver::DpcmStream(d_disc) => {
+                return render_dpcm_stream_track_wav(rom, d_disc, track_index, max_seconds);
+            }
+            DetectedDriver::Slot8EnvPsg(se_disc) => {
+                return render_slot8_env_track_wav(rom, se_disc, track_index, max_seconds);
+            }
+            DetectedDriver::QuadRecordPsg(qr_disc) => {
+                return render_quad_record_track_wav(rom, qr_disc, track_index, max_seconds);
+            }
+            DetectedDriver::Dual4Psg(d4_disc) => {
+                return render_dual4_track_wav(rom, d4_disc, track_index, max_seconds);
+            }
+            DetectedDriver::Banked5BytePsg(b5_disc) => {
+                return render_banked_5byte_track_wav(rom, b5_disc, track_index, max_seconds);
+            }
+            DetectedDriver::FarSlot8Psg(fs8_disc) => {
+                return render_far_slot8_track_wav(rom, fs8_disc, track_index, max_seconds);
+            }
+            DetectedDriver::StreamPcm(sp_disc) => {
+                return render_stream_pcm_track_wav(rom, sp_disc, track_index, max_seconds);
+            }
+            DetectedDriver::FlagPsg(fp_disc) => {
+                return render_flag_psg_track_wav(rom, fp_disc, track_index, max_seconds);
+            }
+            DetectedDriver::AdsrPsg(ap_disc) => {
+                return render_adsr_psg_track_wav(rom, ap_disc, track_index, max_seconds);
+            }
+            DetectedDriver::WaveStreamPcm(ws_disc) => {
+                return render_wave_stream_track_wav(rom, ws_disc, track_index, max_seconds);
+            }
+            DetectedDriver::NoteDmaPsg(nd_disc) => {
+                return render_note_dma_track_wav(rom, nd_disc, track_index, max_seconds);
+            }
+            DetectedDriver::Slot8Psg(s8_disc) => {
+                return render_slot8_psg_track_wav(rom, s8_disc, track_index, max_seconds);
+            }
+            DetectedDriver::PairPsg(pair_disc) => {
+                return render_pair_psg_track_wav(rom, pair_disc, track_index, max_seconds);
+            }
+            DetectedDriver::MidiPsg(midi_disc) => {
+                return render_midi_psg_track_wav(rom, midi_disc, track_index, max_seconds);
+            }
+            DetectedDriver::StreamPsg(stream_disc) => {
+                return render_stream_psg_track_wav(rom, stream_disc, track_index, max_seconds);
+            }
+            DetectedDriver::PcmTable(pcm_disc) => {
+                return render_pcm_table_track_wav(rom, pcm_disc, track_index, max_seconds);
+            }
+        };
+        render_sdk_preview_track(rom, disc, track_index, max_seconds)
+    })
+}
+
+fn render_sdk_preview_track(
+    rom: &[u8],
+    disc: &SdkDiscovery,
+    track_index: usize,
+    max_seconds: f32,
+) -> Result<Vec<u8>> {
     let max_ticks = vblank_max_ticks(max_seconds) as u32;
 
     let code_off = disc.segment_file_offset;
@@ -1144,7 +1276,7 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
     let code_seg = &rom[code_off..code_off.saturating_add(0x10000).min(rom.len())];
 
     let mut model = if let Some(dir) = &disc.bank_directory {
-        let banked_tracks = scan_sdk_banked_tracks(rom, &disc, dir);
+        let banked_tracks = scan_sdk_banked_tracks(rom, disc, dir);
         let (_, slots) = banked_tracks.get(track_index).ok_or(Error::InvalidField {
             what: "sound track index",
             value: track_index as u64,
@@ -1156,7 +1288,7 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
         m.start_entries(slots)?;
         m
     } else if let Some(dir_off) = disc.song_directory {
-        let dir_tracks = scan_sdk_song_directory(rom, &disc, dir_off);
+        let dir_tracks = scan_sdk_song_directory(rom, disc, dir_off);
         let (_, slots) = dir_tracks.get(track_index).ok_or(Error::InvalidField {
             what: "sound track index",
             value: track_index as u64,
@@ -1175,7 +1307,7 @@ pub fn render_rom_track_wav(rom: &[u8], track_index: usize, max_seconds: f32) ->
         m.start_entries(slots)?;
         m
     } else {
-        let tracks = scan_sdk_tracks(rom, &disc);
+        let tracks = scan_sdk_tracks(rom, disc);
         let track = tracks.get(track_index).ok_or(Error::InvalidField {
             what: "sound track index",
             value: track_index as u64,

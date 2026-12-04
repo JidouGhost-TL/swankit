@@ -46,6 +46,10 @@ swankit assets verify cartridge.wsc assets.json --json
 swankit assets extract cartridge.wsc assets.json extracted
 swankit assets replace cartridge.wsc assets.json --id ASSET_ID --from edited.png \
   -o edited.wsc --map-out edited-assets.json
+
+swankit sound list --rom cartridge.wsc --json
+swankit sound render --rom cartridge.wsc --track 0 --seconds 30 --fade-seconds 2 --channels 0,1,2,3 --out-wav track0.wav
+swankit sound render-all --rom cartridge.wsc --out-dir soundtrack --seconds 30 --fade-seconds 2 --json
 ```
 
 Asset replacement takes the decoded representation appropriate to the mapped
@@ -176,8 +180,11 @@ Source and oracle hashes are checked before enrollment; all text and image
 expectations remain external.
 
 [ws-sound](crates/ws-sound/README.md) adds wave RAM decoding, sound register and
-noise policy, decoded driver records and bounded 24 kHz PCM previews. Independent
-sound expectations are enrolled from an external manifest:
+noise policy, 33 auto-detected WonderSwan sound drivers (`swankit sound list`,
+`swankit sound render`, and `swankit sound render-all` with DC-blocking,
+configurable fade-out, and per-channel mute/solo), decoded driver records and
+bounded 24 kHz PCM previews. Independent sound expectations are enrolled from an
+external manifest:
 
 ```sh
 python3 tools/stage-corpus.py --sound-manifest "$SOUND_MANIFEST" --output "$STAGING_DIR"

@@ -42,7 +42,8 @@ const HELP: &str = "swankit: WonderSwan format tools
   extract sound FILE --def JSON [--output JSON] [--json]
   extract codec FILE --def JSON --output FILE [--json]
   sound list --rom ROM [--json]
-  sound render --rom ROM --track N [--seconds F] --out-wav WAV [--force] [--json]
+  sound render --rom ROM --track N [--seconds F] [--fade-seconds F] [--channels 0,1,2,3] --out-wav WAV [--force] [--json]
+  sound render-all --rom ROM --out-dir DIR [--seconds 30] [--fade-seconds 2] [--channels 0,1,2,3] [--force] [--json]
   sound sdk-discover --rom ROM [--out-json JSON] [--force] [--json]
   sound sdk-render --rom ROM (--link LINK.json | --auto-link) --song N --ticks N --out-json JSON [--out-wav WAV] [--out-events FILE] [--reload-mode next-period|immediate] [--tracks N] [--initial-phase N] [--force] [--json]
   sound cell-render --rom ROM --link LINK.json --song N --ticks N --out-json JSON [--out-wav WAV] [--out-events FILE] [--reload-mode next-period|immediate] [--force] [--json]
@@ -166,7 +167,7 @@ fn command_help(words: &[String]) -> Result<bool> {
         ["map"] | ["map", "verify" | "extract" | "markdown"] => map::HELP.to_owned(),
         ["link"] => link::HELP.to_owned(),
         ["sound"]
-        | ["sound", "list" | "render" | "sdk-discover" | "sdk-render" | "cell-render"] => {
+        | ["sound", "list" | "render" | "render-all" | "sdk-discover" | "sdk-render" | "cell-render"] => {
             sound::HELP.to_owned()
         }
         ["wg-adapter"] => wg::ADAPTER_HELP.to_owned(),

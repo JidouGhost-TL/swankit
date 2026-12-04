@@ -10,7 +10,7 @@ use crate::drivers::common::{find_subslice, linear_seg_to_file_offset, read_u16_
 use crate::hardware::OUTPUT_HZ;
 use crate::preview::{clamp_render_seconds, DiscoveredTrack, MAX_RENDER_SECONDS};
 use crate::render::MAX_FRAMES;
-use formatkit_core::{Error, Pcm, Result};
+use formatkit_core::{Error, Result};
 
 /// Maximum playlist pointer entries scanned during discovery.
 const MAX_PLAYLISTS: usize = 64;
@@ -493,8 +493,7 @@ pub fn render_dpcm_stream_track_wav(
         stereo_pcm.push(0);
     }
 
-    let pcm = Pcm::try_interleaved(OUTPUT_HZ, 2, stereo_pcm)?;
-    pcm.to_wav_bytes()
+    crate::drivers::common::finish_stereo_pcm_wav(stereo_pcm, 1 << 1)
 }
 
 #[cfg(test)]

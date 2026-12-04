@@ -258,11 +258,12 @@ fn sound_list_and_render_error_handling_and_help() {
     let bad_secs_json: Value = serde_json::from_slice(&bad_secs.stderr).unwrap();
     assert!(bad_secs_json["error"].as_str().is_some());
 
-    // Help paths work for sound, sound list, and sound render.
+    // Help paths work for sound, sound list, sound render, and sound render-all.
     for args in [
         &["sound", "--help"][..],
         &["sound", "list", "--help"][..],
         &["sound", "render", "--help"][..],
+        &["sound", "render-all", "--help"][..],
     ] {
         let out = command(args);
         assert!(
@@ -273,5 +274,185 @@ fn sound_list_and_render_error_handling_and_help() {
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.contains("swankit sound list"));
         assert!(text.contains("swankit sound render"));
+        assert!(text.contains("swankit sound render-all"));
     }
+}
+
+#[test]
+fn sound_render_fade_channels_and_render_all_cli() {
+    let fixture = Fixture::new();
+    let rom_path = fixture.put("music-chunk.ws", &synthetic_music_chunk_rom());
+
+    // 1. sound render with --fade-seconds and --channels 0 (active channel)
+    let out_ch0 = fixture.path("ch0_fade.wav");
+    let res_ch0 = command(&[
+        "sound",
+        "render",
+        "--rom",
+        &rom_path,
+        "--track",
+        "0",
+        "--seconds",
+        "2.0",
+        "--fade-seconds",
+        "0.5",
+        "--channels",
+        "0",
+        "--out-wav",
+        &out_ch0,
+        "--json",
+    ]);
+    assert!(
+        res_ch0.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&res_ch0.stderr)
+    );
+    let json_ch0: Value = serde_json::from_slice(&res_ch0.stdout).unwrap();
+    assert_eq!(json_ch0["ok"], true);
+    assert_eq!(json_ch0["channel_mask"], 1);
+    assert_eq!(json_ch0["fade_seconds"], 0.5);
+    assert!(json_ch0["rendered_seconds"].as_f64().unwrap() > 0.0);
+
+    let wav_ch0 = fs::read(&out_ch0).unwrap();
+    let samples_ch0: Vec<i16> = wav_ch0[44..]
+        .chunks_exact(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let mean_dc: f64 =
+        samples_ch0.iter().map(|&s| f64::from(s)).sum::<f64>() / samples_ch0.len() as f64;
+    assert!(
+        mean_dc.abs() < 100.0,
+        "expected DC-centered WAV output, got mean_dc={mean_dc}"
+    );
+    assert_eq!(&samples_ch0[samples_ch0.len() - 2..], &[0, 0]);
+
+    // 2. sound render with --channels 2 (muted active Ch0 -> silent)
+    let out_ch2 = fixture.path("ch2_muted.wav");
+    let res_ch2 = command(&[
+        "sound",
+        "render",
+        "--rom",
+        &rom_path,
+        "--track",
+        "0",
+        "--seconds",
+        "1.0",
+        "--channels",
+        "2",
+        "--out-wav",
+        &out_ch2,
+        "--json",
+    ]);
+    assert!(
+        res_ch2.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&res_ch2.stderr)
+    );
+    let wav_ch2 = fs::read(&out_ch2).unwrap();
+    let peak_ch2 = wav_ch2[44..]
+        .chunks_exact(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+        .max()
+        .unwrap_or(0);
+    assert_eq!(peak_ch2, 0, "expected silent output when active channel is muted");
+
+    // 3. Invalid --channels and --fade-seconds fail cleanly
+    let bad_ch = command(&[
+        "sound",
+        "render",
+        "--rom",
+        &rom_path,
+        "--track",
+        "0",
+        "--channels",
+        "9",
+        "--out-wav",
+        &fixture.path("bad_ch.wav"),
+        "--json",
+    ]);
+    assert!(!bad_ch.status.success());
+
+    let bad_fade = command(&[
+        "sound",
+        "render",
+        "--rom",
+        &rom_path,
+        "--track",
+        "0",
+        "--fade-seconds",
+        "-1",
+        "--out-wav",
+        &fixture.path("bad_fade.wav"),
+        "--json",
+    ]);
+    assert!(!bad_fade.status.success());
+
+    // 4. sound render-all --rom ROM --out-dir DIR --seconds 2 --fade-seconds 0.5 --json
+    let out_dir = fixture.path("batch_out");
+    let batch_out = command(&[
+        "sound",
+        "render-all",
+        "--rom",
+        &rom_path,
+        "--out-dir",
+        &out_dir,
+        "--seconds",
+        "2",
+        "--fade-seconds",
+        "0.5",
+        "--json",
+    ]);
+    assert!(
+        batch_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&batch_out.stderr)
+    );
+    let batch_json: Value = serde_json::from_slice(&batch_out.stdout).unwrap();
+    assert_eq!(batch_json["ok"], true);
+    assert_eq!(batch_json["driver"], "ws.sound.music-chunk");
+    assert_eq!(batch_json["total_tracks"], 1);
+    assert_eq!(batch_json["rendered"], 1);
+    assert_eq!(batch_json["failed"], 0);
+    let tracks = batch_json["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 1);
+    let file_name = tracks[0]["file"].as_str().unwrap();
+    assert!(
+        file_name.starts_with("001_") && file_name.ends_with(".wav"),
+        "unexpected batch filename: {file_name}"
+    );
+    let wav_path = tracks[0]["path"].as_str().unwrap();
+    let wav_bytes = fs::read(wav_path).unwrap();
+    assert_eq!(&wav_bytes[0..4], b"RIFF");
+    assert_eq!(&wav_bytes[8..12], b"WAVE");
+
+    // 5. render-all refuses overwrite without --force, succeeds with --force
+    let batch_no_force = command(&[
+        "sound",
+        "render-all",
+        "--rom",
+        &rom_path,
+        "--out-dir",
+        &out_dir,
+        "--seconds",
+        "2",
+        "--json",
+    ]);
+    assert!(!batch_no_force.status.success());
+
+    let batch_force = command(&[
+        "sound",
+        "render-all",
+        "--rom",
+        &rom_path,
+        "--out-dir",
+        &out_dir,
+        "--seconds",
+        "1.5",
+        "--force",
+    ]);
+    assert!(
+        batch_force.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&batch_force.stderr)
+    );
 }

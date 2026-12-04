@@ -17,7 +17,7 @@ use crate::drivers::common::{find_subslice, read_u16_le};
 use crate::hardware::OUTPUT_HZ;
 use crate::preview::{clamp_render_seconds, DiscoveredTrack, MAX_RENDER_SECONDS};
 use crate::render::MAX_FRAMES;
-use formatkit_core::{Error, Pcm, Result};
+use formatkit_core::{Error, Result};
 
 /// Hardware HBlank PCM sample rate (3.072 MHz / 256 = 12 kHz).
 const STREAM_SAMPLE_HZ: u32 = 12_000;
@@ -305,8 +305,7 @@ pub fn render_stream_pcm_track_wav(
         }
     }
 
-    let pcm = Pcm::try_interleaved(OUTPUT_HZ, 2, samples)?;
-    pcm.to_wav_bytes()
+    crate::drivers::common::finish_stereo_pcm_wav(samples, 1 << 1)
 }
 
 #[cfg(test)]

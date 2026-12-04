@@ -2,9 +2,70 @@
 
 use crate::hardware::{CPU_HZ, OUTPUT_HZ};
 use crate::preview::{clamp_render_seconds, DEFAULT_CYCLES_PER_TICK, MAX_RENDER_SECONDS};
-use crate::render::{render_cycles, Action, CounterReload, CycleEvent, MAX_FRAMES};
+use crate::render::{
+    postprocess_stereo_pcm, render_cycles_with_options, Action, CounterReload, CycleEvent,
+    RenderOptions, MAX_FRAMES,
+};
 use crate::WaveBank;
-use formatkit_core::{Error, Result};
+use formatkit_core::{Error, Pcm, Result};
+use std::cell::Cell;
+
+/// Default automatic fade-out duration (in seconds) applied to long preview
+/// tracks (`>= 10s`) that run all the way to `max_seconds`.
+pub const AUTO_FADE_OUT_SECONDS: f32 = 2.0;
+/// Minimum clamped `max_seconds` threshold for automatic fade-out.
+pub const AUTO_FADE_MIN_SECONDS: f32 = 10.0;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RenderContext {
+    pub(crate) options: RenderOptions,
+    pub(crate) auto_fade: bool,
+    pub(crate) max_seconds: f32,
+}
+
+impl Default for RenderContext {
+    fn default() -> Self {
+        Self {
+            options: RenderOptions::preview(),
+            auto_fade: false,
+            max_seconds: 0.0,
+        }
+    }
+}
+
+thread_local! {
+    static ACTIVE_RENDER_CTX: Cell<RenderContext> = Cell::new(RenderContext::default());
+}
+
+struct RenderContextGuard {
+    prev: RenderContext,
+}
+
+impl Drop for RenderContextGuard {
+    fn drop(&mut self) {
+        ACTIVE_RENDER_CTX.with(|c| c.set(self.prev));
+    }
+}
+
+/// Run `f` with `ctx` active for all driver WAV renders on the current thread,
+/// restoring the previous context on normal or error return.
+pub(crate) fn with_render_context<T>(ctx: RenderContext, f: impl FnOnce() -> T) -> T {
+    let prev = ACTIVE_RENDER_CTX.with(|c| c.replace(ctx));
+    let _guard = RenderContextGuard { prev };
+    f()
+}
+
+fn resolve_render_options(frames: usize) -> RenderOptions {
+    let ctx = ACTIVE_RENDER_CTX.with(Cell::get);
+    let mut opts = ctx.options;
+    if ctx.auto_fade && ctx.max_seconds >= AUTO_FADE_MIN_SECONDS {
+        let rendered_seconds = frames as f32 / OUTPUT_HZ as f32;
+        if rendered_seconds >= ctx.max_seconds - 0.5 {
+            opts.fade_out_seconds = AUTO_FADE_OUT_SECONDS;
+        }
+    }
+    opts
+}
 
 /// Maximum cycle events buffered during bounded preview synthesis (keeps WASM32 peak RAM low).
 pub const PREVIEW_MAX_EVENTS: usize = 250_000;
@@ -71,8 +132,23 @@ pub(crate) fn render_events_to_wav(
     let frames = usize::try_from(total_cycles / 128)
         .map_err(|_| Error::Malformed("WAV frame count overflow".into()))?
         .clamp(1, max_allowed_frames);
-    let pcm = render_cycles(&events, frames, CounterReload::NextPeriod)?;
+    let options = resolve_render_options(frames);
+    let pcm = render_cycles_with_options(&events, frames, CounterReload::NextPeriod, options)?;
     drop(events);
+    pcm.to_wav_bytes()
+}
+
+/// Apply active channel mask, DC blocker, and fade-out options to directly
+/// synthesized interleaved 24 kHz stereo PCM samples and encode to WAV.
+pub(crate) fn finish_stereo_pcm_wav(mut samples: Vec<i16>, channel_bit: u8) -> Result<Vec<u8>> {
+    let frames = samples.len() / 2;
+    let options = resolve_render_options(frames);
+    if options.channel_mask & channel_bit == 0 {
+        samples.fill(0);
+    } else {
+        postprocess_stereo_pcm(&mut samples, options);
+    }
+    let pcm = Pcm::try_interleaved(OUTPUT_HZ, 2, samples)?;
     pcm.to_wav_bytes()
 }
 
