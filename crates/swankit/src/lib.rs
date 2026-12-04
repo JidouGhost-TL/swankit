@@ -11,6 +11,7 @@ use formatkit_runtime::ModuleCatalog;
 #[cfg(feature = "saves")]
 pub use save::SaveEditOptions;
 use serde::Serialize;
+pub use ws_assets as assets;
 pub use ws_compress as compress;
 pub use ws_discover as discover;
 pub use ws_gfx as gfx;

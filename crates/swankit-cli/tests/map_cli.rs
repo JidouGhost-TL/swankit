@@ -349,3 +349,131 @@ fn map_verify_and_extract_new_pcm_s8_and_rle_codecs() {
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn map_convert_round_trips_between_v1_and_formatkit_v1() {
+    let dir = std::env::temp_dir().join(format!(
+        "swankit-map-convert-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut rom = vec![0xFFu8; 64 * 1024];
+    rom[0x1000..0x1020].copy_from_slice(&[0x55u8; 32]);
+    swankit::assets::fix_checksum(&mut rom).unwrap();
+    let rom_path = dir.join("test.wsc");
+    std::fs::write(&rom_path, &rom).unwrap();
+
+    let v1_path = dir.join("v1.map.json");
+    let fk_path = dir.join("fk.map.json");
+    let v1_back_path = dir.join("v1_back.map.json");
+
+    let v1_doc = serde_json::json!({
+        "schema": "swankit-asset-map/1",
+        "rom": {
+            "sha256": swankit::assets::sha256_hex(&rom),
+            "size": rom.len(),
+            "label": "convert-test"
+        },
+        "assets": [{
+            "id": "pal_0",
+            "kind": "palette",
+            "offset": 0x1000,
+            "length": 32,
+            "format": { "palette_format": "rgb444" }
+        }]
+    });
+    std::fs::write(&v1_path, serde_json::to_vec_pretty(&v1_doc).unwrap()).unwrap();
+
+    // 1) Convert v1 -> formatkit-v1 (offline, without --rom)
+    let out1 = Command::new(env!("CARGO_BIN_EXE_swankit"))
+        .args([
+            "map",
+            "convert",
+            "--in",
+            v1_path.to_str().unwrap(),
+            "--out",
+            fk_path.to_str().unwrap(),
+            "--to",
+            "formatkit-v1",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out1.status.success(),
+        "map convert v1 -> formatkit-v1 failed: {}",
+        String::from_utf8_lossy(&out1.stderr)
+    );
+    let fk_json: Value = serde_json::from_slice(&std::fs::read(&fk_path).unwrap()).unwrap();
+    assert_eq!(fk_json["schema"], "formatkit.asset-map.v1");
+    assert_eq!(fk_json["schema_version"], 1);
+    assert_eq!(fk_json["entries"].as_array().unwrap().len(), 1);
+
+    // 2) Convert formatkit-v1 -> v1 (auto-target) and verify against ROM
+    let out2 = Command::new(env!("CARGO_BIN_EXE_swankit"))
+        .args([
+            "map",
+            "convert",
+            "--in",
+            fk_path.to_str().unwrap(),
+            "--out",
+            v1_back_path.to_str().unwrap(),
+            "--to",
+            "v1",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out2.status.success(),
+        "map convert formatkit-v1 -> v1 failed: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+    let back_json: Value =
+        serde_json::from_slice(&std::fs::read(&v1_back_path).unwrap()).unwrap();
+    assert_eq!(back_json["schema"], "swankit-asset-map/1");
+
+    // 3) Rewriting existing output without --force fails, with --force and --rom succeeds
+    let out3_fail = Command::new(env!("CARGO_BIN_EXE_swankit"))
+        .args([
+            "map",
+            "convert",
+            "--in",
+            v1_path.to_str().unwrap(),
+            "--out",
+            fk_path.to_str().unwrap(),
+            "--to",
+            "formatkit-v1",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out3_fail.status.success());
+
+    let out3_ok = Command::new(env!("CARGO_BIN_EXE_swankit"))
+        .args([
+            "map",
+            "convert",
+            "--in",
+            v1_path.to_str().unwrap(),
+            "--out",
+            fk_path.to_str().unwrap(),
+            "--to",
+            "formatkit-v1",
+            "--rom",
+            rom_path.to_str().unwrap(),
+            "--force",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out3_ok.status.success(),
+        "map convert with --rom --force failed: {}",
+        String::from_utf8_lossy(&out3_ok.stderr)
+    );
+    let fk_verified: Value = serde_json::from_slice(&std::fs::read(&fk_path).unwrap()).unwrap();
+    assert_eq!(fk_verified["entries"][0]["verified"], true);
+    assert!(fk_verified["entries"][0]["sha256"].is_string());
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

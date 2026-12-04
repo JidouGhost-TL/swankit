@@ -1,8 +1,12 @@
 # Asset maps
 
 `ws-assets` and the `swankit` CLI accept both the universal
-`formatkit.asset-map.v1` schema and the legacy `swankit-asset-map/1` schema
-(JSON Schema in [asset-map.schema.json](asset-map.schema.json)). An asset map
+`formatkit.asset-map.v1` schema (JSON Schema in
+[schemas/formatkit.asset-map.v1.schema.json](schemas/formatkit.asset-map.v1.schema.json))
+and the legacy `swankit-asset-map/1` schema
+(JSON Schema in [asset-map.schema.json](asset-map.schema.json)). Use
+`swankit map convert --in MAP.json --out OUT.json [--to v1|formatkit-v1] [--rom ROM] [--force]`
+to convert cleanly between the two schemas. An asset map
 lists the located assets of one ROM image: where each asset is stored, how it
 is encoded, how it relates to other assets, every known place that points at
 it, and the evidence for it.
@@ -323,3 +327,103 @@ For supplied segment/base and bank parameters, [conditional table source
 resolution](table-parameters.md) can produce an exact Raw candidate map before
 using the existing extraction command. Its route/union and mapping conditions
 remain explicit; it does not identify a named resource or change edit policy.
+
+## Universal Schema: `formatkit.asset-map.v1`
+
+The universal cross-kit schema (`formatkit.asset-map.v1`) is formally defined in
+[schemas/formatkit.asset-map.v1.schema.json](schemas/formatkit.asset-map.v1.schema.json).
+Unknown fields are rejected (`additionalProperties: false`) on the root object,
+`media`, `media.fingerprint`, `free_space[]`, `entries[]`, and
+`entries[].references[]`.
+
+### Top-level fields
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `schema` | yes | Always `"formatkit.asset-map.v1"` |
+| `schema_version` | yes | Always `1` |
+| `kit` | yes | Originating kit identifier (`"swankit"` for WonderSwan) |
+| `media` | yes | Media descriptor: `kind` (`"flat-rom"`, `"filesystem-disc"`, `"filesystem-rom"`), `fingerprint` (`rom_sha256`, `pvd_sha256`, `main_exe_sha256`), optional `total_bytes` and `file_count` |
+| `free_space` | no | Array of `{ offset, size, bank?, note? }` relocation ranges |
+| `shared` | no | Shared resources (`charmaps`, `palettes`, `screens`, plus kit-specific extras) |
+| `entries` | yes | Array of located/identified entries (below) |
+
+### Entry fields (`entries[]`)
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `id` | yes | Unique non-empty entry identifier |
+| `offset` | no | Byte offset in flat ROM media (required for `flat-rom` mapped entries) |
+| `path` / `lba` | no | Path or LBA for filesystem/disc media |
+| `size` | yes | Stored byte length |
+| `reserved_capacity` | no | Optional proven total owned slot capacity in bytes from `offset` |
+| `sha256` | no | Lowercase 64-hex SHA-256 of the stored bytes |
+| `status` | yes | `"mapped"` (extractable/editable), `"identified"`, `"opaque"`, or `"unknown"` |
+| `format_id` | no | Canonical format identifier (e.g. `"ws.tiles.4bpp-packed"`, `"ws.palette.rgb444"`, `"ws.text.script-sjis"`, `"ws.codec.lzss-12"`) |
+| `entropy` | no | Shannon entropy in `0.0..=8.0` |
+| `code_refs` | no | Loader or routine addresses referencing this entry |
+| `references` | no | Pointer reference records `{ at, width, endian, form, shift?, add?, bank?, note? }` |
+| `mapping` | no | Decode/edit descriptor: `kind` (`"raw-image"`, `"raw-audio"`, `"compressed"`, `"exe-indexed"`, `"companion"`, `"opaque"`), optional `params`, `paired_with`, `relations`, `inner_format`, `opaque_class`, `evidence` |
+| `verified` | no | `true` when verified against the target ROM |
+
+### Minimal WonderSwan example
+
+```json
+{
+  "schema": "formatkit.asset-map.v1",
+  "schema_version": 1,
+  "kit": "swankit",
+  "media": {
+    "kind": "flat-rom",
+    "fingerprint": {
+      "rom_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "total_bytes": 524288
+  },
+  "entries": [
+    {
+      "id": "title_palette",
+      "offset": 4096,
+      "size": 32,
+      "status": "mapped",
+      "format_id": "ws.palette.rgb444",
+      "mapping": {
+        "kind": "raw-image",
+        "inner_format": "palette"
+      }
+    },
+    {
+      "id": "dialogue_0",
+      "offset": 8192,
+      "size": 256,
+      "status": "mapped",
+      "format_id": "ws.text.script-sjis",
+      "mapping": {
+        "kind": "opaque",
+        "inner_format": "text",
+        "opaque_class": "script",
+        "params": {
+          "format": {
+            "text_format": "script-sjis",
+            "line_break": [13, 10],
+            "terminators": [[0]]
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
+### Converting between schemas
+
+```bash
+# Convert legacy swankit-asset-map/1 to formatkit.asset-map.v1 (offline, requires explicit lengths)
+swankit map convert --in legacy.map.json --out universal.map.json --to formatkit-v1
+
+# Convert and verify with ROM hashes/entropy populated
+swankit map convert --in legacy.map.json --out universal.map.json --to formatkit-v1 --rom game.wsc
+
+# Convert formatkit.asset-map.v1 back to swankit-asset-map/1
+swankit map convert --in universal.map.json --out legacy.map.json --to v1 --force
+```

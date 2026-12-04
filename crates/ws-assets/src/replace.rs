@@ -236,24 +236,39 @@ pub fn replace_with(
         }
         let stored = encode_payload(asset, payload)?;
         let capacity = allocation_capacity(asset, old.offset, old.length, rom.len())?;
+        let is_raw_script_text = asset.codec == Codec::Raw
+            && (crate::script_sjis::is_script_sjis(asset)
+                || (asset.kind == Kind::Text && asset.relations.charmap.is_none()));
         if stored.len() <= capacity {
             out[old.offset..old.offset + stored.len()].copy_from_slice(&stored);
             if let Some(pad) = asset.format.pad {
                 let pad = u8::try_from(pad.0).map_err(|_| malformed("pad must be a byte"))?;
+                out[old.offset + stored.len()..old.offset + capacity].fill(pad);
+            } else if is_raw_script_text && stored.len() < capacity {
+                let pad = asset
+                    .format
+                    .terminators
+                    .as_deref()
+                    .and_then(|t| t.first())
+                    .and_then(|seq| seq.first().copied())
+                    .unwrap_or(0x00);
                 out[old.offset + stored.len()..old.offset + capacity].fill(pad);
             }
             // A self-delimited stream's declared length is its consumed extent.
             if let Some(a) = new_map.assets.iter_mut().find(|a| a.id == *id) {
                 if asset.reserved_capacity.is_some()
                     || (a.length.is_some()
-                        && (asset.codec.terminated() || asset.codec == Codec::Lzss12))
+                        && (asset.codec.terminated()
+                            || asset.codec == Codec::Lzss12
+                            || is_raw_script_text))
                 {
                     a.length = Some(Num(stored.len() as u64));
                 }
                 if capacity > stored.len()
                     && (asset.reserved_capacity.is_some()
                         || asset.codec.terminated()
-                        || asset.codec == Codec::Lzss12)
+                        || asset.codec == Codec::Lzss12
+                        || is_raw_script_text)
                 {
                     // The verified original stored extent is an allocation
                     // proof even when its length was inferred from a terminator.

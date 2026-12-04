@@ -524,9 +524,17 @@ pub fn replace_asset_with_kind_impl(
     let outcome = replace(asset_map, charmaps, rom, &replacement).map_err(|e| e.to_string())?;
     let ips_patch = ws_patch::create(rom, &outcome.rom).map_err(|e| e.to_string())?;
     let updated_map_json = match &bundle.loaded {
-        LoadedAssetMap::FormatkitV1(_) => {
-            let fk = ws_assets::to_formatkit_v1(&outcome.map, &outcome.rom)
-                .map_err(|e| e.to_string())?;
+        LoadedAssetMap::FormatkitV1(orig_doc) => {
+            let fk = ws_assets::update_formatkit_v1_after_replace(
+                orig_doc,
+                asset_map,
+                &outcome.map,
+                charmaps,
+                rom,
+                &outcome.rom,
+                entry_id,
+            )
+            .map_err(|e| e.to_string())?;
             serde_json::to_string(&fk).map_err(|e| e.to_string())?
         }
         LoadedAssetMap::SwankitV1(_) => {
@@ -698,11 +706,19 @@ pub fn inspect_save_impl(save: &[u8], title_id: Option<&str>) -> Result<String, 
         })
         .collect();
 
+    let all_checks_true = checks
+        .as_object()
+        .is_some_and(|m| m.values().all(|v| v.as_bool() == Some(true)));
+    let checks_ok = evidence.is_some() && all_checks_true;
+    let repair_supported = fmt.repair_supported();
+
     let out = json!({
         "id": fmt.id,
         "title": format_save_title(&fmt.id),
         "size": save.len(),
         "valid": evidence.is_some(),
+        "checks_ok": checks_ok,
+        "repair_supported": repair_supported,
         "evidence": evidence,
         "checks": checks,
         "decoded": decoded,
@@ -741,6 +757,74 @@ fn resolve_field_index(fmt: &SaveFormat, name: &str) -> Result<usize, String> {
     }
 }
 
+fn is_scalar_save_field(field: &ws_saves::Field) -> bool {
+    matches!(
+        (field.size, field.encoding.as_str()),
+        (1, "u8") | (2, "u16le") | (4, "u32le")
+    )
+}
+
+fn parse_hex_bytes(s: &str) -> Result<Vec<u8>, String> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let has_delimiters = trimmed
+        .chars()
+        .any(|c| c.is_ascii_whitespace() || matches!(c, ',' | ':' | '-'));
+    let mut out = Vec::new();
+    if has_delimiters {
+        for raw_tok in trimmed.split(|c: char| c.is_ascii_whitespace() || matches!(c, ',' | ':' | '-')) {
+            if raw_tok.is_empty() {
+                continue;
+            }
+            let tok = raw_tok
+                .strip_prefix("0x")
+                .or_else(|| raw_tok.strip_prefix("0X"))
+                .unwrap_or(raw_tok);
+            if tok.is_empty() || !tok.len().is_multiple_of(2) {
+                return Err(format!("invalid hex byte token {raw_tok:?}"));
+            }
+            for chunk in tok.as_bytes().chunks_exact(2) {
+                let pair = std::str::from_utf8(chunk)
+                    .map_err(|_| format!("invalid hex byte token {raw_tok:?}"))?;
+                let byte = u8::from_str_radix(pair, 16)
+                    .map_err(|_| format!("invalid hex byte {pair:?}"))?;
+                out.push(byte);
+            }
+        }
+    } else {
+        let hex = trimmed
+            .strip_prefix("0x")
+            .or_else(|| trimmed.strip_prefix("0X"))
+            .unwrap_or(trimmed);
+        if !hex.len().is_multiple_of(2) {
+            return Err(format!(
+                "hex string must have an even number of digits, got {} chars",
+                hex.len()
+            ));
+        }
+        for chunk in hex.as_bytes().chunks_exact(2) {
+            let pair = std::str::from_utf8(chunk)
+                .map_err(|_| format!("invalid hex string {trimmed:?}"))?;
+            let byte =
+                u8::from_str_radix(pair, 16).map_err(|_| format!("invalid hex byte {pair:?}"))?;
+            out.push(byte);
+        }
+    }
+    Ok(out)
+}
+
+fn normalize_edit_value(field: &ws_saves::Field, value: Value) -> Result<Value, String> {
+    if !is_scalar_save_field(field) {
+        if let Value::String(hex_str) = &value {
+            let bytes = parse_hex_bytes(hex_str)?;
+            return Ok(Value::Array(bytes.into_iter().map(Value::from).collect()));
+        }
+    }
+    Ok(value)
+}
+
 fn parse_save_edits(fmt: &SaveFormat, edits_json: &str) -> Result<Vec<ParsedEdit>, String> {
     let root: Value =
         serde_json::from_str(edits_json).map_err(|e| format!("invalid edits_json: {e}"))?;
@@ -751,9 +835,9 @@ fn parse_save_edits(fmt: &SaveFormat, edits_json: &str) -> Result<Vec<ParsedEdit
                 let obj = item
                     .as_object()
                     .ok_or_else(|| "each edit entry must be a JSON object".to_owned())?;
-                let field_index = if let Some(idx) = obj.get("field").and_then(Value::as_u64) {
+                let field_index = if let Some(idx) = obj.get("index").and_then(Value::as_u64) {
                     usize::try_from(idx).map_err(|_| "field index overflow".to_owned())?
-                } else if let Some(idx) = obj.get("index").and_then(Value::as_u64) {
+                } else if let Some(idx) = obj.get("field").and_then(Value::as_u64) {
                     usize::try_from(idx).map_err(|_| "field index overflow".to_owned())?
                 } else if let Some(name) = obj
                     .get("name")
@@ -762,15 +846,16 @@ fn parse_save_edits(fmt: &SaveFormat, edits_json: &str) -> Result<Vec<ParsedEdit
                 {
                     resolve_field_index(fmt, name)?
                 } else {
-                    return Err("edit entry must specify \"field\", \"index\", or \"name\"".into());
+                    return Err("edit entry must specify \"index\", \"field\", or \"name\"".into());
                 };
                 if field_index >= fmt.fields.len() {
                     return Err(format!("field index {field_index} out of range"));
                 }
-                let value = obj
+                let raw_value = obj
                     .get("value")
                     .cloned()
                     .ok_or_else(|| "edit entry missing \"value\"".to_owned())?;
+                let value = normalize_edit_value(&fmt.fields[field_index], raw_value)?;
                 let all_copies = obj.get("all_copies").and_then(Value::as_bool);
                 edits.push(ParsedEdit {
                     field_index,
@@ -782,8 +867,9 @@ fn parse_save_edits(fmt: &SaveFormat, edits_json: &str) -> Result<Vec<ParsedEdit
         }
         Value::Object(map) => {
             let mut edits = Vec::with_capacity(map.len());
-            for (key, value) in map {
+            for (key, raw_value) in map {
                 let field_index = resolve_field_index(fmt, &key)?;
+                let value = normalize_edit_value(&fmt.fields[field_index], raw_value)?;
                 edits.push(ParsedEdit {
                     field_index,
                     value,
@@ -807,16 +893,28 @@ pub fn edit_save_impl(save: &[u8], title_id: &str, edits_json: &str) -> Result<V
         ));
     }
     let edits = parse_save_edits(fmt, edits_json)?;
+    let ctx = DecodeContext::default();
+
+    // Match native ws-saves / swankit::save::require_usable_input: refuse field
+    // edits on an image that has no usable record for this definition.
+    if !edits.is_empty()
+        && fmt
+            .recognize_with_context(save, "save.bin", &ctx)
+            .map_err(|e| e.to_string())?
+            .is_none()
+    {
+        return Err(format!(
+            "save image has no usable record for definition {}",
+            fmt.id
+        ));
+    }
+
     let mut out = save.to_vec();
 
-    for edit in edits {
+    for edit in &edits {
         let targets: Vec<usize> = match edit.all_copies {
             Some(false) => vec![edit.field_index],
-            Some(true) => fmt
-                .copy_group_for_field(edit.field_index)
-                .map(|g| g.fields.clone())
-                .unwrap_or_else(|| vec![edit.field_index]),
-            None => fmt
+            Some(true) | None => fmt
                 .copy_group_for_field(edit.field_index)
                 .map(|g| g.fields.clone())
                 .unwrap_or_else(|| vec![edit.field_index]),
@@ -831,12 +929,23 @@ pub fn edit_save_impl(save: &[u8], title_id: &str, edits_json: &str) -> Result<V
         }
     }
 
-    let ctx = DecodeContext::default();
-    if let Err(err) = fmt.fix_with_context(&mut out, "save.bin", &ctx) {
-        let msg = err.to_string();
-        if !msg.contains("no checksum to repair") && !msg.contains("refuse_repair") {
-            return Err(msg);
-        }
+    if fmt.repair_supported() {
+        fmt.fix_with_context(&mut out, "save.bin", &ctx)
+            .map_err(|e| e.to_string())?;
+    } else if edits.is_empty() {
+        return Err(format!(
+            "save definition {} does not support checksum repair",
+            fmt.id
+        ));
+    }
+
+    // Post-edit / post-repair usability check matching native ws-saves.
+    if fmt
+        .recognize_with_context(&out, "save.bin", &ctx)
+        .map_err(|e| e.to_string())?
+        .is_none()
+    {
+        return Err("save has no usable record after edit/repair".into());
     }
     Ok(out)
 }
@@ -1859,51 +1968,46 @@ mod tests {
 
     #[test]
     fn inspect_and_edit_save_repairs_checksums_and_copy_groups() {
-        // Pick the first bundled definition that has both a scalar field and a copy group
         let formats = ws_saves::formats().expect("formats");
-        let fmt = formats
-            .iter()
-            .find(|f| {
-                !f.copy_groups().is_empty()
-                    && f.definition()["media"][0]["sizes"][0]
-                        .as_u64()
-                        .is_some()
-            })
-            .expect("bundled format with copy_groups");
-        let size = fmt.definition()["media"][0]["sizes"][0].as_u64().unwrap() as usize;
-
-        // Build a synthetic image of the declared size and repair it via fix()
-        let mut save = vec![0u8; size];
         let ctx = DecodeContext::default();
-        // Ensure fix works or test inspect + edit on a format whose fix() succeeds on zeroed buffer
+        // Pick a bundled definition with a copy group whose repaired buffer is recognized as usable.
         let (target_fmt, base_save, group_field_idx, new_val) = formats
             .iter()
             .filter(|f| !f.copy_groups().is_empty())
             .find_map(|f| {
                 let sz = f.definition()["media"][0]["sizes"][0].as_u64()? as usize;
-                let mut buf = vec![0u8; sz];
-                let group = f.copy_groups().first()?;
-                let field_idx = *group.fields.first()?;
-                let field = &f.fields[field_idx];
-                let val = match (field.size, field.encoding.as_str()) {
-                    (1, "u8") => json!(7),
-                    (2, "u16le") => json!(42),
-                    (4, "u32le") => json!(1234),
-                    _ => return None,
-                };
-                if f.validate_field_value(field_idx, &val).is_err() {
-                    return None;
-                }
-                if f.fix_with_context(&mut buf, "save.bin", &ctx).is_err() {
-                    return None;
-                }
+                let buf = [0x00u8, 0x01u8].into_iter().find_map(|fill| {
+                    let mut b = vec![fill; sz];
+                    f.fix_with_context(&mut b, "save.bin", &ctx).ok()?;
+                    f.recognize_with_context(&b, "save.bin", &ctx).ok()?.as_ref()?;
+                    Some(b)
+                })?;
+                let (field_idx, val) = f.copy_groups().iter().find_map(|group| {
+                    let field_idx = *group.fields.first()?;
+                    let field = &f.fields[field_idx];
+                    let val = match (field.size, field.encoding.as_str()) {
+                        (1, "u8") => json!(7),
+                        (2, "u16le") => json!(42),
+                        (4, "u32le") => json!(1234),
+                        _ => return None,
+                    };
+                    if f.validate_field_value(field_idx, &val).is_err() {
+                        return None;
+                    }
+                    let mut probe = buf.clone();
+                    for &m in &group.fields {
+                        f.set_field(&mut probe, m, &val).ok()?;
+                    }
+                    f.fix_with_context(&mut probe, "save.bin", &ctx).ok()?;
+                    f.recognize_with_context(&probe, "save.bin", &ctx).ok()?.as_ref()?;
+                    if f.fields[field_idx].read(&probe).ok()? != val {
+                        return None;
+                    }
+                    Some((field_idx, val))
+                })?;
                 Some((f, buf, field_idx, val))
             })
-            .unwrap_or_else(|| {
-                let _ = fmt.fix_with_context(&mut save, "save.bin", &ctx);
-                let field_idx = fmt.copy_groups()[0].fields[0];
-                (fmt, save, field_idx, json!(1))
-            });
+            .expect("bundled copy_groups definition with usable repaired save");
 
         // Inspect with explicit title_id
         let inspected: Value = serde_json::from_str(
@@ -2941,5 +3045,235 @@ mod tests {
         )
         .expect("edit GunPey_Japan without checksum");
         assert_eq!(edited_gp[18], 12);
+    }
+
+    #[test]
+    fn inspect_and_edit_save_expose_checks_ok_repair_supported_and_hex_bytes() {
+        let ctx = DecodeContext::default();
+        // Verify repair_supported is false on a checksum-less definition and true on a repairable one.
+        let formats = ws_saves::formats().expect("formats");
+        let no_repair_fmt = formats
+            .iter()
+            .find(|f| !f.repair_supported())
+            .expect("at least one checksum-less definition");
+        let repair_fmt = formats
+            .iter()
+            .find(|f| f.repair_supported())
+            .expect("at least one repairable definition");
+        assert!(!no_repair_fmt.repair_supported());
+        assert!(repair_fmt.repair_supported());
+
+        // Inspect a zero-filled image against the checksum-less definition.
+        let size = no_repair_fmt.definition()["media"][0]["sizes"][0]
+            .as_u64()
+            .expect("declared media size") as usize;
+        let zero_img = vec![0u8; size];
+        let inspected: Value = serde_json::from_str(
+            &inspect_save_impl(&zero_img, Some(&no_repair_fmt.id)).expect("inspect"),
+        )
+        .unwrap();
+        assert_eq!(inspected["repair_supported"], json!(false));
+        assert!(inspected["checks_ok"].is_boolean());
+        for (i, field) in inspected["fields"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(field["index"], json!(i));
+        }
+        // Empty-edit repair request on a checksum-less definition is refused.
+        assert!(edit_save_impl(&zero_img, &no_repair_fmt.id, "[]").is_err());
+
+        // Test hex-string parsing for bytes fields.
+        assert_eq!(parse_hex_bytes("01 02 ff").unwrap(), vec![0x01, 0x02, 0xFF]);
+        assert_eq!(parse_hex_bytes("0102ff").unwrap(), vec![0x01, 0x02, 0xFF]);
+        assert_eq!(
+            parse_hex_bytes("0x0a, 0x0B: 0x0c").unwrap(),
+            vec![0x0A, 0x0B, 0x0C]
+        );
+        assert!(parse_hex_bytes("010").is_err());
+
+        // Find a definition with a bytes field and a valid save image (by repairing a zero image).
+        let bytes_test = formats.iter().find_map(|f| {
+            if !f.repair_supported() {
+                return None;
+            }
+            let sz = f.definition()["media"][0]["sizes"][0].as_u64()? as usize;
+            let mut img = vec![0u8; sz];
+            f.fix_with_context(&mut img, "save.bin", &ctx).ok()?;
+            f.recognize_with_context(&img, "save.bin", &ctx).ok()?.as_ref()?;
+            let (idx, fld) = f
+                .fields
+                .iter()
+                .enumerate()
+                .find(|(_, fld)| !is_scalar_save_field(fld) && (1..=8).contains(&fld.size))?;
+            // Ensure editing to a simple non-zero byte pattern passes constraints.
+            let candidate_bytes: Vec<u8> = (1..=fld.size as u8).collect();
+            let candidate_val = Value::Array(candidate_bytes.iter().copied().map(Value::from).collect());
+            if f.validate_field_value(idx, &candidate_val).is_err() {
+                return None;
+            }
+            let mut probe = img.clone();
+            f.set_field(&mut probe, idx, &candidate_val).ok()?;
+            f.fix_with_context(&mut probe, "save.bin", &ctx).ok()?;
+            f.recognize_with_context(&probe, "save.bin", &ctx).ok()?.as_ref()?;
+            if f.fields[idx].read(&probe).ok()? != candidate_val {
+                return None;
+            }
+            Some((f, img, idx, candidate_bytes))
+        });
+
+        if let Some((fmt, img, idx, expected_bytes)) = bytes_test {
+            let hex_spaced = expected_bytes
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let edits = json!([{ "index": idx, "value": hex_spaced }]).to_string();
+            let patched = edit_save_impl(&img, &fmt.id, &edits).expect("edit bytes via hex");
+            let read_back = fmt.fields[idx].read(&patched).expect("read back");
+            let expected_json: Value = expected_bytes.into_iter().map(Value::from).collect();
+            assert_eq!(read_back, expected_json);
+        }
+    }
+
+    #[test]
+    fn replace_asset_with_kind_preserves_non_mapped_entries_and_english_script_sjis() {
+        use ws_assets::formatkit::{
+            FormatkitAssetMapV1, FormatkitEntry, FormatkitFingerprint, FormatkitMapping,
+            FormatkitMappingKind, FormatkitMedia, FormatkitMediaKind, FormatkitOpaqueClass,
+            FormatkitStatus, FORMATKIT_SCHEMA, FORMATKIT_SCHEMA_VERSION,
+        };
+
+        let mut rom = vec![0xFFu8; 64 * 1024];
+        let offset = 0x1000usize;
+        let jp_bytes = formatkit_core::text::encode_cp932("こんにちは世界！").unwrap();
+        let mut payload = vec![0x01, 0x05];
+        payload.extend_from_slice(&jp_bytes);
+        payload.push(0x00);
+        rom[offset..offset + payload.len()].copy_from_slice(&payload);
+        ws_assets::fix_checksum(&mut rom).unwrap();
+
+        let mut params = serde_json::Map::new();
+        params.insert(
+            "format".into(),
+            json!({
+                "text_format": "script-sjis",
+                "terminators": [[0]]
+            }),
+        );
+
+        let doc = FormatkitAssetMapV1 {
+            schema: FORMATKIT_SCHEMA.into(),
+            schema_version: FORMATKIT_SCHEMA_VERSION,
+            kit: "swankit".into(),
+            media: FormatkitMedia {
+                kind: FormatkitMediaKind::FlatRom,
+                fingerprint: FormatkitFingerprint {
+                    rom_sha256: Some(ws_assets::sha256_hex(&rom)),
+                    pvd_sha256: None,
+                    main_exe_sha256: None,
+                },
+                total_bytes: Some(rom.len() as u64),
+                file_count: None,
+            },
+            free_space: Vec::new(),
+            shared: None,
+            entries: vec![
+                FormatkitEntry {
+                    id: "dialogue_0".into(),
+                    path: None,
+                    offset: Some(offset as u64),
+                    lba: None,
+                    size: payload.len() as u64,
+                    reserved_capacity: None,
+                    sha256: Some(ws_assets::sha256_hex(&payload)),
+                    status: FormatkitStatus::Mapped,
+                    format_id: Some("ws.text.script-sjis".into()),
+                    entropy: Some(ws_assets::shannon_entropy(&payload)),
+                    code_refs: None,
+                    references: Vec::new(),
+                    mapping: Some(FormatkitMapping {
+                        kind: FormatkitMappingKind::Opaque,
+                        params: Some(params),
+                        paired_with: None,
+                        relations: Default::default(),
+                        inner_format: Some("text".into()),
+                        opaque_class: Some(FormatkitOpaqueClass::Script),
+                        evidence: None,
+                    }),
+                    verified: Some(true),
+                },
+                FormatkitEntry {
+                    id: "research_identified_0".into(),
+                    path: None,
+                    offset: Some(0x2000),
+                    lba: None,
+                    size: 64,
+                    reserved_capacity: None,
+                    sha256: None,
+                    status: FormatkitStatus::Identified,
+                    format_id: None,
+                    entropy: None,
+                    code_refs: None,
+                    references: Vec::new(),
+                    mapping: None,
+                    verified: None,
+                },
+                FormatkitEntry {
+                    id: "research_unknown_0".into(),
+                    path: None,
+                    offset: Some(0x3000),
+                    lba: None,
+                    size: 128,
+                    reserved_capacity: None,
+                    sha256: None,
+                    status: FormatkitStatus::Unknown,
+                    format_id: None,
+                    entropy: None,
+                    code_refs: None,
+                    references: Vec::new(),
+                    mapping: None,
+                    verified: None,
+                },
+            ],
+        };
+        let map_json = serde_json::to_string(&doc).unwrap();
+
+        let en_text = "<0x01><0x05>Hello!<0x00>";
+        let out = replace_asset_with_kind_impl(
+            &rom,
+            &map_json,
+            "dialogue_0",
+            "text",
+            en_text.as_bytes(),
+        )
+        .expect("replace JP script-sjis with shorter ASCII English");
+
+        let updated: FormatkitAssetMapV1 =
+            serde_json::from_str(&out.updated_map_json).expect("parse updated_map_json");
+        assert_eq!(updated.entries.len(), 3);
+        assert_eq!(updated.entries[1].id, "research_identified_0");
+        assert_eq!(updated.entries[1].status, FormatkitStatus::Identified);
+        assert_eq!(updated.entries[2].id, "research_unknown_0");
+        assert_eq!(updated.entries[2].status, FormatkitStatus::Unknown);
+        assert_eq!(
+            updated.entries[0].reserved_capacity,
+            Some(payload.len() as u64)
+        );
+        assert!(updated.entries[0].size < payload.len() as u64);
+
+        // Previewing the patched ROM with the updated map returns the exact English text.
+        let preview = preview_asset_impl(
+            &out.patched_rom,
+            &out.updated_map_json,
+            "dialogue_0",
+            None,
+            None,
+            None,
+        )
+        .expect("preview EN after replace");
+        assert_eq!(
+            preview,
+            PreviewOutput::Text {
+                text: en_text.to_owned()
+            }
+        );
     }
 }

@@ -788,6 +788,274 @@ pub fn to_formatkit_v1(map: &AssetMap, rom: &[u8]) -> Result<FormatkitAssetMapV1
     to_formatkit_v1_with_charmaps(map, &charmaps, rom)
 }
 
+fn build_formatkit_entry(
+    asset: &Asset,
+    offset: u64,
+    size: u64,
+    slice: Option<&[u8]>,
+    verified: Option<bool>,
+) -> Result<FormatkitEntry> {
+    let (mkind, opaque_class) = mapping_kind_for(asset);
+
+    let paired_with = build_paired_with(&asset.relations);
+    let mapping_relations = build_mapping_relations(&asset.relations);
+    let fk_references: Vec<FormatkitReference> = asset
+        .references
+        .iter()
+        .map(reference_to_formatkit)
+        .collect();
+
+    let mut params = Map::new();
+    if asset.codec != Codec::Raw {
+        params.insert(
+            "codec".into(),
+            serde_json::to_value(asset.codec).map_err(|e| malformed(e.to_string()))?,
+        );
+    }
+    if asset.codec_params != CodecParams::default() {
+        params.insert(
+            "codec_params".into(),
+            serde_json::to_value(&asset.codec_params).map_err(|e| malformed(e.to_string()))?,
+        );
+    }
+    if asset.format != Format::default() {
+        params.insert(
+            "format".into(),
+            serde_json::to_value(&asset.format).map_err(|e| malformed(e.to_string()))?,
+        );
+    }
+    if relations_need_params(&asset.relations) {
+        params.insert(
+            "relations".into(),
+            serde_json::to_value(&asset.relations).map_err(|e| malformed(e.to_string()))?,
+        );
+    }
+    if asset.references.iter().any(reference_needs_params) {
+        params.insert(
+            "references".into(),
+            serde_json::to_value(&asset.references).map_err(|e| malformed(e.to_string()))?,
+        );
+    }
+    if asset.references_complete {
+        params.insert("references_complete".into(), Value::Bool(true));
+    }
+    if !asset.overlaps.is_empty() {
+        params.insert(
+            "overlaps".into(),
+            serde_json::to_value(&asset.overlaps).map_err(|e| malformed(e.to_string()))?,
+        );
+    }
+    if let Some(addr) = &asset.address {
+        params.insert(
+            "address".into(),
+            serde_json::to_value(addr).map_err(|e| malformed(e.to_string()))?,
+        );
+    }
+    if asset.confidence != Confidence::default() {
+        params.insert(
+            "confidence".into(),
+            serde_json::to_value(asset.confidence).map_err(|e| malformed(e.to_string()))?,
+        );
+    }
+    if asset.evidence != Evidence::default() {
+        params.insert(
+            "evidence".into(),
+            serde_json::to_value(&asset.evidence).map_err(|e| malformed(e.to_string()))?,
+        );
+    }
+
+    let evidence_str = summarize_evidence(&asset.evidence);
+    let code_refs = asset.evidence.loader.as_ref().map(|l| vec![l.clone()]);
+
+    Ok(FormatkitEntry {
+        id: asset.id.clone(),
+        path: None,
+        offset: Some(offset),
+        lba: None,
+        size,
+        reserved_capacity: asset.reserved_capacity.map(|n| n.0),
+        sha256: slice.map(sha256_hex),
+        status: FormatkitStatus::Mapped,
+        format_id: Some(format_id_for(asset)),
+        entropy: slice.map(shannon_entropy),
+        code_refs,
+        references: fk_references,
+        mapping: Some(FormatkitMapping {
+            kind: mkind,
+            params: if params.is_empty() {
+                None
+            } else {
+                Some(params)
+            },
+            paired_with,
+            relations: mapping_relations,
+            inner_format: Some(asset.kind.name().into()),
+            opaque_class,
+            evidence: evidence_str,
+        }),
+        verified,
+    })
+}
+
+fn build_free_space_and_shared(
+    map: &AssetMap,
+    existing_extra: Option<&Map<String, Value>>,
+) -> Result<(Vec<FormatkitFreeSpace>, Option<FormatkitShared>)> {
+    let free_space: Vec<FormatkitFreeSpace> = map
+        .free_space
+        .iter()
+        .map(|f| FormatkitFreeSpace {
+            offset: f.offset.0,
+            size: f.length.0,
+            bank: None,
+            note: f.note.clone(),
+        })
+        .collect();
+
+    let mut extra = existing_extra.cloned().unwrap_or_default();
+    if map.free_space.iter().any(|f| f.fill.is_some()) {
+        let fills: Vec<Option<u64>> = map.free_space.iter().map(|f| f.fill.map(|n| n.0)).collect();
+        extra.insert(
+            "free_space_fills".into(),
+            serde_json::to_value(fills).map_err(|e| malformed(e.to_string()))?,
+        );
+    } else {
+        extra.remove("free_space_fills");
+    }
+
+    let shared = FormatkitShared {
+        charmaps: (!map.charmaps.is_empty()).then(|| map.charmaps.clone()),
+        palettes: (!map.palettes.is_empty()).then(|| map.palettes.clone()),
+        screens: (!map.screens.is_empty()).then(|| map.screens.clone()),
+        extra,
+    };
+    Ok((free_space, (!shared.is_empty()).then_some(shared)))
+}
+
+/// Convert `map` into a `formatkit.asset-map.v1` document without a ROM image.
+///
+/// Every asset in `map` must declare an explicit `length`. Per-entry `sha256`,
+/// `entropy`, and `verified` fields are omitted until verified against a ROM.
+pub fn to_formatkit_v1_unverified(map: &AssetMap) -> Result<FormatkitAssetMapV1> {
+    let mut entries = Vec::with_capacity(map.assets.len());
+    for asset in &map.assets {
+        let size = asset.length.map(|n| n.0).ok_or_else(|| {
+            malformed(format!(
+                "{}: converting without --rom requires an explicit length on every asset",
+                asset.id
+            ))
+        })?;
+        entries.push(build_formatkit_entry(asset, asset.offset.0, size, None, None)?);
+    }
+    let (free_space, shared) = build_free_space_and_shared(map, None)?;
+    let doc = FormatkitAssetMapV1 {
+        schema: FORMATKIT_SCHEMA.into(),
+        schema_version: FORMATKIT_SCHEMA_VERSION,
+        kit: KIT_NAME.into(),
+        media: FormatkitMedia {
+            kind: FormatkitMediaKind::FlatRom,
+            fingerprint: FormatkitFingerprint {
+                rom_sha256: Some(map.rom.sha256.clone()),
+                pvd_sha256: None,
+                main_exe_sha256: None,
+            },
+            total_bytes: Some(map.rom.size.0),
+            file_count: None,
+        },
+        free_space,
+        shared,
+        entries,
+    };
+    doc.check_structure()?;
+    Ok(doc)
+}
+
+/// Incrementally update an existing `formatkit.asset-map.v1` document in place
+/// after a replacement, re-decoding and re-hashing ONLY modified mapped entries
+/// and preserving all non-`mapped` (`identified`, `opaque`, `unknown`) entries.
+pub fn update_formatkit_v1_after_replace(
+    original: &FormatkitAssetMapV1,
+    old_map: &AssetMap,
+    updated_map: &AssetMap,
+    charmaps: &Charmaps,
+    old_rom: &[u8],
+    patched_rom: &[u8],
+    target_id: &str,
+) -> Result<FormatkitAssetMapV1> {
+    let old_by_id: BTreeMap<&str, &Asset> = old_map
+        .assets
+        .iter()
+        .map(|a| (a.id.as_str(), a))
+        .collect();
+    let new_by_id: BTreeMap<&str, &Asset> = updated_map
+        .assets
+        .iter()
+        .map(|a| (a.id.as_str(), a))
+        .collect();
+
+    let mut entries = Vec::with_capacity(original.entries.len());
+    for entry in &original.entries {
+        if entry.status != FormatkitStatus::Mapped {
+            // Preserve all non-mapped (identified, opaque, unknown) entries verbatim.
+            entries.push(entry.clone());
+            continue;
+        }
+        let Some(&new_asset) = new_by_id.get(entry.id.as_str()) else {
+            entries.push(entry.clone());
+            continue;
+        };
+        let old_asset = old_by_id.get(entry.id.as_str()).copied();
+        let meta_changed = entry.id == target_id || old_asset != Some(new_asset);
+        let bytes_changed = !meta_changed
+            && entry.offset.is_some_and(|off| {
+                let Ok(start) = usize::try_from(off) else {
+                    return true;
+                };
+                let Ok(len) = usize::try_from(entry.size) else {
+                    return true;
+                };
+                match start.checked_add(len) {
+                    Some(end) if end <= old_rom.len() && end <= patched_rom.len() => {
+                        old_rom[start..end] != patched_rom[start..end]
+                    }
+                    _ => true,
+                }
+            });
+        if meta_changed || bytes_changed {
+            let stored = decode_asset(updated_map, charmaps, patched_rom, &new_asset.id)?;
+            let slice = &patched_rom[stored.offset..stored.offset + stored.length];
+            entries.push(build_formatkit_entry(
+                new_asset,
+                stored.offset as u64,
+                stored.length as u64,
+                Some(slice),
+                Some(true),
+            )?);
+        } else {
+            entries.push(entry.clone());
+        }
+    }
+
+    let existing_extra = original.shared.as_ref().map(|s| &s.extra);
+    let (free_space, shared) = build_free_space_and_shared(updated_map, existing_extra)?;
+
+    let mut media = original.media.clone();
+    media.fingerprint.rom_sha256 = Some(updated_map.rom.sha256.clone());
+    media.total_bytes = Some(patched_rom.len() as u64);
+
+    let doc = FormatkitAssetMapV1 {
+        schema: original.schema.clone(),
+        schema_version: original.schema_version,
+        kit: original.kit.clone(),
+        media,
+        free_space,
+        shared,
+        entries,
+    };
+    doc.check_structure()?;
+    Ok(doc)
+}
+
 /// Verify `map` against `rom` with pre-loaded `charmaps` and convert it
 /// losslessly into a verified `formatkit.asset-map.v1` document.
 pub fn to_formatkit_v1_with_charmaps(
@@ -810,132 +1078,16 @@ pub fn to_formatkit_v1_with_charmaps(
     for asset in &map.assets {
         let stored = decode_asset(map, charmaps, rom, &asset.id)?;
         let slice = &rom[stored.offset..stored.offset + stored.length];
-        let (mkind, opaque_class) = mapping_kind_for(asset);
-
-        let paired_with = build_paired_with(&asset.relations);
-        let mapping_relations = build_mapping_relations(&asset.relations);
-        let fk_references: Vec<FormatkitReference> = asset
-            .references
-            .iter()
-            .map(reference_to_formatkit)
-            .collect();
-
-        let mut params = Map::new();
-        if asset.codec != Codec::Raw {
-            params.insert(
-                "codec".into(),
-                serde_json::to_value(asset.codec).map_err(|e| malformed(e.to_string()))?,
-            );
-        }
-        if asset.codec_params != CodecParams::default() {
-            params.insert(
-                "codec_params".into(),
-                serde_json::to_value(&asset.codec_params).map_err(|e| malformed(e.to_string()))?,
-            );
-        }
-        if asset.format != Format::default() {
-            params.insert(
-                "format".into(),
-                serde_json::to_value(&asset.format).map_err(|e| malformed(e.to_string()))?,
-            );
-        }
-        if relations_need_params(&asset.relations) {
-            params.insert(
-                "relations".into(),
-                serde_json::to_value(&asset.relations).map_err(|e| malformed(e.to_string()))?,
-            );
-        }
-        if asset.references.iter().any(reference_needs_params) {
-            params.insert(
-                "references".into(),
-                serde_json::to_value(&asset.references).map_err(|e| malformed(e.to_string()))?,
-            );
-        }
-        if asset.references_complete {
-            params.insert("references_complete".into(), Value::Bool(true));
-        }
-        if !asset.overlaps.is_empty() {
-            params.insert(
-                "overlaps".into(),
-                serde_json::to_value(&asset.overlaps).map_err(|e| malformed(e.to_string()))?,
-            );
-        }
-        if let Some(addr) = &asset.address {
-            params.insert(
-                "address".into(),
-                serde_json::to_value(addr).map_err(|e| malformed(e.to_string()))?,
-            );
-        }
-        if asset.confidence != Confidence::default() {
-            params.insert(
-                "confidence".into(),
-                serde_json::to_value(asset.confidence).map_err(|e| malformed(e.to_string()))?,
-            );
-        }
-        if asset.evidence != Evidence::default() {
-            params.insert(
-                "evidence".into(),
-                serde_json::to_value(&asset.evidence).map_err(|e| malformed(e.to_string()))?,
-            );
-        }
-
-        let evidence_str = summarize_evidence(&asset.evidence);
-        let code_refs = asset.evidence.loader.as_ref().map(|l| vec![l.clone()]);
-
-        entries.push(FormatkitEntry {
-            id: asset.id.clone(),
-            path: None,
-            offset: Some(stored.offset as u64),
-            lba: None,
-            size: stored.length as u64,
-            reserved_capacity: asset.reserved_capacity.map(|n| n.0),
-            sha256: Some(sha256_hex(slice)),
-            status: FormatkitStatus::Mapped,
-            format_id: Some(format_id_for(asset)),
-            entropy: Some(shannon_entropy(slice)),
-            code_refs,
-            references: fk_references,
-            mapping: Some(FormatkitMapping {
-                kind: mkind,
-                params: if params.is_empty() {
-                    None
-                } else {
-                    Some(params)
-                },
-                paired_with,
-                relations: mapping_relations,
-                inner_format: Some(asset.kind.name().into()),
-                opaque_class,
-                evidence: evidence_str,
-            }),
-            verified: Some(true),
-        });
+        entries.push(build_formatkit_entry(
+            asset,
+            stored.offset as u64,
+            stored.length as u64,
+            Some(slice),
+            Some(true),
+        )?);
     }
 
-    let free_space: Vec<FormatkitFreeSpace> = map
-        .free_space
-        .iter()
-        .map(|f| FormatkitFreeSpace {
-            offset: f.offset.0,
-            size: f.length.0,
-            bank: None,
-            note: f.note.clone(),
-        })
-        .collect();
-
-    let mut shared = FormatkitShared {
-        charmaps: (!map.charmaps.is_empty()).then(|| map.charmaps.clone()),
-        palettes: (!map.palettes.is_empty()).then(|| map.palettes.clone()),
-        screens: (!map.screens.is_empty()).then(|| map.screens.clone()),
-        extra: Map::new(),
-    };
-    if map.free_space.iter().any(|f| f.fill.is_some()) {
-        let fills: Vec<Option<u64>> = map.free_space.iter().map(|f| f.fill.map(|n| n.0)).collect();
-        shared.extra.insert(
-            "free_space_fills".into(),
-            serde_json::to_value(fills).map_err(|e| malformed(e.to_string()))?,
-        );
-    }
+    let (free_space, shared) = build_free_space_and_shared(map, None)?;
 
     let doc = FormatkitAssetMapV1 {
         schema: FORMATKIT_SCHEMA.into(),
@@ -952,7 +1104,7 @@ pub fn to_formatkit_v1_with_charmaps(
             file_count: None,
         },
         free_space,
-        shared: (!shared.is_empty()).then_some(shared),
+        shared,
         entries,
     };
     doc.check_structure()?;

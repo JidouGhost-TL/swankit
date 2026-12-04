@@ -759,6 +759,24 @@ impl Format {
         normalize(&mut out);
         Ok(out)
     }
+    /// Whether this save definition declares a checksum/mirror repair routine
+    /// (false for checksum-less `refuse_repair` definitions or programs without `--fix`).
+    pub fn repair_supported(&self) -> bool {
+        fn json_contains_str(val: &Json, needle: &str) -> bool {
+            match val {
+                Json::String(s) => s == needle,
+                Json::Array(items) => items.iter().any(|v| json_contains_str(v, needle)),
+                Json::Object(map) => map.values().any(|v| json_contains_str(v, needle)),
+                _ => false,
+            }
+        }
+        let entry = &self.definition["entry"];
+        if entry["mode"] == "direct" {
+            matches!(entry["fix"].as_str(), Some(name) if name != "refuse_repair")
+        } else {
+            json_contains_str(&self.definition["program"], "--fix")
+        }
+    }
     /// Apply the title's documented repair transactionally, preserving image length.
     pub fn fix(&self, bytes: &mut [u8], name: &str) -> Result<()> {
         self.fix_with_context(bytes, name, &DecodeContext::default())

@@ -164,10 +164,17 @@ struct RunStats {
     valid_run_bytes: usize,
     valid_kana_chars: usize,
     valid_kanji_chars: usize,
+    valid_ascii_alpha_chars: usize,
 }
 
 fn flush_run(run_bytes: &mut usize, run_chars: &mut Vec<char>, min_run: usize, stats: &mut RunStats) {
-    if *run_bytes >= min_run {
+    let is_ascii_only = !run_chars.is_empty() && run_chars.iter().all(|c| c.is_ascii());
+    let effective_min = if is_ascii_only {
+        min_run.min(3)
+    } else {
+        min_run
+    };
+    if *run_bytes >= effective_min {
         let start = run_chars
             .iter()
             .position(|&c| c != ' ' && c != '\u{3000}')
@@ -184,10 +191,12 @@ fn flush_run(run_bytes: &mut usize, run_chars: &mut Vec<char>, min_run: usize, s
         if is_genuine_dialogue_run(trimmed) {
             let kana = trimmed.iter().filter(|&&c| is_kana(c)).count();
             let kanji = trimmed.iter().filter(|&&c| is_kanji(c)).count();
+            let ascii_alpha = trimmed.iter().filter(|&&c| c.is_ascii_alphabetic()).count();
             stats.valid_runs += 1;
             stats.valid_run_bytes += *run_bytes;
             stats.valid_kana_chars += kana;
             stats.valid_kanji_chars += kanji;
+            stats.valid_ascii_alpha_chars += ascii_alpha;
         }
     }
     *run_bytes = 0;
@@ -200,6 +209,15 @@ fn is_genuine_dialogue_run(chars: &[char]) -> bool {
     }
     // Reject uniform single-character fill patterns (e.g., repeated 2-byte VRAM fills).
     if chars.len() >= 4 && chars.iter().all(|&c| c == chars[0]) {
+        return false;
+    }
+    // Reject alternating 2-character fill patterns (e.g., "ABABABAB...").
+    if chars.len() >= 8
+        && chars
+            .iter()
+            .enumerate()
+            .all(|(i, &c)| c == chars[i % 2])
+    {
         return false;
     }
     if chars.len() >= 6 {
@@ -224,13 +242,37 @@ fn is_genuine_dialogue_run(chars: &[char]) -> bool {
     }
     let kana = chars.iter().filter(|&&c| is_kana(c)).count();
     let kanji = chars.iter().filter(|&&c| is_kanji(c)).count();
-    if kana + kanji < 2 {
-        return false;
+    if kana + kanji >= 2 && !(kana == 0 && kanji < 3 && chars.len() <= 3) {
+        return true;
     }
-    if kana == 0 && kanji < 3 && chars.len() <= 3 {
-        return false;
+    // Accept genuine printable ASCII dialogue runs (e.g., English translations)
+    // while still rejecting high-entropy binary, pure-numeric, or symbol garbage.
+    if chars.iter().all(char::is_ascii) {
+        let ascii_alpha = chars.iter().filter(|&&c| c.is_ascii_alphabetic()).count();
+        let weird_symbols = chars
+            .iter()
+            .filter(|&&c| {
+                !c.is_ascii_alphanumeric()
+                    && c != ' '
+                    && !matches!(
+                        c,
+                        '.' | ',' | '!' | '?' | '\'' | '"' | '-' | ':' | ';' | '(' | ')' | '/'
+                            | '#' | '&' | '+' | '%' | '$'
+                    )
+            })
+            .count();
+        if ascii_alpha >= 2
+            && ascii_alpha.saturating_mul(100) >= chars.len().saturating_mul(50)
+            && weird_symbols.saturating_mul(100) <= chars.len().saturating_mul(15)
+            && (ascii_alpha < 3
+                || chars.iter().any(|&c| {
+                    matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u' | 'y')
+                }))
+        {
+            return true;
+        }
     }
-    true
+    false
 }
 
 fn longest_matching_terminator<'a>(bytes: &[u8], terminators: &'a [Vec<u8>]) -> Option<&'a [u8]> {
@@ -359,21 +401,26 @@ pub fn decode_script_sjis(bytes: &[u8], params: &ScriptSjisParams<'_>) -> Result
 
     if stats.valid_runs == 0 {
         return Err(malformed(
-            "script-sjis payload contains no genuine Shift-JIS dialogue runs",
+            "script-sjis payload contains no genuine dialogue runs",
         ));
     }
-    if bytes.len() >= 128
-        && (stats.valid_run_bytes.saturating_mul(100) < bytes.len().saturating_mul(10)
-            || stats.valid_kana_chars == 0)
-    {
-        return Err(malformed(format!(
-            "script-sjis payload failed Japanese dialogue density check ({} runs, {}/{} bytes, {} kana, {} kanji)",
-            stats.valid_runs,
-            stats.valid_run_bytes,
-            bytes.len(),
-            stats.valid_kana_chars,
-            stats.valid_kanji_chars
-        )));
+    if bytes.len() >= 128 {
+        let has_jp = stats.valid_kana_chars > 0;
+        let has_en = stats.valid_ascii_alpha_chars >= 16
+            && stats.valid_run_bytes.saturating_mul(100) >= bytes.len().saturating_mul(20);
+        if stats.valid_run_bytes.saturating_mul(100) < bytes.len().saturating_mul(10)
+            || (!has_jp && !has_en)
+        {
+            return Err(malformed(format!(
+                "script-sjis payload failed dialogue density check ({} runs, {}/{} bytes, {} kana, {} kanji, {} ascii)",
+                stats.valid_runs,
+                stats.valid_run_bytes,
+                bytes.len(),
+                stats.valid_kana_chars,
+                stats.valid_kanji_chars,
+                stats.valid_ascii_alpha_chars
+            )));
+        }
     }
 
     Ok(DecodedText {
@@ -511,8 +558,8 @@ mod tests {
         assert!(decode_script_sjis(&[], &params).is_err());
         assert!(decode_script_sjis(&[0x00; 64], &params).is_err());
 
-        // Pure ASCII with no Japanese dialogue
-        assert!(decode_script_sjis(b"HELLO WORLD 1234567890\x00", &params).is_err());
+        // Pure numeric / punctuation garbage with no genuine dialogue
+        assert!(decode_script_sjis(b"1234567890 !@#$%^&*()\x00", &params).is_err());
 
         // Repeated 2-byte VRAM fill pattern (0x82 0xD9 = 'ほ' repeated)
         let mut vram_fill = Vec::new();
@@ -578,5 +625,161 @@ mod tests {
 
         // Bare CR without LF is still rejected.
         assert!(encode_script_sjis("こんにちは\r世界", &params_with_lb).is_err());
+    }
+
+    #[test]
+    fn accepts_ascii_only_english_dialogue_short_and_long() {
+        let params = ScriptSjisParams {
+            line_break: Some(&[0x0D, 0x0A]),
+            terminators: Some(&[vec![0x00]]),
+            min_run: 4,
+        };
+        let short = b"<0x01>Yes\r\nHello, world!\x00";
+        let encoded_short = encode_script_sjis("<0x01>Yes\nHello, world!<0x00>", &params).unwrap();
+        let decoded_short = decode_script_sjis(&encoded_short, &params).expect("short English");
+        assert_eq!(decoded_short.text, "<0x01>Yes\nHello, world!<0x00>");
+        assert!(!short.is_empty());
+
+        // >= 128 bytes ASCII-only English RPG dialogue block
+        let mut long_text = String::new();
+        for idx in 0..8 {
+            long_text.push_str(&format!(
+                "<0x01><0x05>Welcome to town #{idx}!\nRest at the inn to recover HP.<0x00>"
+            ));
+        }
+        let encoded_long = encode_script_sjis(&long_text, &params).unwrap();
+        assert!(encoded_long.len() >= 128);
+        let decoded_long = decode_script_sjis(&encoded_long, &params).expect("long English");
+        assert_eq!(decoded_long.text, long_text);
+        assert_eq!(
+            encode_script_sjis(&decoded_long.text, &params).unwrap(),
+            encoded_long
+        );
+    }
+
+    #[test]
+    fn jp_to_en_replace_verify_extract_replace_round_trip_and_tail_padding() {
+        use crate::extract::{extract, ExtractedFile};
+        use crate::map::{Asset, AssetMap, Format, Num, RomIdentity};
+        use crate::replace::{fix_checksum, replace, ReplaceInput, Replacement};
+        use crate::text::Charmaps;
+        use crate::verify::verify;
+        use crate::sha256_hex;
+
+        // Build a minimal valid 64 KiB synthetic ROM with a Japanese script-sjis block.
+        let mut rom = vec![0xFFu8; 64 * 1024];
+        let offset = 0x1000usize;
+        let mut jp_block = Vec::new();
+        jp_block.extend_from_slice(&[0x01, 0x05]);
+        for _ in 0..6 {
+            jp_block.extend_from_slice(&sjis("こんにちは、冒険者さん！"));
+            jp_block.extend_from_slice(&[0x0D, 0x0A]);
+            jp_block.extend_from_slice(&sjis("ここははじまりの町です。"));
+            jp_block.push(0x00);
+        }
+        let orig_len = jp_block.len();
+        assert!(orig_len >= 128);
+        rom[offset..offset + orig_len].copy_from_slice(&jp_block);
+        fix_checksum(&mut rom).expect("checksum");
+
+        let map = AssetMap {
+            schema: crate::map::SCHEMA.to_owned(),
+            rom: RomIdentity {
+                sha256: sha256_hex(&rom),
+                size: Num(rom.len() as u64),
+                label: Some("synthetic-script-test".to_owned()),
+            },
+            charmaps: Default::default(),
+            palettes: Default::default(),
+            free_space: Vec::new(),
+            assets: vec![Asset {
+                id: "dialogue_0".to_owned(),
+                kind: Kind::Text,
+                offset: Num(offset as u64),
+                length: Some(Num(orig_len as u64)),
+                reserved_capacity: None,
+                codec: Codec::Raw,
+                codec_params: Default::default(),
+                address: None,
+                format: Format {
+                    text_format: Some("script-sjis".to_owned()),
+                    line_break: Some(vec![0x0D, 0x0A]),
+                    terminators: Some(vec![vec![0x00]]),
+                    min_run: Some(4),
+                    pad: None,
+                    ..Default::default()
+                },
+                relations: Default::default(),
+                references: Vec::new(),
+                references_complete: false,
+                overlaps: Vec::new(),
+                confidence: Default::default(),
+                evidence: Default::default(),
+            }],
+            screens: Vec::new(),
+            coverage: Default::default(),
+        };
+
+        let charmaps = Charmaps::default();
+        assert!(verify(&map, &charmaps, &rom).expect("verify orig").ok());
+
+        // 1) Replace Japanese block with a MUCH SHORTER ASCII-only English translation.
+        let en_text = "<0x01><0x05>Hello, adventurer!\nWelcome to the starting town.<0x00>";
+        let out1 = replace(
+            &map,
+            &charmaps,
+            &rom,
+            &Replacement {
+                id: "dialogue_0".to_owned(),
+                input: ReplaceInput::Text(en_text.to_owned()),
+            },
+        )
+        .expect("replace JP -> EN");
+
+        // Verify trailing bytes in the original slot were zero-padded (no stale Japanese bytes).
+        let new_len = out1.map.asset("dialogue_0").unwrap().length.unwrap().0 as usize;
+        assert!(new_len < orig_len);
+        assert_eq!(
+            out1.map.asset("dialogue_0").unwrap().reserved_capacity,
+            Some(Num(orig_len as u64))
+        );
+        assert!(
+            out1.rom[offset + new_len..offset + orig_len]
+                .iter()
+                .all(|&b| b == 0x00),
+            "trailing ROM bytes must be padded with terminator byte 0x00"
+        );
+
+        // 2) Verify patched ROM + updated map passes 100%.
+        let rep1 = verify(&out1.map, &charmaps, &out1.rom).expect("verify EN");
+        assert!(rep1.ok(), "verify errors: {:?}", rep1.errors);
+
+        // 3) Extract and confirm exact English text with ZERO stale Japanese text.
+        let extracted = extract(&out1.map, &charmaps, &out1.rom).expect("extract EN");
+        let (_, txt_file) = extracted
+            .files
+            .iter()
+            .find(|(p, _)| p.ends_with(".txt"))
+            .expect("extracted .txt");
+        let ExtractedFile::Bytes(txt_bytes) = txt_file else {
+            panic!("expected Bytes for .txt");
+        };
+        let extracted_str = std::str::from_utf8(txt_bytes).expect("utf8");
+        assert_eq!(extracted_str.trim_end_matches('\n'), en_text);
+
+        // 4) Second replace (growing back within reserved_capacity) succeeds cleanly.
+        let en_text_2 = "<0x01><0x05>Hello, brave adventurer!\nWelcome back to the starting town!<0x00>";
+        let out2 = replace(
+            &out1.map,
+            &charmaps,
+            &out1.rom,
+            &Replacement {
+                id: "dialogue_0".to_owned(),
+                input: ReplaceInput::Text(en_text_2.to_owned()),
+            },
+        )
+        .expect("second EN replace");
+        let rep2 = verify(&out2.map, &charmaps, &out2.rom).expect("verify EN 2");
+        assert!(rep2.ok(), "verify 2 errors: {:?}", rep2.errors);
     }
 }

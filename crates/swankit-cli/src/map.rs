@@ -9,6 +9,7 @@ pub const HELP: &str =
   map verify ROM MAP [--json]
   map extract ROM MAP OUTDIR [--force] [--json]
   map markdown MAP
+  map convert --in MAP.json --out OUT.json [--to v1|formatkit-v1] [--rom ROM] [--force] [--json]
 Accepts both formatkit.asset-map.v1 and swankit-asset-map/1 JSON documents.";
 
 const MAX_ROM: usize = 64 * 1024 * 1024;
@@ -103,6 +104,72 @@ pub fn run(words: Vec<String>) -> Result<()> {
             let map_bytes = io::read(&a.positional[2], ws_assets::map::MAX_MAP_BYTES)?;
             let loaded = LoadedAssetMap::from_json(&map_bytes)?;
             print!("{}", loaded.render_markdown());
+            Ok(())
+        }
+        "convert" => {
+            let in_path = a.require("--in")?;
+            let out_path = a.require("--out")?;
+            let to = a.value("--to");
+            let rom_path = a.value("--rom");
+            a.finish(2)?;
+            let map_bytes = io::read(&in_path, ws_assets::map::MAX_MAP_BYTES)?;
+            let loaded = LoadedAssetMap::from_json(&map_bytes)?;
+            let from_schema = loaded.schema();
+            let target = match to.as_deref() {
+                Some("v1" | "swankit-asset-map/1") => "v1",
+                Some("formatkit-v1" | "formatkit.asset-map.v1") => "formatkit-v1",
+                None => match loaded {
+                    LoadedAssetMap::SwankitV1(_) => "formatkit-v1",
+                    LoadedAssetMap::FormatkitV1(_) => "v1",
+                },
+                Some(other) => {
+                    return Err(format!(
+                        "unsupported --to target {other:?}; expected \"v1\" or \"formatkit-v1\""
+                    )
+                    .into());
+                }
+            };
+            let (out_schema, out_bytes) = match target {
+                "v1" => {
+                    let asset_map = loaded.to_asset_map()?;
+                    (ws_assets::SCHEMA, asset_map.to_json()?)
+                }
+                "formatkit-v1" => {
+                    let doc = if let (LoadedAssetMap::FormatkitV1(doc), None) = (&loaded, &rom_path)
+                    {
+                        doc.clone()
+                    } else {
+                        let asset_map = loaded.to_asset_map()?;
+                        if let Some(rom_p) = rom_path {
+                            let rom = io::read(&rom_p, MAX_ROM)?;
+                            let charmaps = load_charmaps(&in_path, &asset_map)?;
+                            ws_assets::to_formatkit_v1_with_charmaps(&asset_map, &charmaps, &rom)?
+                        } else {
+                            ws_assets::to_formatkit_v1_unverified(&asset_map)?
+                        }
+                    };
+                    (ws_assets::FORMATKIT_SCHEMA, doc.to_json()?)
+                }
+                _ => unreachable!(),
+            };
+            io::write(&out_path, &out_bytes, force)?;
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "in": in_path,
+                        "out": out_path,
+                        "from": from_schema,
+                        "to": out_schema,
+                        "bytes": out_bytes.len(),
+                    }))?
+                );
+            } else {
+                println!(
+                    "converted {in_path} ({from_schema}) -> {out_path} ({out_schema}, {} bytes)",
+                    out_bytes.len()
+                );
+            }
             Ok(())
         }
         other => Err(format!("unknown map action {other:?}; see swankit map --help").into()),
