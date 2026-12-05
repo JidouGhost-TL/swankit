@@ -36,8 +36,8 @@ fn signed_pcm_converts_two_complement_samples_and_enforces_bounds() {
     let unsigned = ws_sound::render::unsigned_pcm(&shifted, 12_000, 16).unwrap();
     assert_eq!(signed.samples(), unsigned.samples());
     assert_eq!(
-        signed.to_wav_bytes().unwrap(),
-        unsigned.to_wav_bytes().unwrap()
+        formatkit_audio::encode_wav_pcm(&signed).unwrap(),
+        formatkit_audio::encode_wav_pcm(&unsigned).unwrap()
     );
     assert!(ws_sound::render::signed_pcm(&raw, 0, 16).is_err());
     assert!(ws_sound::render::signed_pcm(&raw, 12_000, 4).is_err());

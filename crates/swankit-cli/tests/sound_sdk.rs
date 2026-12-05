@@ -245,10 +245,10 @@ fn sound_sdk_render_matches_library_events_and_wav() {
         }
     }
     let frames = (u64::from(ticks) * CYCLES_PER_TICK / 128) as usize;
-    let expected_wav_next = render_cycles(&cycle_events, frames, CounterReload::NextPeriod)
-        .unwrap()
-        .to_wav_bytes()
-        .unwrap();
+    let expected_wav_next = formatkit_audio::encode_wav_pcm(
+        &render_cycles(&cycle_events, frames, CounterReload::NextPeriod).unwrap(),
+    )
+    .unwrap();
 
     // Verify byte-for-byte parity for events TSV and WAV.
     assert_eq!(fs::read_to_string(&out_events_tsv).unwrap(), expected_tsv);
@@ -293,10 +293,10 @@ fn sound_sdk_render_matches_library_events_and_wav() {
         "stderr: {}",
         String::from_utf8_lossy(&run2.stderr)
     );
-    let expected_wav_imm = render_cycles(&cycle_events, frames, CounterReload::Remainder)
-        .unwrap()
-        .to_wav_bytes()
-        .unwrap();
+    let expected_wav_imm = formatkit_audio::encode_wav_pcm(
+        &render_cycles(&cycle_events, frames, CounterReload::Remainder).unwrap(),
+    )
+    .unwrap();
     assert_eq!(fs::read(&out_wav_imm).unwrap(), expected_wav_imm);
     let events_val: Value = serde_json::from_slice(&fs::read(&out_events_json).unwrap()).unwrap();
     assert_eq!(events_val.as_array().unwrap().len(), model.writes.len());

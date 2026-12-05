@@ -11,6 +11,7 @@ readme = "README.md"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+formatkit-audio.workspace = true
 formatkit-core.workspace = true
 formatkit-layout.workspace = true
 formatkit-catalog.workspace = true

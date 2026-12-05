@@ -3,13 +3,13 @@
 use crate::{input_size, map_flag_lzss_err, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::find_longest_match;
 use formatkit_codec::flag_lzss::{
-    decode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
+    decode_flag_lzss, BitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
 };
 use formatkit_core::{u16_at, Result};
 
 const CONFIG: FlagLzssConfig = FlagLzssConfig::new(
     FlagWidth::U8,
-    FlagBitOrder::LsbFirst,
+    BitOrder::LsbFirst,
     FlagPolarity::LiteralIsOne,
 );
 

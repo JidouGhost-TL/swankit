@@ -2,14 +2,14 @@
 //! The enclosing definition supplies the output size and any known history.
 use crate::{map_flag_lzss_err, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
-    decode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
+    decode_flag_lzss, BitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
     OvershootPolicy,
 };
 use formatkit_core::{u16_at, Result};
 
 const CONFIG: FlagLzssConfig = FlagLzssConfig::new(
     FlagWidth::U8,
-    FlagBitOrder::MsbFirst,
+    BitOrder::MsbFirst,
     FlagPolarity::LiteralIsZero,
 )
 .with_overshoot(OvershootPolicy::ClampToDecodedSize);

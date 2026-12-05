@@ -2,8 +2,7 @@
 use crate::{check_rom_identity, malformed, map::RomIdentity, AssetMap};
 use formatkit_core::{bytes_at, classify_padding, PaddingKind, Result};
 use formatkit_layout::{
-    parse_fixed_record_table_metadata, FixedRecordTableSpec, IntFieldSpec, SizeMode,
-    TableTermination,
+    FixedRecordTableSpec, IntFieldSpec, SizeMode, TableParseOptions, TableTermination,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -101,7 +100,8 @@ pub fn resolve(rom: &[u8], definition: &Definition) -> Result<Resolution> {
     )
     .with_offset_unit(definition.offset_unit)
     .with_size_unit(size_unit);
-    let entries = parse_fixed_record_table_metadata(table, &spec, carrier_len)
+    let entries = spec
+        .parse_with(table, TableParseOptions::new().with_carrier_len(carrier_len))
         .map_err(|err| malformed(err.to_string()))?
         .into_iter()
         .map(|row| Entry {

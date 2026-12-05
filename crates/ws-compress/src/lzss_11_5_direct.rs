@@ -10,7 +10,7 @@
 //!     direct negative distance `dist = ((w >> 13) << 8) | (w & 0xff)` (`1..=2047`).
 use crate::{input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
-    decode_flag_lzss, encode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssEncodeConfig,
+    decode_flag_lzss, encode_flag_lzss, BitOrder, FlagLzssConfig, FlagLzssEncodeConfig,
     FlagLzssMatch, FlagPolarity, FlagWidth,
 };
 use formatkit_core::{u16_at, Error, Reader, Result, Writer};
@@ -28,7 +28,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let header_len = r.pos();
     let config = FlagLzssConfig::new(
         FlagWidth::U8,
-        FlagBitOrder::LsbFirst,
+        BitOrder::LsbFirst,
         FlagPolarity::LiteralIsOne,
     );
     let outcome = decode_flag_lzss(&src[header_len..], &[], declared, limit, config, |buf, pos| {
@@ -66,7 +66,7 @@ pub fn encode_with_tag(src: &[u8], tag: u16) -> Result<Vec<u8>> {
 
     let config = FlagLzssConfig::new(
         FlagWidth::U8,
-        FlagBitOrder::LsbFirst,
+        BitOrder::LsbFirst,
         FlagPolarity::LiteralIsOne,
     );
     let enc_cfg = FlagLzssEncodeConfig::new(config, MAX_DIST, MIN_MATCH, MAX_MATCH);

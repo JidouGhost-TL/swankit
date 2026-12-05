@@ -59,60 +59,24 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         return Ok(out);
     }
 
-    let mut ring = [0u8; 256];
-    let mut bp: usize = 1;
+    let mut ring = RingBuffer::<256>::new(0, 1);
     let mut bw = MsbBitWriter::new();
     let mut i = 0;
 
     while i < src.len() {
-        let max_len = (src.len() - i).min(10);
-        let mut best_len = 0usize;
-        let mut best_pos = 0usize;
-
-        if max_len >= 3 {
-            for start in 0..256 {
-                let mut sim_ring = ring;
-                let mut sim_bp = bp;
-                let mut sim_pos = start;
-                let mut matched = 0;
-                while matched < max_len {
-                    let v = sim_ring[sim_pos];
-                    if v != src[i + matched] {
-                        break;
-                    }
-                    sim_pos = (sim_pos + 1) & 0xFF;
-                    sim_ring[sim_bp] = v;
-                    sim_bp = (sim_bp + 1) & 0xFF;
-                    matched += 1;
-                }
-                if matched >= 3 && matched > best_len {
-                    best_len = matched;
-                    best_pos = start;
-                    if best_len == max_len {
-                        break;
-                    }
-                }
-            }
-        }
-
-        if best_len >= 3 {
+        if let Some((best_pos, best_len)) = ring.find_longest_match(&src[i..], 3, 10) {
             bw.write_bit(false);
             bw.write_bits(best_pos as u32, 8)?;
             bw.write_bits((best_len - 3) as u32, 3)?;
-            let mut pos = best_pos;
-            for _ in 0..best_len {
-                let v = ring[pos];
-                pos = (pos + 1) & 0xFF;
-                ring[bp] = v;
-                bp = (bp + 1) & 0xFF;
+            for &b in &src[i..i + best_len] {
+                ring.push(b);
             }
             i += best_len;
         } else {
             let b = src[i];
             bw.write_bit(true);
             bw.write_bits(u32::from(b), 8)?;
-            ring[bp] = b;
-            bp = (bp + 1) & 0xFF;
+            ring.push(b);
             i += 1;
         }
     }

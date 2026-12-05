@@ -170,21 +170,12 @@ pub fn render_font_with_options(
             .map_err(|_| malformed(format!("{}: font blit x overflow", asset.id)))?;
         let oy = u32::try_from((g / columns) * gh)
             .map_err(|_| malformed(format!("{}: font blit y overflow", asset.id)))?;
-        formatkit_pixel::blit_rgba(
-            &mut rgba,
-            w_u32,
-            h_u32,
-            ox,
-            oy,
-            &glyph.rgba,
-            gw_u32,
-            gh_u32,
-            false,
-            false,
-            1,
-            false,
-        )
-        .map_err(|e| malformed(e.to_string()))?;
+        let mut dst = formatkit_pixel::RgbaViewMut::new(&mut rgba, w_u32, h_u32)
+            .map_err(|e| malformed(e.to_string()))?;
+        let src = formatkit_pixel::RgbaView::new(&glyph.rgba, gw_u32, gh_u32)
+            .map_err(|e| malformed(e.to_string()))?;
+        formatkit_pixel::blit_rgba(&mut dst, ox, oy, src, formatkit_pixel::BlitOptions::default())
+            .map_err(|e| malformed(e.to_string()))?;
     }
     Image::try_new(w_u32, h_u32, rgba)
 }
@@ -258,7 +249,7 @@ pub fn extract_audio_wav(
             )))
         }
     };
-    Ok((rate, pcm.to_wav_bytes()?))
+    Ok((rate, formatkit_audio::encode_wav_pcm(&pcm)?))
 }
 
 fn hex(bytes: &[u8]) -> String {

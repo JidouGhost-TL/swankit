@@ -6,7 +6,9 @@ use std::{
     cell::Cell,
     path::{Component, Path},
 };
-use ws_patch::{create, ApplyOptions, GrowthPolicy, OverlapPolicy, Patch};
+use ws_patch::{
+    create, ApplyOptions, GrowthPolicy, OverlapPolicy, Patch, DEFAULT_MAX_OUTPUT_SIZE,
+};
 
 struct PatchDigest {
     root: std::path::PathBuf,
@@ -46,9 +48,8 @@ impl Digest for PatchDigest {
         let options = ApplyOptions {
             overlaps: OverlapPolicy::LastWriteWins,
             growth: GrowthPolicy::ZeroFill,
-            ..ApplyOptions::default()
         };
-        let output = patch.apply(&base, options)?;
+        let output = patch.apply(&base, options, DEFAULT_MAX_OUTPUT_SIZE)?;
         if output != target || patch.encode()? != bytes || !ws_patch::catalog::probe(bytes) {
             return Err(Error::Malformed(
                 "IPS output/reference, serialization or catalog mismatch".into(),
@@ -62,6 +63,7 @@ impl Digest for PatchDigest {
                 overlaps: OverlapPolicy::Reject,
                 ..options
             },
+            DEFAULT_MAX_OUTPUT_SIZE,
         )? != target
         {
             return Err(Error::Malformed(

@@ -618,7 +618,7 @@ fn main() {
             other => panic!("unknown renderer {other}"),
         }
         .expect("render");
-        std::fs::write(path, pcm.to_wav_bytes().unwrap()).expect("write wav");
+        std::fs::write(path, formatkit_audio::encode_wav_pcm(&pcm).unwrap()).expect("write wav");
     }
     if let Some(out) = args.get(4) {
         std::fs::write(out, &text).expect("write output");

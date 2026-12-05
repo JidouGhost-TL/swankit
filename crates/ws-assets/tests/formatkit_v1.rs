@@ -830,15 +830,14 @@ fn new_pcm_s8_rle_77ee_and_rle_pcm_00_round_trip() {
     // Extract checks WAV output for s8 PCM and decoded bytes for both codecs.
     let extracted = extract(&asset_map, &charmaps, &rom).unwrap();
     assert_eq!(extracted.failures, 0);
-    let expected_s8_wav = ws_sound::render::signed_pcm(&pcm_s8_raw, 12_000, pcm_s8_raw.len())
-        .unwrap()
-        .to_wav_bytes()
-        .unwrap();
-    let expected_rle_pcm_wav =
-        ws_sound::render::unsigned_pcm(&rle_pcm_raw, 6_000, rle_pcm_raw.len())
-            .unwrap()
-            .to_wav_bytes()
-            .unwrap();
+    let expected_s8_wav = formatkit_audio::encode_wav_pcm(
+        &ws_sound::render::signed_pcm(&pcm_s8_raw, 12_000, pcm_s8_raw.len()).unwrap(),
+    )
+    .unwrap();
+    let expected_rle_pcm_wav = formatkit_audio::encode_wav_pcm(
+        &ws_sound::render::unsigned_pcm(&rle_pcm_raw, 6_000, rle_pcm_raw.len()).unwrap(),
+    )
+    .unwrap();
     let file_bytes = |name: &str| -> &[u8] {
         extracted
             .files
@@ -1035,10 +1034,10 @@ fn round2_codecs_and_oversize_rle_round_trip_through_formatkit_v1() {
     assert_eq!(file_bytes("tok0.bin"), tok_raw.as_slice());
     assert_eq!(file_bytes("rle_big.bin"), big_rle_raw.as_slice());
 
-    let expected_wav = ws_sound::render::unsigned_pcm(&dpcm_small_raw, 6_000, dpcm_small_raw.len())
-        .unwrap()
-        .to_wav_bytes()
-        .unwrap();
+    let expected_wav = formatkit_audio::encode_wav_pcm(
+        &ws_sound::render::unsigned_pcm(&dpcm_small_raw, 6_000, dpcm_small_raw.len()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(file_bytes("dpcm0.wav"), expected_wav.as_slice());
 
     // Also verify > 64 KiB dpcm-6bit directly.
@@ -1387,10 +1386,10 @@ fn round4_and_remaining_wired_codecs_round_trip_through_formatkit_v1() {
     assert_eq!(file_bytes("cmd16.bin"), b"AAAA");
     assert_eq!(file_bytes("msb12.bin"), b"ABABA");
     assert_eq!(file_bytes("mask16.bin"), mask16_expected.as_slice());
-    let expected_wav = ws_sound::render::unsigned_pcm(&dpcm4_raw, 12_000, dpcm4_raw.len())
-        .unwrap()
-        .to_wav_bytes()
-        .unwrap();
+    let expected_wav = formatkit_audio::encode_wav_pcm(
+        &ws_sound::render::unsigned_pcm(&dpcm4_raw, 12_000, dpcm4_raw.len()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(file_bytes("dpcm4.wav"), expected_wav.as_slice());
     assert_eq!(file_bytes("lrp0.bin"), lrp_raw.as_slice());
     assert_eq!(file_bytes("bg1.bin"), bg1_raw.as_slice());
@@ -1773,18 +1772,16 @@ fn round10_codecs_and_clamped_lzss_round_trip_through_formatkit_v1() {
             .unwrap()
     };
 
-    let expected_dpcm_wav =
-        ws_sound::render::unsigned_pcm(&dpcm_sm_pcm, 6_000, dpcm_sm_pcm.len())
-            .unwrap()
-            .to_wav_bytes()
-            .unwrap();
+    let expected_dpcm_wav = formatkit_audio::encode_wav_pcm(
+        &ws_sound::render::unsigned_pcm(&dpcm_sm_pcm, 6_000, dpcm_sm_pcm.len()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(file_bytes("dpcm_sm0.wav"), expected_dpcm_wav.as_slice());
 
-    let expected_wave4_wav =
-        ws_sound::render::unsigned_pcm(&wave4_pcm, 12_000, wave4_pcm.len())
-            .unwrap()
-            .to_wav_bytes()
-            .unwrap();
+    let expected_wave4_wav = formatkit_audio::encode_wav_pcm(
+        &ws_sound::render::unsigned_pcm(&wave4_pcm, 12_000, wave4_pcm.len()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(file_bytes("wave4_0.wav"), expected_wave4_wav.as_slice());
 
     assert_eq!(file_bytes("beu_clamp.bin"), vec![b'A'; 16].as_slice());

@@ -13,6 +13,7 @@
 //! - Two consecutive single-plane streams decoding equal lengths `N` (low bytes then
 //!   high bytes), interleaved into `N` little-endian `u16` words (`lo[i], hi[i]`).
 use crate::{grow, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::lz::{deinterleave_planes, interleave_planes};
 use formatkit_core::{Error, Reader, Result};
 
 fn decode_single(src: &[u8], limit: usize) -> Result<DecodeOutcome> {
@@ -68,11 +69,7 @@ pub fn decode(src: &[u8], planes: u8, max_output: usize) -> Result<DecodeOutcome
                     value: hi.bytes.len() as u64,
                 });
             }
-            let mut out = Vec::with_capacity(total);
-            for (&l, &h) in lo.bytes.iter().zip(hi.bytes.iter()) {
-                out.push(l);
-                out.push(h);
-            }
+            let out = interleave_planes(&[&lo.bytes, &hi.bytes])?;
             Ok(DecodeOutcome {
                 bytes: out,
                 consumed: lo.consumed + hi.consumed,
@@ -143,15 +140,9 @@ pub fn encode(src: &[u8], planes: u8) -> Result<Vec<u8>> {
                     value: src.len() as u64,
                 });
             }
-            let half = src.len() / 2;
-            let mut lo = Vec::with_capacity(half);
-            let mut hi = Vec::with_capacity(half);
-            for chunk in src.chunks_exact(2) {
-                lo.push(chunk[0]);
-                hi.push(chunk[1]);
-            }
-            let mut out = encode_single(&lo)?;
-            out.extend_from_slice(&encode_single(&hi)?);
+            let split = deinterleave_planes(src, 2)?;
+            let mut out = encode_single(&split[0])?;
+            out.extend_from_slice(&encode_single(&split[1])?);
             Ok(out)
         }
         other => Err(Error::InvalidField {

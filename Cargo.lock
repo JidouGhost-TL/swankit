@@ -96,30 +96,37 @@ dependencies = [
 ]
 
 [[package]]
-name = "formatkit-catalog"
-version = "0.1.20"
+name = "formatkit-audio"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6967ccf2a67c77972405fd20a844a55095b9b5b10d802f140e66351e880d8a9"
+checksum = "a32bfd1014b1fc82c1ed30e748e3793e230747fef171990e517c8488c10819a3"
+dependencies = [
+ "formatkit-core",
+]
+
+[[package]]
+name = "formatkit-catalog"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d70a9f77b685635bfd6eaf30abf89769ddcc1d866c84aac3942ffa4c44212b6"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-codec"
-version = "0.1.20"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7806dc1244d6c2442e0c1471fe09c8283644f8c4a127b8fba84515cb637d0a26"
+checksum = "4c6d8be313b6a33a7445b1585bf878e35344d6baab599737d22a25a3c99d3bc8"
 dependencies = [
  "formatkit-core",
- "formatkit-pixel",
- "miniz_oxide",
 ]
 
 [[package]]
 name = "formatkit-core"
-version = "0.1.20"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fad10cd521d929b853b969b0742f288d07c83560cf9120688f9056def58070c2"
+checksum = "d72c0669de8c25bd849adeabff62a0c99a0b690914b4cc9a5f1fbbd513229c12"
 dependencies = [
  "sha2",
  "thiserror",
@@ -128,15 +135,15 @@ dependencies = [
 
 [[package]]
 name = "formatkit-corpus"
-version = "0.1.20"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f055e6c8aca1f0b26c6dd2c44c65ca0241e64deaedd59936bf68b0536dc24617"
+checksum = "c5284e0de990b67db3ad7b94472f87212741c848c95e9c30858e7dcb27d0d219"
 
 [[package]]
 name = "formatkit-corpus-test"
-version = "0.1.20"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9292c8fadbfaa48d48abadabd4af26a5bce209e55acfcbcd06d55dbba1a1591"
+checksum = "eb3de712fc019d201c1371629042be5eafda3f71f52c5a66b56fe3ecf94ba837"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus",
@@ -147,37 +154,48 @@ dependencies = [
 ]
 
 [[package]]
-name = "formatkit-layout"
-version = "0.1.20"
+name = "formatkit-image"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67b56531c31efbe777598c8de31a80bf6272fff86003f664a4606f1e678f284d"
+checksum = "81fd1fe806ceb65193a16fd26f3eb6241f44bae8572533fdb29be955e5da4b7e"
+dependencies = [
+ "formatkit-codec",
+ "formatkit-core",
+ "formatkit-pixel",
+]
+
+[[package]]
+name = "formatkit-layout"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ed107d535bb4961f557a230e926c101a707bd0820cd70b7791eee7286a0c894"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-patch"
-version = "0.1.20"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07de613407b34087655a3c93073d846651a3b2492e5cf78129e8ff0ea47e7ed1"
+checksum = "fa3ae05adad0d61e5e031d45f37b1d3b0a14b65031573574d801b381ee1e3402"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-pixel"
-version = "0.1.20"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d659b177338649a3667b62999f6c257fc5623ebc6e60992ba29613b01cbc774"
+checksum = "1134ee622cc9e68bc84d614ddf60c34f1d77dd8d1e98e4bdaf84a8fb0de58891"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-runtime"
-version = "0.1.20"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "126c57c3c3171cac94b403185e987e049945aeb7fce74380c89c3a0addc516f2"
+checksum = "1bea7724887c888b07ba256e9c87100c20d1d28dfc26458706e608c71084fa7b"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -528,10 +546,11 @@ name = "swankit-cli"
 version = "0.2.2"
 dependencies = [
  "crc",
+ "formatkit-audio",
  "formatkit-catalog",
- "formatkit-codec",
  "formatkit-core",
  "formatkit-corpus-test",
+ "formatkit-image",
  "formatkit-runtime",
  "libc",
  "miniz_oxide",
@@ -576,8 +595,8 @@ dependencies = [
 name = "swankit-wasm"
 version = "0.2.2"
 dependencies = [
- "formatkit-codec",
  "formatkit-core",
+ "formatkit-image",
  "js-sys",
  "serde",
  "serde_json",
@@ -740,6 +759,7 @@ dependencies = [
 name = "ws-assets"
 version = "0.2.2"
 dependencies = [
+ "formatkit-audio",
  "formatkit-core",
  "formatkit-corpus-test",
  "formatkit-layout",
@@ -864,6 +884,7 @@ dependencies = [
 name = "ws-sound"
 version = "0.2.2"
 dependencies = [
+ "formatkit-audio",
  "formatkit-catalog",
  "formatkit-core",
  "formatkit-corpus-test",

@@ -10,6 +10,7 @@ description = "Per-ROM asset maps: checked extraction, replacement and relocatio
 readme = "README.md"
 
 [dependencies]
+formatkit-audio.workspace = true
 formatkit-core.workspace = true
 formatkit-layout.workspace = true
 formatkit-pixel.workspace = true

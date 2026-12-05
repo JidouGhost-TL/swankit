@@ -12,7 +12,7 @@
 //! against an explicit `decoded_length`).
 use crate::{grow, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
-    decode_flag_lzss_actions, FlagAction, FlagBitOrder, FlagLzssConfig, FlagPolarity, FlagWidth,
+    decode_flag_lzss_actions, FlagAction, BitOrder, FlagLzssConfig, FlagPolarity, FlagWidth,
 };
 use formatkit_codec::sliding_window::find_longest_match;
 use formatkit_core::{u8_at, Error, Result};
@@ -26,7 +26,7 @@ pub fn decode(
     let limit = max_output.min(MAX_DECODED);
     let config = FlagLzssConfig::new(
         FlagWidth::U8,
-        FlagBitOrder::LsbFirst,
+        BitOrder::LsbFirst,
         FlagPolarity::LiteralIsOne,
     );
     let outcome = decode_flag_lzss_actions(src, &[], decoded_length, limit, config, |buf, pos| {

@@ -16,10 +16,10 @@
 //! - Stream extent is supplied by the enclosing carrier (either an explicit
 //!   `decoded_length` or the carrier slice boundary).
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::sliding_window::RingBuffer;
 use formatkit_core::{u8_at, Error, Result};
 
 const RING_SIZE: usize = 16;
-const RING_MASK: usize = RING_SIZE - 1;
 
 /// Decode a `ws-lzss-ring16` stream with an initially zeroed 16-byte ring buffer.
 pub fn decode(
@@ -49,11 +49,9 @@ pub fn decode_with_history(
         }
     }
 
-    let mut ring = [0u8; RING_SIZE];
-    let mut rpos = 0usize;
+    let mut ring = RingBuffer::<RING_SIZE>::new(0, 0);
     for &b in history {
-        ring[rpos] = b;
-        rpos = (rpos + 1) & RING_MASK;
+        ring.push(b);
     }
 
     let mut out = Vec::with_capacity(decoded_length.unwrap_or(0).min(limit));
@@ -81,8 +79,7 @@ pub fn decode_with_history(
             pos += 1;
             grow(&out, 1, limit)?;
             out.push(b);
-            ring[rpos] = b;
-            rpos = (rpos + 1) & RING_MASK;
+            ring.push(b);
         } else {
             let tok = u8_at(src, pos)?;
             pos += 1;
@@ -96,12 +93,7 @@ pub fn decode_with_history(
                 }
             }
             grow(&out, cnt, limit)?;
-            for k in 0..cnt {
-                let b = ring[(idx + k) & RING_MASK];
-                out.push(b);
-                ring[rpos] = b;
-                rpos = (rpos + 1) & RING_MASK;
-            }
+            let _ = ring.copy_match(idx, cnt, &mut out, limit);
         }
     }
 
@@ -118,8 +110,7 @@ pub fn decode_with_history(
 /// starting ring index.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     input_size(src)?;
-    let mut ring = [0u8; RING_SIZE];
-    let mut rpos = 0usize;
+    let mut ring = RingBuffer::<RING_SIZE>::new(0, 0);
     let mut out = Vec::with_capacity(src.len());
     let mut i = 0usize;
 
@@ -132,49 +123,18 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             if i >= src.len() {
                 break;
             }
-            let max_len = (src.len() - i).min(16);
-            let mut best_len = 0usize;
-            let mut best_idx = 0usize;
-
-            if max_len >= 2 {
-                for idx in 0..RING_SIZE {
-                    let mut sim_ring = ring;
-                    let mut sim_rpos = rpos;
-                    let mut mlen = 0usize;
-                    for k in 0..max_len {
-                        let b = sim_ring[(idx + k) & RING_MASK];
-                        if b != src[i + k] {
-                            break;
-                        }
-                        sim_ring[sim_rpos] = b;
-                        sim_rpos = (sim_rpos + 1) & RING_MASK;
-                        mlen += 1;
-                    }
-                    if mlen > best_len {
-                        best_len = mlen;
-                        best_idx = idx;
-                        if best_len == max_len {
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if best_len >= 2 {
+            if let Some((best_idx, best_len)) = ring.find_longest_match(&src[i..], 2, 16) {
                 let tok = ((best_idx as u8) << 4) | ((best_len - 1) as u8);
                 out.push(tok);
-                for k in 0..best_len {
-                    let b = ring[(best_idx + k) & RING_MASK];
-                    ring[rpos] = b;
-                    rpos = (rpos + 1) & RING_MASK;
+                for &b in &src[i..i + best_len] {
+                    ring.push(b);
                 }
                 i += best_len;
             } else {
                 flags |= 1 << bit;
                 let b = src[i];
                 out.push(b);
-                ring[rpos] = b;
-                rpos = (rpos + 1) & RING_MASK;
+                ring.push(b);
                 i += 1;
             }
         }

@@ -8,6 +8,7 @@
 //! - Ring buffer has 256 nibble entries initialized to zero, with write cursor starting at `1`.
 //! - Output nibbles are packed MSB-first into bytes (`(hi << 4) | lo`).
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::sliding_window::RingBuffer;
 use formatkit_core::{Error, MsbBitCursor, MsbBitWriter, Reader, Result};
 
 /// Decode one nibble-LZSS stream prefixed by its little-endian `u16` byte length.
@@ -89,60 +90,24 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         nibbles.push(b & 0x0F);
     }
 
-    let mut ring = [0u8; 256];
-    let mut bp: usize = 1;
+    let mut ring = RingBuffer::<256>::new(0, 1);
     let mut bw = MsbBitWriter::new();
     let mut i = 0;
 
     while i < nibbles.len() {
-        let max_len = (nibbles.len() - i).min(10);
-        let mut best_len = 0usize;
-        let mut best_pos = 0usize;
-
-        if max_len >= 3 {
-            for start in 0..256 {
-                let mut sim_ring = ring;
-                let mut sim_bp = bp;
-                let mut sim_pos = start;
-                let mut matched = 0;
-                while matched < max_len {
-                    let v = sim_ring[sim_pos];
-                    if v != nibbles[i + matched] {
-                        break;
-                    }
-                    sim_pos = (sim_pos + 1) & 0xFF;
-                    sim_ring[sim_bp] = v;
-                    sim_bp = (sim_bp + 1) & 0xFF;
-                    matched += 1;
-                }
-                if matched >= 3 && matched > best_len {
-                    best_len = matched;
-                    best_pos = start;
-                    if best_len == max_len {
-                        break;
-                    }
-                }
-            }
-        }
-
-        if best_len >= 3 {
+        if let Some((best_pos, best_len)) = ring.find_longest_match(&nibbles[i..], 3, 10) {
             bw.write_bit(false);
             bw.write_bits(best_pos as u32, 8)?;
             bw.write_bits((best_len - 3) as u32, 3)?;
-            let mut pos = best_pos;
-            for _ in 0..best_len {
-                let v = ring[pos];
-                pos = (pos + 1) & 0xFF;
-                ring[bp] = v;
-                bp = (bp + 1) & 0xFF;
+            for &nib in &nibbles[i..i + best_len] {
+                ring.push(nib);
             }
             i += best_len;
         } else {
             let nib = nibbles[i];
             bw.write_bit(true);
             bw.write_bits(u32::from(nib), 4)?;
-            ring[bp] = nib;
-            bp = (bp + 1) & 0xFF;
+            ring.push(nib);
             i += 1;
         }
     }

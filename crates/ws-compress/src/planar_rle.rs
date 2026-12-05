@@ -11,6 +11,7 @@
 //!   - `0x00 <count> <lit[count]>`: emit `count` literal bytes.
 //!   - `<count> <value>` (`count != 0`, not `0xFF 0xFF`): repeat `value` `count` times.
 use crate::{grow, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::lz::{deinterleave_planes, interleave_planes};
 use formatkit_core::{Error, Reader, Result, Writer};
 
 /// Decode a self-verifying bitplane-split RLE tile block.
@@ -81,19 +82,11 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
         planes.push(plane);
     }
 
-    let mut out = vec![0u8; total_out];
-    if n_planes == 2 {
-        for i in 0..plane_len {
-            out[i * 2 + 1] = planes[0][i];
-            out[i * 2] = planes[1][i];
-        }
+    let out = if n_planes == 2 {
+        interleave_planes(&[&planes[1], &planes[0]])?
     } else {
-        for p in 0..4 {
-            for i in 0..plane_len {
-                out[i * 4 + p] = planes[p][i];
-            }
-        }
-    }
+        interleave_planes(&[&planes[0], &planes[1], &planes[2], &planes[3]])?
+    };
 
     Ok(DecodeOutcome {
         bytes: out,
@@ -154,9 +147,9 @@ pub fn encode(src: &[u8], flags: u16, width_tiles: u8, height_tiles: u8, bpp: u8
         });
     }
     let tiles = usize::from(width_tiles) * usize::from(height_tiles);
-    let (n_planes, word_count, plane_len) = match bpp {
-        2 => (2usize, tiles * 8, tiles * 8),
-        4 => (4usize, tiles * 16, tiles * 8),
+    let (n_planes, word_count) = match bpp {
+        2 => (2usize, tiles * 8),
+        4 => (4usize, tiles * 16),
         other => {
             return Err(Error::InvalidField {
                 what: "planar-rle bpp (must be 2 or 4)",
@@ -179,15 +172,13 @@ pub fn encode(src: &[u8], flags: u16, width_tiles: u8, height_tiles: u8, bpp: u8
     w.u8(height_tiles);
     w.u16_le(word_count as u16);
 
+    let split = deinterleave_planes(src, n_planes)?;
     if n_planes == 2 {
-        let p0: Vec<u8> = (0..plane_len).map(|i| src[i * 2 + 1]).collect();
-        let p1: Vec<u8> = (0..plane_len).map(|i| src[i * 2]).collect();
-        encode_plane(&p0, &mut w);
-        encode_plane(&p1, &mut w);
+        encode_plane(&split[1], &mut w);
+        encode_plane(&split[0], &mut w);
     } else {
-        for p in 0..4 {
-            let plane: Vec<u8> = (0..plane_len).map(|i| src[i * 4 + p]).collect();
-            encode_plane(&plane, &mut w);
+        for plane in &split {
+            encode_plane(plane, &mut w);
         }
     }
     Ok(w.into_vec())

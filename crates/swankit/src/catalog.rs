@@ -41,6 +41,7 @@ const fn row(
     FormatModule {
         format: id,
         owner,
+        #[allow(deprecated)]
         state: ModuleState::Legacy,
         descriptor,
         embedded_support: embedded,

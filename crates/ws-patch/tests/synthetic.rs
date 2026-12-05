@@ -1,6 +1,6 @@
 use ws_patch::{
-    create, ApplyOptions, GrowthPolicy, OverlapPolicy, Patch, Record, RecordData, EOF_OFFSET,
-    MAX_OFFSET,
+    create, ApplyOptions, GrowthPolicy, OverlapPolicy, Patch, Record, RecordData,
+    DEFAULT_MAX_OUTPUT_SIZE, EOF_OFFSET, MAX_OFFSET,
 };
 
 fn growing() -> ApplyOptions {
@@ -17,7 +17,9 @@ fn literal_rle_and_eof_truncation_fixture() {
     assert_eq!(patch.records.len(), 2);
     assert_eq!(patch.truncate_to, Some(8));
     assert_eq!(
-        patch.apply(b"0123456789", ApplyOptions::default()).unwrap(),
+        patch
+            .apply(b"0123456789", ApplyOptions::default(), DEFAULT_MAX_OUTPUT_SIZE)
+            .unwrap(),
         b"01ab45zz"
     );
     assert_eq!(patch.encode().unwrap(), bytes);
@@ -27,34 +29,53 @@ fn literal_rle_and_eof_truncation_fixture() {
 #[test]
 fn growth_is_explicit_and_zero_fills_gaps_and_eof_extension() {
     let patch = Patch::parse(b"PATCH\0\0\x04\0\0\0\x02xEOF\0\0\x08").unwrap();
-    assert!(patch.apply(b"ab", ApplyOptions::default()).is_err());
-    assert_eq!(patch.apply(b"ab", growing()).unwrap(), b"ab\0\0xx\0\0");
     assert!(patch
-        .apply(
-            b"ab",
-            ApplyOptions {
-                max_output_size: 7,
-                ..growing()
-            }
-        )
+        .apply(b"ab", ApplyOptions::default(), DEFAULT_MAX_OUTPUT_SIZE)
         .is_err());
+    assert_eq!(
+        patch
+            .apply(b"ab", growing(), DEFAULT_MAX_OUTPUT_SIZE)
+            .unwrap(),
+        b"ab\0\0xx\0\0"
+    );
+    assert!(patch.apply(b"ab", growing(), 7).is_err());
     // Even writes discarded by a final truncation must obey growth policy.
     let patch = Patch::parse(b"PATCH\0\0\x04\0\x01xEOF\0\0\x01").unwrap();
-    assert!(patch.apply(b"ab", ApplyOptions::default()).is_err());
-    assert_eq!(patch.apply(b"ab", growing()).unwrap(), b"a");
+    assert!(patch
+        .apply(b"ab", ApplyOptions::default(), DEFAULT_MAX_OUTPUT_SIZE)
+        .is_err());
+    assert_eq!(
+        patch
+            .apply(b"ab", growing(), DEFAULT_MAX_OUTPUT_SIZE)
+            .unwrap(),
+        b"a"
+    );
 }
 
 #[test]
 fn overlaps_are_valid_grammar_but_require_policy_and_keep_file_order() {
     let bytes = b"PATCH\0\0\x02\0\x02ab\0\0\x01\0\x02cdEOF";
     let patch = Patch::parse(bytes).unwrap();
-    assert!(patch.apply(b"01234", ApplyOptions::default()).is_err());
+    assert!(patch
+        .apply(b"01234", ApplyOptions::default(), DEFAULT_MAX_OUTPUT_SIZE)
+        .is_err());
     let options = ApplyOptions {
         overlaps: OverlapPolicy::LastWriteWins,
         ..ApplyOptions::default()
     };
-    assert_eq!(patch.validate(5, options).unwrap().overlapping_records, 1);
-    assert_eq!(patch.apply(b"01234", options).unwrap(), b"0cdb4");
+    assert_eq!(
+        patch
+            .validate(5, options, DEFAULT_MAX_OUTPUT_SIZE)
+            .unwrap()
+            .overlapping_records,
+        1
+    );
+    assert_eq!(
+        patch
+            .apply(b"01234", options, DEFAULT_MAX_OUTPUT_SIZE)
+            .unwrap(),
+        b"0cdb4"
+    );
 }
 
 #[test]
@@ -102,14 +123,18 @@ fn programmatic_invalid_records_and_final_size_are_rejected() {
             truncate_to: None,
         };
         assert!(patch.encode().is_err());
-        assert!(patch.apply(b"", growing()).is_err());
+        assert!(patch
+            .apply(b"", growing(), DEFAULT_MAX_OUTPUT_SIZE)
+            .is_err());
     }
     let patch = Patch {
         records: vec![],
         truncate_to: Some(MAX_OFFSET + 1),
     };
     assert!(patch.encode().is_err());
-    assert!(patch.validate(0, growing()).is_err());
+    assert!(patch
+        .validate(0, growing(), DEFAULT_MAX_OUTPUT_SIZE)
+        .is_err());
 }
 
 #[test]
@@ -124,7 +149,12 @@ fn diff_round_trips_empty_shrinking_growing_and_constant_images() {
     ] {
         let bytes = create(base, target).unwrap();
         let patch = Patch::parse(&bytes).unwrap();
-        assert_eq!(patch.apply(base, growing()).unwrap(), target);
+        assert_eq!(
+            patch
+                .apply(base, growing(), DEFAULT_MAX_OUTPUT_SIZE)
+                .unwrap(),
+            target
+        );
     }
     assert_eq!(create(b"abc", b"abc").unwrap(), b"PATCHEOF");
     let bytes = create(b"aaaa", b"bbbb").unwrap();
@@ -144,7 +174,12 @@ fn diff_splits_maximum_record_lengths() {
     let patch = Patch::parse(&bytes).unwrap();
     assert_eq!(patch.records.len(), 2);
     assert_eq!(patch.records[0].data.len(), 0xffff);
-    assert_eq!(patch.apply(&[], growing()).unwrap(), target);
+    assert_eq!(
+        patch
+            .apply(&[], growing(), DEFAULT_MAX_OUTPUT_SIZE)
+            .unwrap(),
+        target
+    );
 }
 
 #[test]
@@ -175,20 +210,22 @@ fn encoding_and_application_limits_check_maximum_extents_before_allocation() {
         truncate_to: None,
     };
     let extent = MAX_OFFSET as usize + 0xffff;
-    assert_eq!(patch.validate(0, growing()).unwrap().output_size, extent);
-    assert!(patch
-        .apply(
-            &[],
-            ApplyOptions {
-                max_output_size: extent - 1,
-                ..growing()
-            }
-        )
-        .is_err());
+    assert_eq!(
+        patch
+            .validate(0, growing(), DEFAULT_MAX_OUTPUT_SIZE)
+            .unwrap()
+            .output_size,
+        extent
+    );
+    assert!(patch.apply(&[], growing(), extent - 1).is_err());
     let bytes = patch.encode().unwrap();
     assert_eq!(Patch::parse(&bytes).unwrap(), patch);
     let zero = Patch::parse(b"PATCHEOF\0\0\0").unwrap();
-    assert_eq!(zero.apply(b"abc", ApplyOptions::default()).unwrap(), b"");
+    assert_eq!(
+        zero.apply(b"abc", ApplyOptions::default(), DEFAULT_MAX_OUTPUT_SIZE)
+            .unwrap(),
+        b""
+    );
 }
 
 #[test]
@@ -206,13 +243,7 @@ fn generated_inputs_never_panic_and_diff_outputs_match_independent_targets() {
             input[..5].copy_from_slice(b"PATCH");
         }
         if let Ok(patch) = Patch::parse_with_record_limit(&input, 32) {
-            let _ = patch.apply(
-                &[0; 32],
-                ApplyOptions {
-                    max_output_size: 32,
-                    ..growing()
-                },
-            );
+            let _ = patch.apply(&[0; 32], growing(), 32);
         }
     }
     for case in 0..2048 {
@@ -227,7 +258,9 @@ fn generated_inputs_never_panic_and_diff_outputs_match_independent_targets() {
         let bytes = create(&base, &target).unwrap();
         let patch = Patch::parse(&bytes).unwrap();
         assert_eq!(
-            patch.apply(&base, growing()).unwrap(),
+            patch
+                .apply(&base, growing(), DEFAULT_MAX_OUTPUT_SIZE)
+                .unwrap(),
             target,
             "case {case}"
         );
@@ -242,11 +275,21 @@ fn diff_escapes_reserved_eof_offset_including_record_splits() {
     let bytes = create(&base, &target).unwrap();
     let patch = Patch::parse(&bytes).unwrap();
     assert_eq!(patch.records[0].offset, EOF_OFFSET - 1);
-    assert_eq!(patch.apply(&base, growing()).unwrap(), target);
+    assert_eq!(
+        patch
+            .apply(&base, growing(), DEFAULT_MAX_OUTPUT_SIZE)
+            .unwrap(),
+        target
+    );
     let start = EOF_OFFSET as usize - 0xffff;
     target[start..].fill(7);
     let bytes = create(&base, &target).unwrap();
     let patch = Patch::parse(&bytes).unwrap();
     assert_eq!(patch.records[1].offset, EOF_OFFSET - 1);
-    assert_eq!(patch.apply(&base, growing()).unwrap(), target);
+    assert_eq!(
+        patch
+            .apply(&base, growing(), DEFAULT_MAX_OUTPUT_SIZE)
+            .unwrap(),
+        target
+    );
 }

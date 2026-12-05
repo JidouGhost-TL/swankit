@@ -14,7 +14,7 @@
 //! interleaved into even (`2 * i`) and odd (`2 * i + 1`) output bytes.
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
-    decode_flag_lzss, encode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssEncodeConfig,
+    decode_flag_lzss, encode_flag_lzss, BitOrder, FlagLzssConfig, FlagLzssEncodeConfig,
     FlagLzssMatch, FlagPolarity, FlagWidth,
 };
 use formatkit_codec::sliding_window::HashIndexMode;
@@ -99,7 +99,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let header_len = reader.pos();
     let config = FlagLzssConfig::new(
         FlagWidth::U8,
-        FlagBitOrder::LsbFirst,
+        BitOrder::LsbFirst,
         FlagPolarity::LiteralIsOne,
     );
     let outcome = decode_flag_lzss(&src[header_len..], &[], out_len, limit, config, |buf, pos| {
@@ -161,7 +161,7 @@ pub fn decode_2plane(src: &[u8], header_skip: usize, max_output: usize) -> Resul
 fn encode_plane(data: &[u8], out: &mut Vec<u8>) {
     let config = FlagLzssConfig::new(
         FlagWidth::U8,
-        FlagBitOrder::LsbFirst,
+        BitOrder::LsbFirst,
         FlagPolarity::LiteralIsOne,
     );
     let enc_cfg =

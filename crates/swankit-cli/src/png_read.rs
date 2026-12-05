@@ -6,7 +6,7 @@ use formatkit_core::Image;
 const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 
 pub fn decode(bytes: &[u8]) -> Result<Image> {
-    Ok(formatkit_codec::decode_png_rgba(bytes, MAX_PIXELS)?)
+    Ok(formatkit_image::decode_png_rgba(bytes, MAX_PIXELS)?)
 }
 
 #[cfg(test)]

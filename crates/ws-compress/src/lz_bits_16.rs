@@ -1,7 +1,26 @@
 //! Interleaved little-endian flag words, consumed least-significant bit first.
 //! The next word is fetched immediately after bit 16, before token operands.
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Error, LsbBitCursor, Reader, Result};
+use formatkit_core::{
+    BitOrder, Error, InterleavedWordReader, InterleavedWordWidth, RefillPolicy, Result,
+    InterleavedWordWriter,
+};
+
+fn trunc(r: &InterleavedWordReader<'_>, needed: usize) -> Error {
+    Error::Truncated {
+        offset: r.position(),
+        needed,
+        available: r.remaining_bytes(),
+    }
+}
+
+fn read_eager_bit(r: &mut InterleavedWordReader<'_>) -> Result<bool> {
+    let bit = r.read_bit().ok_or_else(|| trunc(r, 2))?;
+    if r.buffered_control_bits() == 0 {
+        return Err(trunc(r, 2));
+    }
+    Ok(bit)
+}
 
 /// Decode one terminated stream, including eagerly read flag words in extent.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
@@ -12,75 +31,48 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let history = &history[history.len().saturating_sub(8192)..];
     let limit = max_output.min(MAX_DECODED);
-    let mut r = Reader::new(src);
-    let mut flags = LsbBitCursor::new(r.bytes(2)?);
+    let mut r = InterleavedWordReader::try_new(
+        src,
+        InterleavedWordWidth::U16Le,
+        BitOrder::LsbFirst,
+        RefillPolicy::Eager,
+    )
+    .ok_or(Error::Truncated {
+        offset: 0,
+        needed: 2,
+        available: src.len(),
+    })?;
     let mut out = Vec::new();
     loop {
-        if bit(&mut r, &mut flags)? != 0 {
+        if read_eager_bit(&mut r)? {
             grow(&out, 1, limit)?;
-            out.push(r.u8()?);
+            let byte = r.read_u8().ok_or_else(|| trunc(&r, 1))?;
+            out.push(byte);
             continue;
         }
-        let (distance, len) = if bit(&mut r, &mut flags)? != 0 {
-            let word = r.u16_le()?;
+        let (distance, len) = if read_eager_bit(&mut r)? {
+            let word = r.read_u16_le().ok_or_else(|| trunc(&r, 2))?;
             let distance = 8192 - usize::from(word >> 3 & 0x1f00 | word & 0xff);
             let len = if word & 0x700 != 0 {
                 usize::from((word >> 8) & 7) + 2
             } else {
-                let extra = r.u8()?;
+                let extra = r.read_u8().ok_or_else(|| trunc(&r, 1))?;
                 if extra == 0 {
                     return Ok(DecodeOutcome {
                         bytes: out,
-                        consumed: r.pos(),
+                        consumed: r.position(),
                     });
                 }
                 usize::from(extra) + 1
             };
             (distance, len)
         } else {
-            let a = bit(&mut r, &mut flags)?;
-            let b = bit(&mut r, &mut flags)?;
-            (256 - usize::from(r.u8()?), ((a << 1) | b) as usize + 2)
+            let a = u32::from(read_eager_bit(&mut r)?);
+            let b = u32::from(read_eager_bit(&mut r)?);
+            let disp = r.read_u8().ok_or_else(|| trunc(&r, 1))?;
+            (256 - usize::from(disp), ((a << 1) | b) as usize + 2)
         };
         copy_match(&mut out, history, distance, len, limit)?;
-    }
-}
-
-// Grammar-level eager word refill composed from Formatkit's checked cursors.
-fn bit<'a>(r: &mut Reader<'a>, flags: &mut LsbBitCursor<'a>) -> Result<u32> {
-    let value = flags
-        .read(1)
-        .ok_or_else(|| Error::Malformed("missing buffered flag word".into()))?;
-    if flags.remaining_bits() == 0 {
-        *flags = LsbBitCursor::new(r.bytes(2)?);
-    }
-    Ok(value)
-}
-
-struct FlagWriter {
-    bytes: Vec<u8>,
-    slot: usize,
-    used: u32,
-}
-impl FlagWriter {
-    fn new() -> Self {
-        Self {
-            bytes: vec![0, 0],
-            slot: 0,
-            used: 0,
-        }
-    }
-    fn bit(&mut self, value: u32) {
-        self.bytes[self.slot + (self.used / 8) as usize] |= ((value & 1) << (self.used % 8)) as u8;
-        self.used += 1;
-        if self.used == 16 {
-            self.slot = self.bytes.len();
-            self.bytes.extend_from_slice(&[0, 0]);
-            self.used = 0;
-        }
-    }
-    fn data(&mut self, value: u8) {
-        self.bytes.push(value);
     }
 }
 
@@ -145,37 +137,41 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         }
         cost[i] = best;
     }
-    let mut w = FlagWriter::new();
+    let mut w = InterleavedWordWriter::new(
+        InterleavedWordWidth::U16Le,
+        BitOrder::LsbFirst,
+        RefillPolicy::Eager,
+    );
     let mut i = 0;
     while i < n {
         let len = lengths[i];
         if len == 1 {
-            w.bit(1);
-            w.data(src[i]);
+            w.write_bit(true);
+            w.write_u8(src[i]);
         } else if distances[i] < 0 {
-            w.bit(0);
-            w.bit(0);
-            w.bit(((len - 2) >> 1) as u32);
-            w.bit(((len - 2) & 1) as u32);
-            w.data((256 - distances[i].unsigned_abs()) as u8);
+            w.write_bit(false);
+            w.write_bit(false);
+            w.write_bit(((len - 2) >> 1) & 1 != 0);
+            w.write_bit((len - 2) & 1 != 0);
+            w.write_u8((256 - distances[i].unsigned_abs()) as u8);
         } else {
             let field = 8192 - distances[i] as usize;
-            w.bit(0);
-            w.bit(1);
-            w.data(field as u8);
+            w.write_bit(false);
+            w.write_bit(true);
+            w.write_u8(field as u8);
             if (3..=9).contains(&len) {
-                w.data((((field >> 8) << 3) | (len - 2)) as u8);
+                w.write_u8((((field >> 8) << 3) | (len - 2)) as u8);
             } else {
-                w.data(((field >> 8) << 3) as u8);
-                w.data((len - 1) as u8);
+                w.write_u8(((field >> 8) << 3) as u8);
+                w.write_u8((len - 1) as u8);
             }
         }
         i += len;
     }
-    w.bit(0);
-    w.bit(1);
-    w.data(0);
-    w.data(0);
-    w.data(0);
-    Ok(w.bytes)
+    w.write_bit(false);
+    w.write_bit(true);
+    w.write_u8(0);
+    w.write_u8(0);
+    w.write_u8(0);
+    Ok(w.into_bytes())
 }

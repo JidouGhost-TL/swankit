@@ -509,7 +509,7 @@ pub fn replace_asset_with_kind_impl(
         }
         "png" => {
             let max_pixels = (MAX_WASM_IMAGE_BYTES / 4) as u64;
-            let img = formatkit_codec::decode_png_rgba(new_bytes, max_pixels)
+            let img = formatkit_image::decode_png_rgba(new_bytes, max_pixels)
                 .map_err(|e| format!("replacement PNG could not be decoded: {e}"))?;
             ReplaceInput::Image(img)
         }
@@ -554,7 +554,7 @@ pub fn replace_asset_with_kind_impl(
 pub fn apply_ips_impl(rom: &[u8], ips: &[u8]) -> Result<Vec<u8>, String> {
     let patch = Patch::parse(ips).map_err(|e| e.to_string())?;
     patch
-        .apply(rom, ApplyOptions::default())
+        .apply(rom, ApplyOptions::default(), ws_patch::DEFAULT_MAX_OUTPUT_SIZE)
         .map_err(|e| e.to_string())
 }
 
@@ -1228,7 +1228,12 @@ fn encode_rgba_png(image: &Image) -> Result<Vec<u8>, String> {
     let max_png_bytes = raw_len
         .saturating_add(raw_len.div_ceil(u16::MAX as usize).saturating_mul(5))
         .saturating_add(63);
-    formatkit_codec::encode_rgba_png(image, max_png_bytes).map_err(|e| e.to_string())
+    formatkit_image::encode_png_rgba(
+        image,
+        formatkit_image::PngEncodeOptions::STORED,
+        max_png_bytes,
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn decode_entry_bytes<'a>(
@@ -2412,7 +2417,7 @@ mod tests {
         assert_ne!(png_2x2, png_2x2_col, "2x2 and 2x2-col must arrange tiles differently");
 
         // Verify transparent_zero sets alpha=0 on pixel (0,0) vs opaque when false
-        let dec_trans = formatkit_codec::decode_png_rgba(&png_2x2, 1024 * 1024)
+        let dec_trans = formatkit_image::decode_png_rgba(&png_2x2, 1024 * 1024)
             .expect("decode trans png");
         assert_eq!(dec_trans.rgba[3], 0, "index 0 should have alpha=0");
         assert_eq!(dec_trans.rgba[7], 255, "index 1 should have alpha=255");
@@ -2502,7 +2507,7 @@ mod tests {
         let png = render_tilemap_composite_impl(&rom, &map, "tm.lz", "ts.lz", Some("pal.2"), None)
             .expect("composite render");
         assert_eq!(png_dims(&png), (16, 16));
-        let img = formatkit_codec::decode_png_rgba(&png, 1024 * 1024).expect("decode");
+        let img = formatkit_image::decode_png_rgba(&png, 1024 * 1024).expect("decode");
         let px = |x: usize, y: usize| -> [u8; 4] {
             let at = (y * 16 + x) * 4;
             [img.rgba[at], img.rgba[at + 1], img.rgba[at + 2], img.rgba[at + 3]]
@@ -2624,7 +2629,7 @@ mod tests {
         )
         .expect("bank-1 composite");
         assert_eq!(png_dims(&png), (16, 8));
-        let img = formatkit_codec::decode_png_rgba(&png, 1024 * 1024).expect("decode bank-1");
+        let img = formatkit_image::decode_png_rgba(&png, 1024 * 1024).expect("decode bank-1");
         assert_eq!(&img.rgba[0..4], &[0, 255, 0, 255], "cell 0 must render tile 5 (green)");
         let cell1_at = 8 * 4;
         assert_eq!(
@@ -2644,7 +2649,7 @@ mod tests {
         )
         .expect("mono composite");
         assert_eq!(png_dims(&png_mono), (8, 8));
-        let img_mono = formatkit_codec::decode_png_rgba(&png_mono, 1024 * 1024).expect("decode mono");
+        let img_mono = formatkit_image::decode_png_rgba(&png_mono, 1024 * 1024).expect("decode mono");
         assert_eq!(
             &img_mono.rgba[0..4],
             &[255, 0, 0, 255],
@@ -2708,7 +2713,7 @@ mod tests {
 
         let opt_png = preview_asset_with_options_impl(&rom, &map, "font.16x16", "{}")
             .expect("preview_asset_with_options font");
-        let opt_img = formatkit_codec::decode_png_rgba(&opt_png, 1024 * 1024).expect("decode font");
+        let opt_img = formatkit_image::decode_png_rgba(&opt_png, 1024 * 1024).expect("decode font");
         assert_eq!((opt_img.width, opt_img.height), (base_w, base_h));
         assert_eq!(
             opt_img.rgba, base_rgba,
@@ -2781,7 +2786,7 @@ mod tests {
         )
         .expect("tilemap with transparent_zero and palette override");
         assert_eq!(png_dims(&png), (8, 8));
-        let img = formatkit_codec::decode_png_rgba(&png, 1024 * 1024).expect("decode tm");
+        let img = formatkit_image::decode_png_rgba(&png, 1024 * 1024).expect("decode tm");
         assert_eq!(img.rgba[3], 0, "index 0 pixel should be transparent");
         assert_eq!(
             &img.rgba[4..8],

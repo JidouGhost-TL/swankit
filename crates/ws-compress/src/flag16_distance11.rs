@@ -3,7 +3,17 @@
 //! eleven bits encode distance minus one and whose high five bits encode length
 //! minus three. Matches copy forward, including overlap.
 use crate::{copy_match, grow, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Reader, Result};
+use formatkit_core::{
+    BitOrder, Error, InterleavedWordReader, InterleavedWordWidth, Reader, RefillPolicy, Result,
+};
+
+fn trunc(r: &InterleavedWordReader<'_>, needed: usize) -> Error {
+    Error::Truncated {
+        offset: r.position(),
+        needed,
+        available: r.remaining_bytes(),
+    }
+}
 
 /// Read the 3-byte stream header (`mode`, `u16` little-endian output count)
 /// and return the declared decoded size in bytes.
@@ -47,31 +57,37 @@ pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Res
     }
 
     let history = &history[history.len().saturating_sub(2048)..];
+    let mut ir = InterleavedWordReader::at(
+        src,
+        reader.pos(),
+        InterleavedWordWidth::U16Le,
+        BitOrder::LsbFirst,
+        RefillPolicy::Lazy,
+    )
+    .ok_or(Error::Truncated {
+        offset: reader.pos(),
+        needed: 1,
+        available: 0,
+    })?;
     while remaining != 0 {
-        let mut flags = reader.u16_le()?;
-        for _ in 0..16 {
-            if remaining == 0 {
-                break;
-            }
-            if flags & 1 == 0 {
-                grow(&out, 1, limit)?;
-                out.push(reader.u8()?);
-                remaining = remaining.wrapping_sub(1);
-            } else {
-                let token = usize::from(reader.u16_le()?);
-                let distance = (token & 0x07ff) + 1;
-                let length = (token >> 11) + 3;
-                grow(&out, length, limit)?;
-                copy_match(&mut out, history, distance, length, limit)?;
-                remaining = remaining.wrapping_sub(length as u16);
-            }
-            flags >>= 1;
+        if !ir.read_bit().ok_or_else(|| trunc(&ir, 2))? {
+            grow(&out, 1, limit)?;
+            let b = ir.read_u8().ok_or_else(|| trunc(&ir, 1))?;
+            out.push(b);
+            remaining = remaining.wrapping_sub(1);
+        } else {
+            let token = usize::from(ir.read_u16_le().ok_or_else(|| trunc(&ir, 2))?);
+            let distance = (token & 0x07ff) + 1;
+            let length = (token >> 11) + 3;
+            grow(&out, length, limit)?;
+            copy_match(&mut out, history, distance, length, limit)?;
+            remaining = remaining.wrapping_sub(length as u16);
         }
     }
 
     Ok(DecodeOutcome {
         bytes: out,
-        consumed: reader.pos(),
+        consumed: ir.position(),
     })
 }
 

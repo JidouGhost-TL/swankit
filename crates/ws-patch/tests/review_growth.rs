@@ -1,4 +1,4 @@
-use ws_patch::{create, ApplyOptions, GrowthPolicy, Patch};
+use ws_patch::{create, ApplyOptions, GrowthPolicy, Patch, DEFAULT_MAX_OUTPUT_SIZE};
 #[test]
 fn ips_growth_emits_zero_padding_records_without_eof_size() {
     let base = [0x11; 16];
@@ -15,7 +15,8 @@ fn ips_growth_emits_zero_padding_records_without_eof_size() {
                 ApplyOptions {
                     growth: GrowthPolicy::ZeroFill,
                     ..ApplyOptions::default()
-                }
+                },
+                DEFAULT_MAX_OUTPUT_SIZE,
             )
             .unwrap(),
         target

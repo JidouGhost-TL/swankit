@@ -86,9 +86,9 @@ fn palette_from_swatch(image: &Image, old: &[u8], cols: usize) -> Result<Vec<u8>
     )
     .map_err(|e| malformed(e.to_string()))?;
     let mut out = Vec::with_capacity(old.len());
-    for (idx, [r, g, b, _]) in sampled.into_iter().enumerate() {
-        let q = |v: u8| ((u16::from(v) + 8) / 17).min(15);
-        let word = (q(r) << 8) | (q(g) << 4) | q(b);
+    for (idx, rgba) in sampled.into_iter().enumerate() {
+        let word = formatkit_pixel::Pixel16Format::Rgb444
+            .encode(rgba, formatkit_pixel::ChannelRounding::Nearest);
         let old_word = u16::from_le_bytes([old[idx * 2], old[idx * 2 + 1]]);
         out.extend_from_slice(&((old_word & 0xf000) | word).to_le_bytes());
     }

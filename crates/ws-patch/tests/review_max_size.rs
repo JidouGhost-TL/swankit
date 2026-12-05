@@ -1,4 +1,4 @@
-use ws_patch::{create, ApplyOptions, Patch};
+use ws_patch::{create, ApplyOptions, Patch, DEFAULT_MAX_OUTPUT_SIZE};
 #[test]
 fn creation_accepts_a_full_twenty_four_bit_address_space() {
     let base = vec![0; 0x1000000];
@@ -8,5 +8,10 @@ fn creation_accepts_a_full_twenty_four_bit_address_space() {
         create(&base, &target).expect("16 MiB equal-size image has representable IPS records");
     let patch = Patch::parse(&encoded).unwrap();
     assert_eq!(patch.truncate_to, None);
-    assert_eq!(patch.apply(&base, ApplyOptions::default()).unwrap(), target);
+    assert_eq!(
+        patch
+            .apply(&base, ApplyOptions::default(), DEFAULT_MAX_OUTPUT_SIZE)
+            .unwrap(),
+        target
+    );
 }

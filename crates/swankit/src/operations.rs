@@ -164,8 +164,17 @@ impl Toolkit {
         base: &[u8],
         options: patch::ApplyOptions,
     ) -> Result<Vec<u8>> {
+        self.apply_patch_with_limit(bytes, base, options, patch::DEFAULT_MAX_OUTPUT_SIZE)
+    }
+    pub fn apply_patch_with_limit(
+        &self,
+        bytes: &[u8],
+        base: &[u8],
+        options: patch::ApplyOptions,
+        max_output: usize,
+    ) -> Result<Vec<u8>> {
         self.available(patch::catalog::IPS_ID)?;
-        patch::Patch::parse(bytes)?.apply(base, options)
+        patch::Patch::parse(bytes)?.apply(base, options, max_output)
     }
     pub fn create_patch(&self, base: &[u8], target: &[u8]) -> Result<Vec<u8>> {
         self.available(patch::catalog::IPS_ID)?;

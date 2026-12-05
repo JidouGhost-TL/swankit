@@ -10,7 +10,7 @@
 //!     - Copy `length` bytes byte-by-byte from `out.len() - distance` (overlap allowed).
 use crate::{input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
-    decode_flag_lzss_actions, FlagAction, FlagBitOrder, FlagLzssConfig, FlagPolarity, FlagWidth,
+    decode_flag_lzss_actions, FlagAction, BitOrder, FlagLzssConfig, FlagPolarity, FlagWidth,
 };
 use formatkit_codec::sliding_window::HashMatcher;
 use formatkit_core::{u16_at, Error, Result, Writer};
@@ -26,7 +26,7 @@ pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Res
     let limit = max_output.min(MAX_DECODED);
     let config = FlagLzssConfig::new(
         FlagWidth::U8,
-        FlagBitOrder::LsbFirst,
+        BitOrder::LsbFirst,
         FlagPolarity::LiteralIsOne,
     );
     let mut saw_eof = false;

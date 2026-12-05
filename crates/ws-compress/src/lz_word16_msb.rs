@@ -1,7 +1,18 @@
 //! Mode byte selects counted literals or lazy MSB-first little-endian flag words.
 //! The stream starts at the mode byte; carrier prefixes are not codec input.
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Reader, Result, Writer};
+use formatkit_core::{
+    BitOrder, Error, InterleavedWordReader, InterleavedWordWidth, Reader, RefillPolicy, Result,
+    Writer,
+};
+
+fn trunc(r: &InterleavedWordReader<'_>, needed: usize) -> Error {
+    Error::Truncated {
+        offset: r.position(),
+        needed,
+        available: r.remaining_bytes(),
+    }
+}
 
 /// Decode one stream without assuming any initial destination history.
 /// Counted mode ends after its payload; flagged mode ends at the zero token.
@@ -9,41 +20,48 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let limit = max_output.min(MAX_DECODED);
     let mut r = Reader::new(src);
     let mut out = Vec::new();
-    if r.u8()? == 0 {
+    let consumed = if r.u8()? == 0 {
         let count = usize::from(r.u16_le()?);
         grow(&out, count, limit)?;
         out.extend_from_slice(r.bytes(count)?);
+        r.pos()
     } else {
-        let mut flags = 0u16;
-        let mut remaining = 0;
+        let mut ir = InterleavedWordReader::at(
+            src,
+            r.pos(),
+            InterleavedWordWidth::U16Le,
+            BitOrder::MsbFirst,
+            RefillPolicy::Lazy,
+        )
+        .ok_or(Error::Truncated {
+            offset: r.pos(),
+            needed: 1,
+            available: 0,
+        })?;
         loop {
-            if remaining == 0 {
-                flags = r.u16_le()?;
-                remaining = 16;
-            }
-            let literal = flags & 0x8000 != 0;
-            flags <<= 1;
-            remaining -= 1;
-            if literal {
+            if ir.read_bit().ok_or_else(|| trunc(&ir, 2))? {
                 grow(&out, 1, limit)?;
-                out.push(r.u8()?);
+                let b = ir.read_u8().ok_or_else(|| trunc(&ir, 1))?;
+                out.push(b);
             } else {
-                let token = r.u16_le()?;
+                let token = ir.read_u16_le().ok_or_else(|| trunc(&ir, 2))?;
                 if token == 0 {
                     break;
                 }
                 let distance = 4096 - usize::from(token >> 4);
                 let mut count = usize::from(token & 15) + 3;
                 if token & 15 == 15 {
-                    count += usize::from(r.u8()?);
+                    let extra = ir.read_u8().ok_or_else(|| trunc(&ir, 1))?;
+                    count += usize::from(extra);
                 }
                 copy_match(&mut out, &[], distance, count, limit)?;
             }
         }
-    }
+        ir.position()
+    };
     Ok(DecodeOutcome {
         bytes: out,
-        consumed: r.pos(),
+        consumed,
     })
 }
 

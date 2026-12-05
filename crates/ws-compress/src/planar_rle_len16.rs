@@ -10,6 +10,7 @@
 //! - Output interleaves Plane 0 (even bytes) and Plane 1 (odd bytes) into 2bpp
 //!   planar tiles (`plane0.len() == plane1.len()`).
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::lz::{deinterleave_planes, interleave_planes};
 use formatkit_core::{Error, Reader, Result, Writer};
 
 fn decode_plane(r: &mut Reader<'_>, max_plane: usize) -> Result<Vec<u8>> {
@@ -102,14 +103,9 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
         });
     }
 
-    let plane_len = plane0.len();
-    let total_out = plane_len * 2;
+    let total_out = plane0.len() * 2;
     grow(&[], total_out, limit)?;
-    let mut out = vec![0u8; total_out];
-    for i in 0..plane_len {
-        out[i * 2] = plane0[i];
-        out[i * 2 + 1] = plane1[i];
-    }
+    let out = interleave_planes(&[&plane0, &plane1])?;
 
     Ok(DecodeOutcome {
         bytes: out,
@@ -136,13 +132,11 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     }
     input_size(src)?;
 
-    let plane_len = src.len() / 2;
-    let p0: Vec<u8> = (0..plane_len).map(|i| src[i * 2]).collect();
-    let p1: Vec<u8> = (0..plane_len).map(|i| src[i * 2 + 1]).collect();
+    let split = deinterleave_planes(src, 2)?;
 
     let mut payload = Writer::new();
-    encode_plane(&p0, &mut payload);
-    encode_plane(&p1, &mut payload);
+    encode_plane(&split[0], &mut payload);
+    encode_plane(&split[1], &mut payload);
     let payload_bytes = payload.into_vec();
 
     let total_len = 2 + payload_bytes.len();

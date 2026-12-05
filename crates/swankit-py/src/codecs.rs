@@ -116,10 +116,9 @@ fn ips_apply<'py>(
         } else {
             OverlapPolicy::Reject
         },
-        max_output_size: max_output,
     };
     let result = crate::toolkit()?
-        .apply_patch(patch, base, options)
+        .apply_patch_with_limit(patch, base, options, max_output)
         .map_err(error)?;
     Ok(PyBytes::new(py, &result))
 }

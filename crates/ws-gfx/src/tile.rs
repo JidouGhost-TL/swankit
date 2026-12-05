@@ -48,7 +48,11 @@ pub fn decode_tile(data: &[u8], offset: usize, format: TileFormat) -> Result<[u8
                 .map_err(|_| invalid("packed tile bytes", bytes.len()))?;
         }
         TileFormat::Bpp2 | TileFormat::Bpp4Planar => {
-            let planes = if format == TileFormat::Bpp2 { 2 } else { 4 };
+            let planes = if format == TileFormat::Bpp2 {
+                formatkit_pixel::PlanarPlanes::Two
+            } else {
+                formatkit_pixel::PlanarPlanes::Four
+            };
             formatkit_pixel::unpack_planar_tile_8x8_into(
                 bytes,
                 planes,
@@ -76,7 +80,11 @@ pub fn encode_tile(indices: &[u8; 64], format: TileFormat) -> Vec<u8> {
             .expect("a packed tile has 64 pixels and 32 bytes");
         }
         TileFormat::Bpp2 | TileFormat::Bpp4Planar => {
-            let planes = if format == TileFormat::Bpp2 { 2 } else { 4 };
+            let planes = if format == TileFormat::Bpp2 {
+                formatkit_pixel::PlanarPlanes::Two
+            } else {
+                formatkit_pixel::PlanarPlanes::Four
+            };
             formatkit_pixel::pack_planar_tile_8x8_into(
                 indices,
                 planes,
@@ -223,19 +231,19 @@ fn render_indexed_atlas(
         let tx = cell % layout.columns as usize * cw as usize + cx * 8 * layout.scale as usize;
         let ty = cell / layout.columns as usize * ch as usize + cy * 8 * layout.scale as usize;
         let rendered = render_tile(&indices, palette)?;
+        let mut dst = formatkit_pixel::RgbaViewMut::new(&mut out.rgba, width, height)
+            .map_err(|_| invalid("atlas blit", tile))?;
+        let src = formatkit_pixel::RgbaView::new(&rendered.rgba, 8, 8)
+            .map_err(|_| invalid("atlas blit", tile))?;
         formatkit_pixel::blit_rgba(
-            &mut out.rgba,
-            width,
-            height,
+            &mut dst,
             tx as u32,
             ty as u32,
-            &rendered.rgba,
-            8,
-            8,
-            false,
-            false,
-            layout.scale,
-            false,
+            src,
+            formatkit_pixel::BlitOptions {
+                scale: layout.scale,
+                ..formatkit_pixel::BlitOptions::default()
+            },
         )
         .map_err(|_| invalid("atlas blit", tile))?;
     }

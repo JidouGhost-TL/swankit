@@ -557,7 +557,7 @@ fn cell_render(mut a: Args, json_mode: bool) -> Result<()> {
             events.push(CycleEvent { cycle, action });
         }
         let pcm = render_cycles(&events, frames, reload_mode)?;
-        let bytes = pcm.to_wav_bytes()?;
+        let bytes = formatkit_audio::encode_wav_pcm(&pcm)?;
         Some((pcm.sample_rate(), pcm.channels(), pcm.frame_count(), bytes))
     } else {
         None
@@ -880,7 +880,7 @@ fn sdk_render(mut a: Args, json_mode: bool) -> Result<()> {
             events.sort_by_key(|e| e.cycle);
         }
         let pcm = render_cycles(&events, frames, reload_mode)?;
-        let bytes = pcm.to_wav_bytes()?;
+        let bytes = formatkit_audio::encode_wav_pcm(&pcm)?;
         Some((pcm.sample_rate(), pcm.channels(), pcm.frame_count(), bytes))
     } else {
         None

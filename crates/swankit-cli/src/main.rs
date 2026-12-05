@@ -572,11 +572,7 @@ fn run(words: Vec<String>) -> Result<()> {
                     Toolkit::new()?.apply_patch(
                         &ips,
                         &base,
-                        patch::ApplyOptions {
-                            overlaps,
-                            growth,
-                            ..patch::ApplyOptions::default()
-                        },
+                        patch::ApplyOptions { overlaps, growth },
                     )?
                 }
                 "create" => {

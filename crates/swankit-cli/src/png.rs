@@ -16,5 +16,9 @@ pub fn encode(image: &Image) -> Result<Vec<u8>> {
     let max_png_bytes = raw_len
         .saturating_add(raw_len.div_ceil(u16::MAX as usize).saturating_mul(5))
         .saturating_add(63);
-    Ok(formatkit_codec::encode_rgba_png(image, max_png_bytes)?)
+    Ok(formatkit_image::encode_png_rgba(
+        image,
+        formatkit_image::PngEncodeOptions::STORED,
+        max_png_bytes,
+    )?)
 }

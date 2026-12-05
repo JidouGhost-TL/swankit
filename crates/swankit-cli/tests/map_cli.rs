@@ -334,17 +334,17 @@ fn map_verify_and_extract_new_pcm_s8_and_rle_codecs() {
     );
     assert_eq!(
         std::fs::read(out_dir.join("s8_clip.wav")).unwrap(),
-        swankit::sound::render::signed_pcm(&s8_pcm, 12_000, s8_pcm.len())
-            .unwrap()
-            .to_wav_bytes()
-            .unwrap()
+        formatkit_audio::encode_wav_pcm(
+            &swankit::sound::render::signed_pcm(&s8_pcm, 12_000, s8_pcm.len()).unwrap()
+        )
+        .unwrap()
     );
     assert_eq!(
         std::fs::read(out_dir.join("rle_pcm_clip.wav")).unwrap(),
-        swankit::sound::render::unsigned_pcm(&rle_pcm_raw, 6_000, rle_pcm_raw.len())
-            .unwrap()
-            .to_wav_bytes()
-            .unwrap()
+        formatkit_audio::encode_wav_pcm(
+            &swankit::sound::render::unsigned_pcm(&rle_pcm_raw, 6_000, rle_pcm_raw.len()).unwrap()
+        )
+        .unwrap()
     );
 
     std::fs::remove_dir_all(dir).unwrap();

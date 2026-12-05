@@ -5,11 +5,11 @@ use crate::data::decode_asset;
 use crate::malformed;
 use crate::map::{parse_rgb, Asset, AssetMap, Kind, Layer, SpriteLayer, Window};
 use crate::text::Charmaps;
-use formatkit_core::{Image, Result};
+use formatkit_core::{Endian, Image, Result};
 use formatkit_pixel::{
     grayscale_palette, nearest_palette_index,
-    render_palette_swatch_into as fk_render_palette_swatch_into, rgb444_le_words_to_rgba,
-    PaletteDistanceMetric, PaletteSwatchLayout,
+    render_palette_swatch_into as fk_render_palette_swatch_into, PaletteDistanceMetric,
+    PaletteSwatchLayout, Pixel16Format,
 };
 use std::collections::BTreeMap;
 use ws_gfx::{
@@ -112,7 +112,8 @@ pub fn palette_colors(
                 for (i, chunk) in bytes.chunks_exact(8).enumerate() {
                     let mut p = [[0, 0, 0, 255]; 16];
                     let mut flat = [0u8; 16];
-                    rgb444_le_words_to_rgba(chunk, &mut flat)
+                    Pixel16Format::Rgb444
+                        .decode_words_into(chunk, Endian::Little, &mut flat)
                         .map_err(|e| malformed(e.to_string()))?;
                     for c in 0..4 {
                         p[c] = [
@@ -235,7 +236,9 @@ pub fn parse_palette_override(bytes: &[u8]) -> Result<[Rgba; 16]> {
         8 => {
             let mut out = [[0, 0, 0, 255]; 16];
             let mut flat = [0u8; 16];
-            rgb444_le_words_to_rgba(bytes, &mut flat).map_err(|e| malformed(e.to_string()))?;
+            Pixel16Format::Rgb444
+                .decode_words_into(bytes, Endian::Little, &mut flat)
+                .map_err(|e| malformed(e.to_string()))?;
             for c in 0..4 {
                 out[c] = [
                     flat[c * 4],

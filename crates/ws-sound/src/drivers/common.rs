@@ -135,7 +135,7 @@ pub(crate) fn render_events_to_wav(
     let options = resolve_render_options(frames);
     let pcm = render_cycles_with_options(&events, frames, CounterReload::NextPeriod, options)?;
     drop(events);
-    pcm.to_wav_bytes()
+    formatkit_audio::encode_wav_pcm(&pcm)
 }
 
 /// Apply active channel mask, DC blocker, and fade-out options to directly
@@ -149,7 +149,7 @@ pub(crate) fn finish_stereo_pcm_wav(mut samples: Vec<i16>, channel_bit: u8) -> R
         postprocess_stereo_pcm(&mut samples, options);
     }
     let pcm = Pcm::try_interleaved(OUTPUT_HZ, 2, samples)?;
-    pcm.to_wav_bytes()
+    formatkit_audio::encode_wav_pcm(&pcm)
 }
 
 /// Bounded PSG hardware-write collector shared by preview synthesizers.
