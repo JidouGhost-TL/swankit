@@ -9,10 +9,11 @@ use ws_compress::{
     lz_cmd8_d12_zero, lz_command16_lsb, lz_rle_7f, lz_rle_pat, lz_tile_7b, lz_u8_zero, lz_word16_msb,
     lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext,
     lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16, lzss_token_be, lzss_u16_zero,
-    lzss_u8_neg12_zero, mask16_fill, nibble_eg1_rle, nibble_lzss_ring8, okumura, planar_rle,
-    rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b, strided_rle,
-    tile_xor_pack, tilemap_2bit, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16,
-    BitOrder, MAX_DECODED,
+    lzss_u8_neg12_zero, map_pair24_rle, map_word16_rle, mask16_fill, nibble_eg1_rle,
+    nibble_lzss_ring8, okumura, planar_rle, rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd,
+    rle_pcm_00, rle_word_7b, strided_rle, tile_2x2_bits, tile_xor_pack, tilemap_2bit,
+    tilemap_word_rle, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16, BitOrder,
+    MAX_DECODED,
 };
 
 /// Upper bound on the decoded bytes of one asset.
@@ -602,6 +603,10 @@ pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -
             Codec::Lz16CmdNeg16 => lz16_cmd_neg16::decode(window, MAX_DECODED)?,
             Codec::LzCmd8D12Zero => lz_cmd8_d12_zero::decode(window, MAX_DECODED)?,
             Codec::NibbleEg1Rle => nibble_eg1_rle::decode(window, MAX_DECODED)?,
+            Codec::Tile2x2Bits => tile_2x2_bits::decode(window, MAX_DECODED)?,
+            Codec::MapPair24Rle => map_pair24_rle::decode(window, MAX_DECODED)?,
+            Codec::MapWord16Rle => map_word16_rle::decode(window, MAX_DECODED)?,
+            Codec::TilemapWordRle => tilemap_word_rle::decode(window, MAX_DECODED)?,
             Codec::LzssRing16 => {
                 let decoded_length = lz44_params(asset)?;
                 if decoded_length.is_none() && declared.is_none() {
@@ -1179,6 +1184,10 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
         Codec::Lz16CmdNeg16 => lz16_cmd_neg16::encode(decoded),
         Codec::LzCmd8D12Zero => lz_cmd8_d12_zero::encode(decoded),
         Codec::NibbleEg1Rle => nibble_eg1_rle::encode(decoded),
+        Codec::Tile2x2Bits => tile_2x2_bits::encode(decoded),
+        Codec::MapPair24Rle => map_pair24_rle::encode(decoded),
+        Codec::MapWord16Rle => map_word16_rle::encode(decoded),
+        Codec::TilemapWordRle => tilemap_word_rle::encode(decoded),
         Codec::LzssRing16 => {
             if let Some(size) = lz44_params(asset)? {
                 if decoded.len() != size {

@@ -53,6 +53,10 @@ pub const LZ16_CMD_NEG16_ID: FormatId = FormatId::new("ws-lz16-cmd-neg16");
 pub const LZSS_RING16_ID: FormatId = FormatId::new("ws-lzss-ring16");
 pub const LZ_CMD8_D12_ZERO_ID: FormatId = FormatId::new("ws-lz-cmd8-d12-zero");
 pub const NIBBLE_EG1_RLE_ID: FormatId = FormatId::new("ws-nibble-eg1-rle");
+pub const TILE_2X2_BITS_ID: FormatId = FormatId::new("ws-tile-2x2-bits");
+pub const MAP_PAIR24_RLE_ID: FormatId = FormatId::new("ws-map-pair24-rle");
+pub const MAP_WORD16_RLE_ID: FormatId = FormatId::new("ws-map-word16-rle");
+pub const TILEMAP_WORD_RLE_ID: FormatId = FormatId::new("ws-tilemap-word-rle");
 
 /// Explicit decode-only LZS2 container; no automatic probe or encoder.
 pub const LZS2_FORMAT: FormatDescriptor = {
@@ -293,6 +297,26 @@ pub const FORMATS: &[FormatDescriptor] = &[
     descriptor(
         NIBBLE_EG1_RLE_ID,
         "ws-nibble-eg1-rle",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        TILE_2X2_BITS_ID,
+        "ws-tile-2x2-bits",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        MAP_PAIR24_RLE_ID,
+        "ws-map-pair24-rle",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        MAP_WORD16_RLE_ID,
+        "ws-map-word16-rle",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        TILEMAP_WORD_RLE_ID,
+        "ws-tilemap-word-rle",
         Confidence::CorpusBacked,
     ),
 ];
@@ -1484,6 +1508,102 @@ pub const EMBEDDED: &[EmbeddedFormatSupport] = &[
         },
         corpus_evidence: Some(CorpusEvidence {
             handler: "ws-compress-nibble-eg1-rle",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: TILE_2X2_BITS_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "tile-2x2-bits",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-tile-2x2-bits",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: MAP_PAIR24_RLE_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "map-pair24-rle",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-map-pair24-rle",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: MAP_WORD16_RLE_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "map-word16-rle",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-map-word16-rle",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: TILEMAP_WORD_RLE_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "tilemap-word-rle",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-tilemap-word-rle",
             sample_floor: 1,
         }),
     },

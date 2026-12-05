@@ -224,6 +224,10 @@ pub static MODULES: &[FormatModule] = &[
     compress_row(ws_compress::catalog::LZSS_RING16_ID),
     compress_row(ws_compress::catalog::LZ_CMD8_D12_ZERO_ID),
     compress_row(ws_compress::catalog::NIBBLE_EG1_RLE_ID),
+    compress_row(ws_compress::catalog::TILE_2X2_BITS_ID),
+    compress_row(ws_compress::catalog::MAP_PAIR24_RLE_ID),
+    compress_row(ws_compress::catalog::MAP_WORD16_RLE_ID),
+    compress_row(ws_compress::catalog::TILEMAP_WORD_RLE_ID),
 ];
 
 pub fn compose() -> std::result::Result<ModuleCatalog, ModuleCatalogError> {

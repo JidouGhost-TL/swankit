@@ -1975,6 +1975,10 @@ fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
         (make_asset("ring16", "ws-lzss-ring16", serde_json::json!({}), serde_json::json!({ "decoded_length": 24 })), b"\x00\x00\x00\x00ABCDABCD01230123ABCD".to_vec()),
         (make_asset("cmd8d12", "ws-lz-cmd8-d12-zero", serde_json::json!({}), serde_json::json!({})), b"CMD8D12_CMD8D12_00000000000012345678".to_vec()),
         (make_asset("nibeg1", "ws-nibble-eg1-rle", serde_json::json!({}), serde_json::json!({})), vec![0x00, 0x00, 0x11, 0x12, 0x22, 0x23, 0xff, 0xff, 0xaa, 0x55]),
+        (make_asset("t2x2", "ws-tile-2x2-bits", serde_json::json!({}), serde_json::json!({})), vec![0x00, 0x77, 0x35, 0x12, 0x00, 0x77, 0x53, 0x34, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]),
+        (make_asset("mp24", "ws-map-pair24-rle", serde_json::json!({}), serde_json::json!({})), (0u16..256).flat_map(|i| ((i * 3) & 0x03ff).to_le_bytes()).collect()),
+        (make_asset("mw16", "ws-map-word16-rle", serde_json::json!({}), serde_json::json!({})), (0u16..256).flat_map(|i| ((i / 4) & 0x03ff).to_le_bytes()).collect()),
+        (make_asset("tmwrle", "ws-tilemap-word-rle", serde_json::json!({}), serde_json::json!({})), vec![0x63, 0xc0, 0x05, 0x00, 0x05, 0x00, 0x05, 0x00, 0x0a, 0x00, 0x0b, 0x00, 0x0c, 0x00, 0x0d, 0x00, 0x34, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00]),
     ];
 
     for (asset_json, payload) in lossless_cases {

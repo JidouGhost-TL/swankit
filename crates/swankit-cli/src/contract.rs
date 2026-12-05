@@ -430,6 +430,34 @@ static FORMATS: &[FormatCapability] = &[
         tier: 2,
         notes: "4-bit nibble Exp-Golomb(1) RLE with u16_le length header, MSB-first bitstream, and deterministic encoder",
     },
+    FormatCapability {
+        id: "ws-tile-2x2-bits",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "2-bit-opcode LSB-first bitstream 2x2-pixel 4bpp tile codec and deterministic encoder",
+    },
+    FormatCapability {
+        id: "ws-map-pair24-rle",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "24-bit pair-RLE 16x16 10-bit tile index grid codec with solid-fill mode and deterministic encoder",
+    },
+    FormatCapability {
+        id: "ws-map-word16-rle",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "16-bit word-RLE 16x16 10-bit tile index grid codec with solid-fill mode and deterministic encoder",
+    },
+    FormatCapability {
+        id: "ws-tilemap-word-rle",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "16-bit repeat/increment/literal word-RLE tilemap codec with packed (w,h,flags) header and deterministic encoder",
+    },
     // Graphics (ws-gfx)
     FormatCapability {
         id: "ws-tile-2bpp",

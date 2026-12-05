@@ -118,6 +118,14 @@ pub enum Codec {
     LzCmd8D12Zero,
     #[serde(rename = "nibble-eg1-rle")]
     NibbleEg1Rle,
+    #[serde(rename = "tile-2x2-bits")]
+    Tile2x2Bits,
+    #[serde(rename = "map-pair24-rle")]
+    MapPair24Rle,
+    #[serde(rename = "map-word16-rle")]
+    MapWord16Rle,
+    #[serde(rename = "tilemap-word-rle")]
+    TilemapWordRle,
     #[serde(skip_deserializing)]
     LzssBeUnits(TokenParameters),
 }
@@ -749,6 +757,26 @@ impl CodecDefinition {
                 self.max_output,
             ),
             Codec::NibbleEg1Rle => compress::nibble_eg1_rle::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
+            Codec::Tile2x2Bits => compress::tile_2x2_bits::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
+            Codec::MapPair24Rle => compress::map_pair24_rle::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
+            Codec::MapWord16Rle => compress::map_word16_rle::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
+            Codec::TilemapWordRle => compress::tilemap_word_rle::decode_with_history(
                 source,
                 &self.history,
                 self.max_output,

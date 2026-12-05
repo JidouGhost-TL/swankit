@@ -118,6 +118,10 @@ impl Toolkit {
             extract::Codec::LzssRing16 => compress::catalog::LZSS_RING16_ID,
             extract::Codec::LzCmd8D12Zero => compress::catalog::LZ_CMD8_D12_ZERO_ID,
             extract::Codec::NibbleEg1Rle => compress::catalog::NIBBLE_EG1_RLE_ID,
+            extract::Codec::Tile2x2Bits => compress::catalog::TILE_2X2_BITS_ID,
+            extract::Codec::MapPair24Rle => compress::catalog::MAP_PAIR24_RLE_ID,
+            extract::Codec::MapWord16Rle => compress::catalog::MAP_WORD16_RLE_ID,
+            extract::Codec::TilemapWordRle => compress::catalog::TILEMAP_WORD_RLE_ID,
         })?;
         definition.decode(bytes)
     }

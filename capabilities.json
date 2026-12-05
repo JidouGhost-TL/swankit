@@ -1,5 +1,5 @@
 {
-  "formatkit_version": "0.1.19",
+  "formatkit_version": "0.1.20",
   "formats": [
     {
       "capabilities": [
@@ -619,6 +619,54 @@
       "category": "compression",
       "id": "ws-nibble-eg1-rle",
       "notes": "4-bit nibble Exp-Golomb(1) RLE with u16_le length header, MSB-first bitstream, and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-tile-2x2-bits",
+      "notes": "2-bit-opcode LSB-first bitstream 2x2-pixel 4bpp tile codec and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-map-pair24-rle",
+      "notes": "24-bit pair-RLE 16x16 10-bit tile index grid codec with solid-fill mode and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-map-word16-rle",
+      "notes": "16-bit word-RLE 16x16 10-bit tile index grid codec with solid-fill mode and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-tilemap-word-rle",
+      "notes": "16-bit repeat/increment/literal word-RLE tilemap codec with packed (w,h,flags) header and deterministic encoder",
       "tier": 2
     },
     {

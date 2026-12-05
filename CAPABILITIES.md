@@ -3,7 +3,7 @@
 Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 
 - **Tool:** `swankit` `0.1.3`
-- **FormatKit:** `0.1.19`
+- **FormatKit:** `0.1.20`
 - **Save engines:** `swankit-save-def/1`, `swankit-save-def/2`
 - **Patch formats:** `ips`
 
@@ -64,6 +64,10 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 | `ws-lzss-ring16` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-byte ring-buffer 4-bit ring-index and 4-bit length LSB-flag LZSS decoder and deterministic encoder |
 | `ws-lz-cmd8-d12-zero` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Headerless zero-terminated byte-command LZ77 with 12-bit distance, short/long matches, and deterministic encoder |
 | `ws-nibble-eg1-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 4-bit nibble Exp-Golomb(1) RLE with u16_le length header, MSB-first bitstream, and deterministic encoder |
+| `ws-tile-2x2-bits` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 2-bit-opcode LSB-first bitstream 2x2-pixel 4bpp tile codec and deterministic encoder |
+| `ws-map-pair24-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 24-bit pair-RLE 16x16 10-bit tile index grid codec with solid-fill mode and deterministic encoder |
+| `ws-map-word16-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-bit word-RLE 16x16 10-bit tile index grid codec with solid-fill mode and deterministic encoder |
+| `ws-tilemap-word-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-bit repeat/increment/literal word-RLE tilemap codec with packed (w,h,flags) header and deterministic encoder |
 | `ws-tile-2bpp` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 2bpp planar 8x8 tiles (monochrome and 4-color palettes) |
 | `ws-tile-4bpp-planar` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp planar 8x8 WonderSwan Color tiles |
 | `ws-tile-4bpp-packed` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp packed 8x8 WonderSwan Color tiles |

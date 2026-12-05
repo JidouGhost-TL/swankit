@@ -270,6 +270,14 @@ pub enum Codec {
     LzCmd8D12Zero,
     #[serde(rename = "ws-nibble-eg1-rle")]
     NibbleEg1Rle,
+    #[serde(rename = "ws-tile-2x2-bits")]
+    Tile2x2Bits,
+    #[serde(rename = "ws-map-pair24-rle")]
+    MapPair24Rle,
+    #[serde(rename = "ws-map-word16-rle")]
+    MapWord16Rle,
+    #[serde(rename = "ws-tilemap-word-rle")]
+    TilemapWordRle,
 }
 
 impl Codec {
@@ -311,6 +319,10 @@ impl Codec {
                 | Codec::Lz16CmdNeg16
                 | Codec::LzCmd8D12Zero
                 | Codec::NibbleEg1Rle
+                | Codec::Tile2x2Bits
+                | Codec::MapPair24Rle
+                | Codec::MapWord16Rle
+                | Codec::TilemapWordRle
         )
     }
 }
@@ -1148,6 +1160,10 @@ mod tests {
             Codec::LzssRing16,
             Codec::LzCmd8D12Zero,
             Codec::NibbleEg1Rle,
+            Codec::Tile2x2Bits,
+            Codec::MapPair24Rle,
+            Codec::MapWord16Rle,
+            Codec::TilemapWordRle,
         ];
         // Exhaustiveness guard: adding a new Codec variant forces updating ALL_CODECS.
         let mut codec_ids = BTreeSet::new();
@@ -1205,7 +1221,11 @@ mod tests {
                 | Codec::Lz16CmdNeg16
                 | Codec::LzssRing16
                 | Codec::LzCmd8D12Zero
-                | Codec::NibbleEg1Rle => {
+                | Codec::NibbleEg1Rle
+                | Codec::Tile2x2Bits
+                | Codec::MapPair24Rle
+                | Codec::MapWord16Rle
+                | Codec::TilemapWordRle => {
                     let s = serde_json::to_value(c).unwrap();
                     assert!(codec_ids.insert(s.as_str().unwrap().to_owned()));
                 }

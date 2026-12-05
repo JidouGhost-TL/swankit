@@ -71,7 +71,7 @@ impl ColorPalettes {
         }
         let mut flat = [0u8; 256 * 4];
         formatkit_pixel::rgb444_le_words_to_rgba(bytes, &mut flat)
-            .map_err(|e| formatkit_core::Error::Malformed(e.to_string().into()))?;
+            .map_err(|e| formatkit_core::Error::Malformed(e.to_string()))?;
         let mut palettes = [[[0; 4]; 16]; 16];
         for (p, palette) in palettes.iter_mut().enumerate() {
             for (c, color) in palette.iter_mut().enumerate() {

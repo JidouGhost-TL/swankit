@@ -294,6 +294,7 @@ pub fn render_palette_swatch_cols(set: &[Option<[Rgba; 16]>], cols: usize) -> Re
     let w_u32 = u32::try_from(w).map_err(|_| malformed("swatch width overflow"))?;
     let h_u32 = u32::try_from(h).map_err(|_| malformed("swatch height overflow"))?;
     let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "swatch")?;
+    rgba.resize(w * h * 4, 0);
     let mut flat_palette = Vec::with_capacity(rows.len() * cols);
     for row in &rows {
         flat_palette.extend_from_slice(&row[..cols]);

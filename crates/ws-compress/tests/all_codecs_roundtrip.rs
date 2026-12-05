@@ -1,6 +1,6 @@
-//! Exhaustive 52-codec round-trip and adversarial edge-case test suite.
+//! Exhaustive 56-codec round-trip and adversarial edge-case test suite.
 //!
-//! Covers every codec in `ws_compress::catalog::FORMATS` (52/52):
+//! Covers every codec in `ws_compress::catalog::FORMATS` (56/56):
 //! - Empty (`&[]`), 1-byte, 2-byte, and odd-length inputs
 //! - All-`0x00` (512 B) and all-`0xFF` (512 B)
 //! - Alternating pattern (512 B) and deterministic PRNG (4 KiB)
@@ -11,14 +11,14 @@ use formatkit_core::Result;
 use ws_compress::{
     byte_lzss_ring8, catalog, counted_word_lz, dict16_rle, dpcm_4bit_nibble, dpcm_4bit_sm,
     dpcm_6bit, flag16_distance11, huffman_static, lz16_cmd_neg16, lz44, lz77_var8_msb, lz_bit8_msb,
-    lz_bits_16,
-    lz_cmd8_d12_zero, lz_command16_lsb, lz_rle_7f, lz_rle_pat, lz_tile_7b, lz_u8_zero, lz_word16_msb,
-    lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext,
-    lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16, lzss_token_be, lzss_u16_zero,
-    lzss_u8_neg12_zero, mask16_fill, nibble_eg1_rle, nibble_lzss_ring8, okumura,
-    planar_rle, rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b,
-    strided_rle, tile_xor_pack, tilemap_2bit, wave_4bit_packed, word_rle_00, word_rle_flag,
-    zero_rle16, BitOrder, DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
+    lz_bits_16, lz_cmd8_d12_zero, lz_command16_lsb, lz_rle_7f, lz_rle_pat, lz_tile_7b, lz_u8_zero,
+    lz_word16_msb, lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12, lzss_12_4_msb,
+    lzss_12_ext, lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16, lzss_token_be,
+    lzss_u16_zero, lzss_u8_neg12_zero, map_pair24_rle, map_word16_rle, mask16_fill,
+    nibble_eg1_rle, nibble_lzss_ring8, okumura, planar_rle, rle16_bit15, rle2_double_byte,
+    rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b, strided_rle, tile_2x2_bits, tile_xor_pack,
+    tilemap_2bit, tilemap_word_rle, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16,
+    BitOrder, DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
 };
 
 fn prng_bytes(len: usize, mut state: u64) -> Vec<u8> {
@@ -792,7 +792,112 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         tested.push(name);
     }
 
-    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (52/52).
+    // 53. ws-tile-2x2-bits (requires length % 8 == 0)
+    {
+        let name = "ws-tile-2x2-bits";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            if !payload.len().is_multiple_of(8) {
+                assert!(tile_2x2_bits::encode(&payload).is_err(), "{name} [{label}]");
+                continue;
+            }
+            let enc = tile_2x2_bits::encode(&payload).unwrap();
+            let dec = tile_2x2_bits::decode(&enc, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, tile_2x2_bits::decode);
+            if label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), tile_2x2_bits::decode);
+        tested.push(name);
+    }
+
+    // 54 & 55. ws-map-pair24-rle & ws-map-word16-rle (fixed 256 x u16_le 10-bit tiles = 512 B)
+    let mask_10bit = |raw: &[u8]| -> Vec<u8> {
+        raw.chunks_exact(2)
+            .flat_map(|c| (u16::from_le_bytes([c[0], c[1]]) & 0x03ff).to_le_bytes())
+            .collect()
+    };
+    let map_cases: Vec<(&str, Vec<u8>)> = vec![
+        ("solid-0", vec![0u8; 512]),
+        ("solid-max", (0..256).flat_map(|_| 0x03ffu16.to_le_bytes()).collect()),
+        ("alternating-512", mask_10bit(&alternating_bytes(512))),
+        ("prng-512", mask_10bit(&prng_bytes(512, 0x1357_2468_9999_0001))),
+    ];
+    for (name, enc_fn, dec_fn) in [
+        (
+            "ws-map-pair24-rle",
+            map_pair24_rle::encode as EncodeFn,
+            map_pair24_rle::decode as DecodeFn,
+        ),
+        (
+            "ws-map-word16-rle",
+            map_word16_rle::encode as EncodeFn,
+            map_word16_rle::decode as DecodeFn,
+        ),
+    ] {
+        let mut enc_512 = None;
+        for (label, payload) in &map_cases {
+            let enc = enc_fn(payload).unwrap();
+            let dec = dec_fn(&enc, MAX_DECODED).unwrap();
+            assert_eq!(&dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, dec_fn);
+            if *label == "alternating-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        for bad in [&[][..], &[0x42], &[0x12, 0x34], &[0u8; 510], &[0u8; 514]] {
+            assert!(enc_fn(bad).is_err(), "{name}: should reject len={}", bad.len());
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), dec_fn);
+        tested.push(name);
+    }
+
+    // 56. ws-tilemap-word-rle (u16_le header + w*h 14-bit u16_le cells)
+    {
+        let name = "ws-tilemap-word-rle";
+        let make_tm = |w: u16, h: u16, flags: u16, raw: &[u8]| -> Vec<u8> {
+            let hdr = ((w - 1) & 0x1f) | (((h - 1) & 0x1f) << 5) | (flags & 0xfc00);
+            let mut out = Vec::with_capacity(2 + raw.len());
+            out.extend_from_slice(&hdr.to_le_bytes());
+            for c in raw.chunks_exact(2) {
+                let v = u16::from_le_bytes([c[0], c[1]]) & 0x3fff;
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out
+        };
+        let tm_cases = [
+            ("1x1-zero", make_tm(1, 1, 0x0000, &[0x00, 0x00])),
+            ("16x16-zeros", make_tm(16, 16, 0x4000, &vec![0u8; 512])),
+            ("16x16-ff-masked", make_tm(16, 16, 0xc000, &vec![0xffu8; 512])),
+            ("16x16-alt", make_tm(16, 16, 0x8000, &alternating_bytes(512))),
+            (
+                "32x32-prng",
+                make_tm(32, 32, 0xfc00, &prng_bytes(2048, 0x4455_6677_8899_aabb)),
+            ),
+        ];
+        let mut enc_512 = None;
+        for (label, payload) in tm_cases {
+            let enc = tilemap_word_rle::encode(&payload).unwrap();
+            let dec = tilemap_word_rle::decode(&enc, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} [{label}]");
+            check_truncation_no_panic(name, &enc, tilemap_word_rle::decode);
+            if label == "16x16-alt" {
+                enc_512 = Some(enc);
+            }
+        }
+        for bad in [&[][..], &[0x00], &[0x00, 0x00], &[0x00, 0x00, 0x00, 0x80]] {
+            assert!(tilemap_word_rle::encode(bad).is_err());
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), tilemap_word_rle::decode);
+        tested.push(name);
+    }
+
+    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (56/56).
     let mut catalog_ids: Vec<&str> = catalog::FORMATS.iter().map(|f| f.id.as_str()).collect();
     catalog_ids.sort_unstable();
     let mut tested_sorted: Vec<&str> = tested.clone();
@@ -800,13 +905,13 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
     tested_sorted.dedup();
     assert_eq!(
         tested_sorted, catalog_ids,
-        "tested codec set must exactly match catalog::FORMATS (52/52)"
+        "tested codec set must exactly match catalog::FORMATS (56/56)"
     );
-    assert_eq!(tested_sorted.len(), 52);
+    assert_eq!(tested_sorted.len(), 56);
 }
 
 #[test]
-fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_52_codecs() {
+fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_56_codecs() {
     let tree = build_huffman_16_tree();
     let lengths = [0usize, 1, 2, 3, 4, 7, 8, 15, 16, 17, 32, 64, 256];
     let mut corpora: Vec<Vec<u8>> = Vec::new();
@@ -891,6 +996,10 @@ fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_52_cod
             check("ws-lzss-ring16-sized", src, limit, lzss_ring16::decode(src, Some(limit.min(32)), limit));
             check("ws-lz-cmd8-d12-zero", src, limit, lz_cmd8_d12_zero::decode(src, limit));
             check("ws-nibble-eg1-rle", src, limit, nibble_eg1_rle::decode(src, limit));
+            check("ws-tile-2x2-bits", src, limit, tile_2x2_bits::decode(src, limit));
+            check("ws-map-pair24-rle", src, limit, map_pair24_rle::decode(src, limit));
+            check("ws-map-word16-rle", src, limit, map_word16_rle::decode(src, limit));
+            check("ws-tilemap-word-rle", src, limit, tilemap_word_rle::decode(src, limit));
         }
     }
 }
