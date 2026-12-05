@@ -11,6 +11,7 @@ pub mod dpcm_4bit_sm;
 pub mod dpcm_6bit;
 pub mod flag16_distance11;
 pub mod huffman_static;
+pub mod lz16_cmd_neg16;
 pub mod lz44;
 pub mod lz77_var8_msb;
 pub mod lz_bit8_msb;

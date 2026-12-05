@@ -402,6 +402,13 @@ static FORMATS: &[FormatCapability] = &[
         tier: 2,
         notes: "MSB-first bitstream 8-bit distance and 8-bit length LZ77 with 0-distance EOF",
     },
+    FormatCapability {
+        id: "ws-lz16-cmd-neg16",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "16-bit word-command LZ77 with u16 compressed length, signed 16-bit relative offset, and 0x0000 EOF",
+    },
     // Graphics (ws-gfx)
     FormatCapability {
         id: "ws-tile-2bpp",

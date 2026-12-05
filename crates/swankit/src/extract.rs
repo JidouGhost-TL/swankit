@@ -110,6 +110,8 @@ pub enum Codec {
     Lz77Var8Msb,
     #[serde(rename = "lz-bit8-msb")]
     LzBit8Msb,
+    #[serde(rename = "lz16-cmd-neg16")]
+    Lz16CmdNeg16,
     #[serde(skip_deserializing)]
     LzssBeUnits(TokenParameters),
 }
@@ -717,6 +719,13 @@ impl CodecDefinition {
             }
             Codec::LzBit8Msb => {
                 compress::lz_bit8_msb::decode_with_history(
+                    source,
+                    &self.history,
+                    self.max_output,
+                )
+            }
+            Codec::Lz16CmdNeg16 => {
+                compress::lz16_cmd_neg16::decode_with_history(
                     source,
                     &self.history,
                     self.max_output,

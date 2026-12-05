@@ -578,6 +578,18 @@
         "parse",
         "decode",
         "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-lz16-cmd-neg16",
+      "notes": "16-bit word-command LZ77 with u16 compressed length, signed 16-bit relative offset, and 0x0000 EOF",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
         "edit"
       ],
       "category": "gfx",

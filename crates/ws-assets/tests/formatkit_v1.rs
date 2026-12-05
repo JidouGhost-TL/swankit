@@ -1971,6 +1971,7 @@ fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
         (make_asset("neg12", "ws-lzss-u8-neg12-zero", serde_json::json!({}), serde_json::json!({})), b"ABCDABCDABCD0123456789ABCDABCD".to_vec()),
         (make_asset("var8", "ws-lz77-var8-msb", serde_json::json!({}), serde_json::json!({})), b"0123456701234567ABCDEFGHABCDEFGH".to_vec()),
         (make_asset("bit8", "ws-lz-bit8-msb", serde_json::json!({}), serde_json::json!({})), b"BIT8_BIT8_BIT8_0123456789".to_vec()),
+        (make_asset("cmd16", "ws-lz16-cmd-neg16", serde_json::json!({}), serde_json::json!({})), b"CMD16_CMD16_CMD16_0123456789".to_vec()),
     ];
 
     for (asset_json, payload) in lossless_cases {

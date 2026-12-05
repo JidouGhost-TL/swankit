@@ -40,6 +40,7 @@ pub struct Banked5ByteSong {
     pub is_sfx: bool,
     pub data_segment: u16,
     pub header_offset: u16,
+    pub file_offset: usize,
     pub slots: Vec<(u8, u8, u16)>, // (slot_idx, init_vol, seq_ptr)
 }
 
@@ -83,7 +84,7 @@ impl Banked5ByteDiscovery {
                 DiscoveredTrack {
                     index: idx,
                     name,
-                    offset: usize::from(song.header_offset),
+                    offset: song.file_offset,
                     first_track: song.song_id,
                     track_count: song.slots.len() as u16,
                     channels: hw_ch,
@@ -183,6 +184,7 @@ fn scan_directory(
             is_sfx,
             data_segment: data_seg_num,
             header_offset: hdr_off,
+            file_offset: data_file_off.saturating_add(usize::from(hdr_off)),
             slots,
         });
     }
@@ -857,6 +859,9 @@ mod tests {
         let rom = build_synthetic_rom();
         let disc = discover_banked_5byte_psg(&rom).expect("should discover driver");
         assert_eq!(disc.songs.len(), 1);
+        let tracks = disc.to_discovered_tracks();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].offset, 0x10000);
         let wav = render_banked_5byte_track_wav(&rom, &disc, 0, 2.0).expect("should render WAV");
         assert!(wav.len() > 44);
         let (chunks, _) = wav[44..].as_chunks::<2>();
@@ -866,5 +871,22 @@ mod tests {
             .max()
             .unwrap_or(0);
         assert!(peak > 500, "rendered WAV should be audible, peak={peak}");
+    }
+
+    #[test]
+    fn to_discovered_tracks_returns_full_rom_file_offset() {
+        let mut rom = build_synthetic_rom();
+        let drv = 0x00000usize;
+        let dat = 0x10000usize;
+        // Move BGM 0 header to f000:0120 so both segment base and header offset are non-zero.
+        rom[drv + 0x5a5b..drv + 0x5a60].copy_from_slice(&[0x20, 0x01, 0x00, 0xf0, 0xff]);
+        rom[dat + 0x0120..dat + 0x0123].copy_from_slice(&[13, 0x20, 0x00]);
+
+        let disc = discover_banked_5byte_psg(&rom).expect("should discover driver");
+        let tracks = disc.to_discovered_tracks();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].offset, 0x10120);
+        assert_eq!(disc.songs[0].header_offset, 0x0120);
+        assert_eq!(disc.songs[0].file_offset, 0x10120);
     }
 }
