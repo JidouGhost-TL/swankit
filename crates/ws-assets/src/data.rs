@@ -9,9 +9,10 @@ use ws_compress::{
     lz_bit8_msb, lz_bits_16, lz_cmd8_d12_zero, lz_command16_lsb, lz_rle_7f, lz_rle_pat,
     lz_tile_7b, lz_u8_zero, lz_word16_msb, lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct,
     lzss_12, lzss_12_4_msb, lzss_12_ext, lzss_bandai_g, lzss_be_units, lzss_msb_distance12,
-    lzss_ring16, lzss_token_be, lzss_u16_zero, lzss_u8_neg12_zero, map_pair24_rle, map_row_rle,
-    map_word16_rle, mask16_fill, nibble_eg1_rle, nibble_lzss_ring8, nibble_word_rle, okumura,
-    planar_rle, rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b,
+    lzss_ring16, lzss_token_be, lzss_token_be_msb11, lzss_u16_zero, lzss_u8_neg12_zero,
+    map_pair24_rle, map_row_rle, map_word16_rle, mask16_fill, nibble_eg1_rle, nibble_lzss_ring8,
+    nibble_word_rle, okumura, planar_rle, planar_rle_len16, rle16_bit15, rle2_double_byte,
+    rle_77ee, rle_bit7_ff, rle_lz4_cmd, rle_pcm_00, rle_word_7b,
     rowdict_rle, strided_rle, tile_2x2_bits, tile_xor_pack, tiledict_rle, tilemap_2bit,
     tilemap_word_rle, unary16_lz_rle_inc, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16,
     BitOrder, MAX_DECODED,
@@ -536,6 +537,17 @@ fn okumura_params(asset: &Asset) -> Result<(usize, BitOrder, u8)> {
 /// Decode the stored bytes at `offset`. With no declared length the codec's
 /// terminator (or the text map's end control) defines the extent.
 pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -> Result<Stored> {
+    decode_asset_with_trailer(map, charmaps, rom, id).map(|(stored, _)| stored)
+}
+
+/// Decode the stored bytes at `offset`, also returning any fixed-size trailer
+/// stripped via `format.trailer_bytes` so replacement can re-append it verbatim.
+pub(crate) fn decode_asset_with_trailer(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    id: &str,
+) -> Result<(Stored, Vec<u8>)> {
     let asset = map.asset(id)?;
     let offset = asset.offset.usize()?;
     if offset >= rom.len() {
@@ -769,6 +781,9 @@ pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -
             Codec::Unary16LzRleInc => unary16_lz_rle_inc::decode(window, MAX_DECODED)?,
             Codec::NibbleWordRle => nibble_word_rle::decode(window, MAX_DECODED)?,
             Codec::MapRowRle => map_row_rle::decode(window, MAX_DECODED)?,
+            Codec::RleBit7Ff => rle_bit7_ff::decode(window, MAX_DECODED)?,
+            Codec::LzssTokenBeMsb11 => lzss_token_be_msb11::decode(window, MAX_DECODED)?,
+            Codec::PlanarRleLen16 => planar_rle_len16::decode(window, MAX_DECODED)?,
             Codec::HuffmanLsbTable256 => {
                 let (dict_offset, dict_length) = huffman_lsb_table256_params(asset)?;
                 let dict_slice = resolve_dict_slice(
@@ -840,13 +855,17 @@ pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -
     if decoded.len() > MAX_ASSET_BYTES {
         return Err(malformed(format!("{id}: decoded asset too large")));
     }
+    let (decoded, trailer) = strip_trailer(asset, decoded)?;
     let decoded = strip_header(asset, decoded)?;
     allocation_capacity(asset, offset, length, rom.len())?;
-    Ok(Stored {
-        offset,
-        length,
-        decoded,
-    })
+    Ok((
+        Stored {
+            offset,
+            length,
+            decoded,
+        },
+        trailer,
+    ))
 }
 
 /// Validate explicit placement ownership without changing codec consumption.
@@ -989,6 +1008,50 @@ fn header_unit(asset: &Asset) -> Result<usize> {
         ))),
         None => Ok(0),
     }
+}
+
+/// Strip a fixed-size trailing footer declared via `format.trailer_bytes`.
+fn strip_trailer(asset: &Asset, mut bytes: Vec<u8>) -> Result<(Vec<u8>, Vec<u8>)> {
+    let Some(trailer) = asset.format.trailer_bytes else {
+        return Ok((bytes, Vec::new()));
+    };
+    let n = trailer.usize()?;
+    if n == 0 {
+        return Ok((bytes, Vec::new()));
+    }
+    if bytes.len() < n {
+        return Err(malformed(format!(
+            "{}: payload ({} bytes) shorter than trailer_bytes ({n})",
+            asset.id,
+            bytes.len()
+        )));
+    }
+    let tail = bytes.split_off(bytes.len() - n);
+    Ok((bytes, tail))
+}
+
+/// Append a fixed-size trailing footer declared via `format.trailer_bytes`.
+fn add_trailer(asset: &Asset, out: &mut Vec<u8>, trailer: Option<&[u8]>) -> Result<()> {
+    let Some(declared) = asset.format.trailer_bytes else {
+        return Ok(());
+    };
+    let n = declared.usize()?;
+    if n == 0 {
+        return Ok(());
+    }
+    if let Some(t) = trailer {
+        if t.len() != n {
+            return Err(malformed(format!(
+                "{}: trailer length {} does not match trailer_bytes ({n})",
+                asset.id,
+                t.len()
+            )));
+        }
+        out.extend_from_slice(t);
+    } else {
+        out.resize(out.len() + n, 0);
+    }
+    Ok(())
 }
 
 /// Check and remove the size header: the payload must be exactly what it counts.
@@ -1198,11 +1261,22 @@ fn audio_rate_code(asset: &Asset) -> Result<u8> {
     }
 }
 
-/// Encode a decoded payload (with its size header, when declared) with the
-/// asset's codec.
+/// Encode a decoded payload (with its size header and optional trailer, when
+/// declared) with the asset's codec.
 pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
-    let with_header = add_header(asset, decoded)?;
-    let decoded = with_header.as_slice();
+    encode_payload_with_trailer(asset, decoded, None)
+}
+
+/// Encode a decoded payload, re-appending explicit trailer bytes when
+/// `format.trailer_bytes` is set.
+pub(crate) fn encode_payload_with_trailer(
+    asset: &Asset,
+    decoded: &[u8],
+    trailer: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let mut framed = add_header(asset, decoded)?;
+    add_trailer(asset, &mut framed, trailer)?;
+    let decoded = framed.as_slice();
     match asset.codec {
         Codec::Raw => Ok(decoded.to_vec()),
         Codec::LzRle7f => lz_rle_7f::encode(decoded),
@@ -1401,6 +1475,9 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
         Codec::Unary16LzRleInc => unary16_lz_rle_inc::encode(decoded),
         Codec::NibbleWordRle => nibble_word_rle::encode(decoded),
         Codec::MapRowRle => map_row_rle::encode(decoded),
+        Codec::RleBit7Ff => rle_bit7_ff::encode(decoded),
+        Codec::LzssTokenBeMsb11 => lzss_token_be_msb11::encode(decoded),
+        Codec::PlanarRleLen16 => planar_rle_len16::encode(decoded),
         Codec::HuffmanLsbTable256 => {
             huffman_lsb_table256_params(asset)?;
             let dict = asset.codec_params.dict.as_deref().ok_or_else(|| {
@@ -1561,5 +1638,77 @@ mod tests {
                 "unexpected error for {codec}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn format_trailer_bytes_strips_validates_renders_and_preserves_on_replace() {
+        // Build a 2bpp planar tile stream (2 tiles = 32 B) plus a 2-byte trailing footer (0x34, 0x12).
+        let mut tiles_plus_trailer: Vec<u8> = (0..32u8).map(|i| i.wrapping_mul(5)).collect();
+        tiles_plus_trailer.extend_from_slice(&[0x34, 0x12]);
+        let compressed = ws_compress::lz_word16_msb::encode(&tiles_plus_trailer).unwrap();
+
+        let mut rom = vec![0u8; 256];
+        rom[..compressed.len()].copy_from_slice(&compressed);
+        let sha = sha256_hex(&rom);
+
+        let doc = serde_json::json!({
+            "schema": crate::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha },
+            "assets": [{
+                "id": "tiles_with_trailer",
+                "kind": "tiles",
+                "offset": 0,
+                "length": compressed.len(),
+                "codec": "ws-lz-word16-msb",
+                "format": { "bpp": 2, "layout": "planar", "width": 2, "trailer_bytes": 2 }
+            }]
+        });
+        let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+        let charmaps = Charmaps::default();
+
+        // Decode strips the 2-byte trailer and captures it for replacement.
+        let (stored, trailer) =
+            decode_asset_with_trailer(&map, &charmaps, &rom, "tiles_with_trailer").unwrap();
+        assert_eq!(stored.decoded.len(), 32);
+        assert_eq!(stored.decoded, tiles_plus_trailer[..32]);
+        assert_eq!(trailer, vec![0x34, 0x12]);
+
+        // Verification and tile rendering succeed because decoded.len() % 16 == 0.
+        let report = crate::verify(&map, &charmaps, &rom).unwrap();
+        assert!(report.ok(), "verify errors: {:?}", report.errors);
+
+        // Encoding with explicit trailer re-appends the original trailing bytes verbatim.
+        let asset = map.asset("tiles_with_trailer").unwrap();
+        let new_tiles = vec![0xaa; 32];
+        let reencoded = encode_payload_with_trailer(asset, &new_tiles, Some(&trailer)).unwrap();
+        let raw_dec = ws_compress::lz_word16_msb::decode(&reencoded, MAX_DECODED).unwrap();
+        assert_eq!(raw_dec.bytes.len(), 34);
+        assert_eq!(&raw_dec.bytes[..32], &new_tiles[..]);
+        assert_eq!(&raw_dec.bytes[32..], &[0x34, 0x12]);
+
+        // Standalone encode_payload pads with zero trailer bytes and round-trips through decode_asset.
+        let zero_reencoded = encode_payload(asset, &new_tiles).unwrap();
+        let zero_raw = ws_compress::lz_word16_msb::decode(&zero_reencoded, MAX_DECODED).unwrap();
+        assert_eq!(&zero_raw.bytes[32..], &[0x00, 0x00]);
+
+        // Payload shorter than trailer_bytes is rejected cleanly.
+        let mut short_rom = vec![0u8; 64];
+        short_rom[0] = 0x55;
+        let short_doc = serde_json::json!({
+            "schema": crate::SCHEMA,
+            "rom": { "size": short_rom.len(), "sha256": sha256_hex(&short_rom) },
+            "assets": [{
+                "id": "too_short",
+                "kind": "tiles",
+                "offset": 0,
+                "length": 1,
+                "codec": "raw",
+                "format": { "bpp": 2, "layout": "planar", "trailer_bytes": 2 }
+            }]
+        });
+        let short_map = AssetMap::from_json(short_doc.to_string().as_bytes()).unwrap();
+        let short_cm = Charmaps::default();
+        let err = decode_asset(&short_map, &short_cm, &short_rom, "too_short").unwrap_err();
+        assert!(err.to_string().contains("shorter than trailer_bytes"));
     }
 }

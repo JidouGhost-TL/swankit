@@ -128,6 +128,9 @@ impl Toolkit {
             extract::Codec::NibbleWordRle => compress::catalog::NIBBLE_WORD_RLE_ID,
             extract::Codec::HuffmanLsbTable256 => compress::catalog::HUFFMAN_LSB_TABLE256_ID,
             extract::Codec::MapRowRle => compress::catalog::MAP_ROW_RLE_ID,
+            extract::Codec::RleBit7Ff => compress::catalog::RLE_BIT7_FF_ID,
+            extract::Codec::LzssTokenBeMsb11 => compress::catalog::LZSS_TOKEN_BE_MSB11_ID,
+            extract::Codec::PlanarRleLen16 => compress::catalog::PLANAR_RLE_LEN16_ID,
         })?;
         definition.decode(bytes)
     }

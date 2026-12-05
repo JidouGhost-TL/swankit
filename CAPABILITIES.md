@@ -2,7 +2,7 @@
 
 Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 
-- **Tool:** `swankit` `0.2.1`
+- **Tool:** `swankit` `0.2.2`
 - **FormatKit:** `0.1.20`
 - **Save engines:** `swankit-save-def/1`, `swankit-save-def/2`
 - **Patch formats:** `ips`
@@ -74,6 +74,9 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 | `ws-nibble-word-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 8-mode MSB-first nibble-stream 16-bit word RLE/packing codec with 9-byte header and deterministic encoder |
 | `ws-huffman-lsb-table256` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Static 256-symbol LSB-first Huffman codec backed by an external 256x3B code table with deterministic encoder |
 | `ws-map-row-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Row-deduplicated PackBits-RLE 2D tilemap codec with 16-bit row pointer table and deterministic encoder |
+| `ws-rle-bit7-ff` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Headerless bit-7 PackBits-style byte RLE terminated by 0xFF with deterministic encoder |
+| `ws-lzss-token-be-msb11` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Token-counted big-endian header LZSS with MSB-first 8-bit flags, 2B/3B 11-bit direct-distance matches, and deterministic encoder |
+| `ws-planar-rle-len16` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 2-plane 0xFF 0xFF-terminated bitplane RLE with u16_le 8-byte-aligned compressed-length header and deterministic encoder |
 | `ws-tile-2bpp` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 2bpp planar 8x8 tiles (monochrome and 4-color palettes) |
 | `ws-tile-4bpp-planar` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp planar 8x8 WonderSwan Color tiles |
 | `ws-tile-4bpp-packed` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp packed 8x8 WonderSwan Color tiles |

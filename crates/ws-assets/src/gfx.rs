@@ -1424,7 +1424,7 @@ pub fn render_tilemap_composite(
 
     if !pal_names.is_empty() {
         let loaded_pals = palette_colors(map, charmaps, rom, &pal_names)?;
-        for (dst, src) in palettes.iter_mut().zip(loaded_pals.into_iter()) {
+        for (dst, src) in palettes.iter_mut().zip(loaded_pals) {
             *dst = src;
         }
     }

@@ -290,6 +290,12 @@ pub enum Codec {
     HuffmanLsbTable256,
     #[serde(rename = "ws-map-row-rle")]
     MapRowRle,
+    #[serde(rename = "ws-rle-bit7-ff")]
+    RleBit7Ff,
+    #[serde(rename = "ws-lzss-token-be-msb11")]
+    LzssTokenBeMsb11,
+    #[serde(rename = "ws-planar-rle-len16")]
+    PlanarRleLen16,
 }
 
 impl Codec {
@@ -339,6 +345,9 @@ impl Codec {
                 | Codec::NibbleWordRle
                 | Codec::HuffmanLsbTable256
                 | Codec::MapRowRle
+                | Codec::RleBit7Ff
+                | Codec::LzssTokenBeMsb11
+                | Codec::PlanarRleLen16
         )
     }
 }
@@ -697,6 +706,12 @@ pub struct Format {
     /// checks it; replacement rewrites it, so tiles may change count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<String>,
+    /// Optional fixed-size trailer (in bytes) appended after the decoded payload
+    /// (for example a 2-byte trailing word after tile data). Decoding strips the
+    /// trailing bytes before tile/tilemap length validation; replacement preserves
+    /// and re-appends them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trailer_bytes: Option<Num>,
     /// Tiles: tile indices of the decoded payload the game never draws
     /// (declared with evidence); `replace --allocate` fills them with new tiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1195,6 +1210,9 @@ mod tests {
             Codec::NibbleWordRle,
             Codec::HuffmanLsbTable256,
             Codec::MapRowRle,
+            Codec::RleBit7Ff,
+            Codec::LzssTokenBeMsb11,
+            Codec::PlanarRleLen16,
         ];
         // Exhaustiveness guard: adding a new Codec variant forces updating ALL_CODECS.
         let mut codec_ids = BTreeSet::new();
@@ -1262,7 +1280,10 @@ mod tests {
                 | Codec::Unary16LzRleInc
                 | Codec::NibbleWordRle
                 | Codec::HuffmanLsbTable256
-                | Codec::MapRowRle => {
+                | Codec::MapRowRle
+                | Codec::RleBit7Ff
+                | Codec::LzssTokenBeMsb11
+                | Codec::PlanarRleLen16 => {
                     let s = serde_json::to_value(c).unwrap();
                     assert!(codec_ids.insert(s.as_str().unwrap().to_owned()));
                 }

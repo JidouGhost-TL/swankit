@@ -1,6 +1,6 @@
-//! Exhaustive 62-codec round-trip and adversarial edge-case test suite.
+//! Exhaustive 65-codec round-trip and adversarial edge-case test suite.
 //!
-//! Covers every codec in `ws_compress::catalog::FORMATS` (62/62):
+//! Covers every codec in `ws_compress::catalog::FORMATS` (65/65):
 //! - Empty (`&[]`), 1-byte, 2-byte, and odd-length inputs
 //! - All-`0x00` (512 B) and all-`0xFF` (512 B)
 //! - Alternating pattern (512 B) and deterministic PRNG (4 KiB)
@@ -14,9 +14,10 @@ use ws_compress::{
     lz77_var8_msb, lz_bit8_msb, lz_bits_16, lz_cmd8_d12_zero, lz_command16_lsb, lz_rle_7f,
     lz_rle_pat, lz_tile_7b, lz_u8_zero, lz_word16_msb, lz_word_counted, lzs2, lzss_11_5,
     lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext, lzss_bandai_g, lzss_be_units,
-    lzss_msb_distance12, lzss_ring16, lzss_token_be, lzss_u16_zero, lzss_u8_neg12_zero,
-    map_pair24_rle, map_row_rle, map_word16_rle, mask16_fill, nibble_eg1_rle, nibble_lzss_ring8,
-    nibble_word_rle, okumura, planar_rle, rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd,
+    lzss_msb_distance12, lzss_ring16, lzss_token_be, lzss_token_be_msb11, lzss_u16_zero,
+    lzss_u8_neg12_zero, map_pair24_rle, map_row_rle, map_word16_rle, mask16_fill, nibble_eg1_rle,
+    nibble_lzss_ring8, nibble_word_rle, okumura, planar_rle, planar_rle_len16, rle16_bit15,
+    rle2_double_byte, rle_77ee, rle_bit7_ff, rle_lz4_cmd,
     rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle, tile_2x2_bits, tile_xor_pack, tiledict_rle,
     tilemap_2bit, tilemap_word_rle, unary16_lz_rle_inc, wave_4bit_packed, word_rle_00,
     word_rle_flag, zero_rle16, BitOrder, DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
@@ -1110,7 +1111,55 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         tested.push(name);
     }
 
-    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (62/62).
+    // 63. ws-rle-bit7-ff
+    {
+        let name = "ws-rle-bit7-ff";
+        run_standard_codec(name, rle_bit7_ff::encode, rle_bit7_ff::decode, MAX_DECODED);
+        tested.push(name);
+    }
+
+    // 64. ws-lzss-token-be-msb11
+    {
+        let name = "ws-lzss-token-be-msb11";
+        run_standard_codec(
+            name,
+            lzss_token_be_msb11::encode,
+            lzss_token_be_msb11::decode,
+            MAX_DECODED,
+        );
+        tested.push(name);
+    }
+
+    // 65. ws-planar-rle-len16 (even-length 2bpp planar RLE with u16_le padded length)
+    {
+        let name = "ws-planar-rle-len16";
+        let samples: Vec<(&str, Vec<u8>)> = vec![
+            ("empty", Vec::new()),
+            ("2b", vec![0xaa, 0x55]),
+            ("zeros-512", vec![0x00; 512]),
+            ("ff-512", vec![0xff; 512]),
+            ("alt-512", alternating_bytes(512)),
+            ("prng-4k", prng_bytes(4096, 0x5152_5354_5556_5758)),
+        ];
+        let mut enc_512 = None;
+        for (label, payload) in samples {
+            let enc = planar_rle_len16::encode(&payload).unwrap();
+            let mut padded = enc.clone();
+            padded.extend_from_slice(&[0xaa, 0xbb]);
+            let dec = planar_rle_len16::decode(&padded, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} round-trip [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} consumed [{label}]");
+            check_truncation_no_panic(name, &enc, planar_rle_len16::decode);
+            if label == "alt-512" {
+                enc_512 = Some(enc);
+            }
+        }
+        assert!(planar_rle_len16::encode(&[0x01]).is_err());
+        check_max_output_cap(name, &enc_512.unwrap(), planar_rle_len16::decode);
+        tested.push(name);
+    }
+
+    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (65/65).
     let mut catalog_ids: Vec<&str> = catalog::FORMATS.iter().map(|f| f.id.as_str()).collect();
     catalog_ids.sort_unstable();
     let mut tested_sorted: Vec<&str> = tested.clone();
@@ -1118,13 +1167,13 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
     tested_sorted.dedup();
     assert_eq!(
         tested_sorted, catalog_ids,
-        "tested codec set must exactly match catalog::FORMATS (62/62)"
+        "tested codec set must exactly match catalog::FORMATS (65/65)"
     );
-    assert_eq!(tested_sorted.len(), 62);
+    assert_eq!(tested_sorted.len(), 65);
 }
 
 #[test]
-fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_62_codecs() {
+fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_65_codecs() {
     let tree = build_huffman_16_tree();
     let row_dict = prng_bytes(0x20000, 0x1122_3344_5566_7788);
     let tile_dict = prng_bytes(256 * 32, 0x8877_6655_4433_2211);
@@ -1228,6 +1277,9 @@ fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_62_cod
             check("ws-nibble-word-rle", src, limit, nibble_word_rle::decode(src, limit));
             check("ws-huffman-lsb-table256", src, limit, huffman_lsb_table256::decode(src, &huff256_dict, limit));
             check("ws-map-row-rle", src, limit, map_row_rle::decode(src, limit));
+            check("ws-rle-bit7-ff", src, limit, rle_bit7_ff::decode(src, limit));
+            check("ws-lzss-token-be-msb11", src, limit, lzss_token_be_msb11::decode(src, limit));
+            check("ws-planar-rle-len16", src, limit, planar_rle_len16::decode(src, limit));
         }
     }
 }

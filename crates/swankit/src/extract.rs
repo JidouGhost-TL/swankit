@@ -138,6 +138,12 @@ pub enum Codec {
     HuffmanLsbTable256,
     #[serde(rename = "map-row-rle")]
     MapRowRle,
+    #[serde(rename = "rle-bit7-ff")]
+    RleBit7Ff,
+    #[serde(rename = "lzss-token-be-msb11")]
+    LzssTokenBeMsb11,
+    #[serde(rename = "planar-rle-len16")]
+    PlanarRleLen16,
     #[serde(skip_deserializing)]
     LzssBeUnits(TokenParameters),
 }
@@ -906,6 +912,21 @@ impl CodecDefinition {
                 )
             }
             Codec::MapRowRle => compress::map_row_rle::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
+            Codec::RleBit7Ff => compress::rle_bit7_ff::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
+            Codec::LzssTokenBeMsb11 => compress::lzss_token_be_msb11::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
+            Codec::PlanarRleLen16 => compress::planar_rle_len16::decode_with_history(
                 source,
                 &self.history,
                 self.max_output,

@@ -1982,6 +1982,9 @@ fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
         (make_asset("u16lri", "ws-unary16-lz-rle-inc", serde_json::json!({}), serde_json::json!({})), vec![0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0x10, 0x11, 0x12, 0x13, 0x42]),
         (make_asset("nibwrle", "ws-nibble-word-rle", serde_json::json!({}), serde_json::json!({})), vec![0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x34, 0x12, 0x34, 0x12, 0x34, 0x12, 0x05, 0x00, 0xaa, 0xaa, 0xbc, 0x0a, 0xc0, 0xab, 0xef, 0x9d]),
         (make_asset("maprowrle", "ws-map-row-rle", serde_json::json!({}), serde_json::json!({})), vec![4, 0, 3, 0, 1, 1, 1, 1, 2, 3, 4, 5, 1, 1, 1, 1]),
+        (make_asset("rlebit7ff", "ws-rle-bit7-ff", serde_json::json!({}), serde_json::json!({})), vec![0x00, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33, 0xff, 0xff, 0xff]),
+        (make_asset("lzsstokmsb11", "ws-lzss-token-be-msb11", serde_json::json!({}), serde_json::json!({})), b"ABCDABCDABCD0123456789ABCDABCD".to_vec()),
+        (make_asset("planarrle16", "ws-planar-rle-len16", serde_json::json!({}), serde_json::json!({})), (0..32u8).map(|i| i.wrapping_mul(7)).collect()),
         (
             make_asset(
                 "huff256",

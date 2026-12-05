@@ -500,6 +500,27 @@ static FORMATS: &[FormatCapability] = &[
         tier: 2,
         notes: "Row-deduplicated PackBits-RLE 2D tilemap codec with 16-bit row pointer table and deterministic encoder",
     },
+    FormatCapability {
+        id: "ws-rle-bit7-ff",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "Headerless bit-7 PackBits-style byte RLE terminated by 0xFF with deterministic encoder",
+    },
+    FormatCapability {
+        id: "ws-lzss-token-be-msb11",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "Token-counted big-endian header LZSS with MSB-first 8-bit flags, 2B/3B 11-bit direct-distance matches, and deterministic encoder",
+    },
+    FormatCapability {
+        id: "ws-planar-rle-len16",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "2-plane 0xFF 0xFF-terminated bitplane RLE with u16_le 8-byte-aligned compressed-length header and deterministic encoder",
+    },
     // Graphics (ws-gfx)
     FormatCapability {
         id: "ws-tile-2bpp",

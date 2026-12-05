@@ -2,7 +2,10 @@
 //! when the new stored bytes fit, otherwise relocate into declared free space
 //! when every reference is known. Nothing is written outside the asset's own
 //! range, a declared free range or a declared reference.
-use crate::data::{allocation_capacity, decode_asset, encode_payload, validate_reservations};
+use crate::data::{
+    allocation_capacity, decode_asset, decode_asset_with_trailer, encode_payload_with_trailer,
+    validate_reservations,
+};
 use crate::gfx::{unrender_tilemap_with, unrender_tiles, Allocation};
 use crate::map::{AssetMap, Codec, FreeRange, Kind, Num, TileRange};
 use crate::refs::{encode_reference, references_for};
@@ -233,7 +236,7 @@ pub fn replace_with(
     }
     for (id, payload) in &decoded {
         let asset = map.asset(id)?;
-        let old = decode_asset(map, charmaps, rom, id)?;
+        let (old, trailer) = decode_asset_with_trailer(map, charmaps, rom, id)?;
         if old.offset + old.length > footer_start {
             return Err(malformed(format!(
                 "{id}: asset range overlaps the ROM footer"
@@ -243,7 +246,15 @@ pub fn replace_with(
             actions.push(format!("{id}: unchanged"));
             continue;
         }
-        let stored = encode_payload(asset, payload)?;
+        let stored = encode_payload_with_trailer(
+            asset,
+            payload,
+            if trailer.is_empty() {
+                None
+            } else {
+                Some(&trailer)
+            },
+        )?;
         let capacity = allocation_capacity(asset, old.offset, old.length, rom.len())?;
         let is_raw_script_text = asset.codec == Codec::Raw
             && (crate::script_sjis::is_script_sjis(asset)

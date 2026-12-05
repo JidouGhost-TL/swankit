@@ -63,6 +63,9 @@ pub const UNARY16_LZ_RLE_INC_ID: FormatId = FormatId::new("ws-unary16-lz-rle-inc
 pub const NIBBLE_WORD_RLE_ID: FormatId = FormatId::new("ws-nibble-word-rle");
 pub const HUFFMAN_LSB_TABLE256_ID: FormatId = FormatId::new("ws-huffman-lsb-table256");
 pub const MAP_ROW_RLE_ID: FormatId = FormatId::new("ws-map-row-rle");
+pub const RLE_BIT7_FF_ID: FormatId = FormatId::new("ws-rle-bit7-ff");
+pub const LZSS_TOKEN_BE_MSB11_ID: FormatId = FormatId::new("ws-lzss-token-be-msb11");
+pub const PLANAR_RLE_LEN16_ID: FormatId = FormatId::new("ws-planar-rle-len16");
 
 /// Explicit decode-only LZS2 container; no automatic probe or encoder.
 pub const LZS2_FORMAT: FormatDescriptor = {
@@ -351,6 +354,17 @@ pub const FORMATS: &[FormatDescriptor] = &[
         Confidence::CorpusBacked,
     ),
     descriptor(MAP_ROW_RLE_ID, "ws-map-row-rle", Confidence::CorpusBacked),
+    descriptor(RLE_BIT7_FF_ID, "ws-rle-bit7-ff", Confidence::CorpusBacked),
+    descriptor(
+        LZSS_TOKEN_BE_MSB11_ID,
+        "ws-lzss-token-be-msb11",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        PLANAR_RLE_LEN16_ID,
+        "ws-planar-rle-len16",
+        Confidence::CorpusBacked,
+    ),
 ];
 
 /// Decode-only external-length support, with separately scoped corpus evidence.
@@ -1780,6 +1794,78 @@ pub const EMBEDDED: &[EmbeddedFormatSupport] = &[
         },
         corpus_evidence: Some(CorpusEvidence {
             handler: "ws-compress-map-row-rle",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: RLE_BIT7_FF_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "rle-bit7-ff",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-rle-bit7-ff",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: LZSS_TOKEN_BE_MSB11_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "lzss-token-be-msb11",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-lzss-token-be-msb11",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: PLANAR_RLE_LEN16_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "planar-rle-len16",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-planar-rle-len16",
             sample_floor: 1,
         }),
     },

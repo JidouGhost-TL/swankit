@@ -746,6 +746,42 @@
         "parse",
         "decode",
         "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-rle-bit7-ff",
+      "notes": "Headerless bit-7 PackBits-style byte RLE terminated by 0xFF with deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-lzss-token-be-msb11",
+      "notes": "Token-counted big-endian header LZSS with MSB-first 8-bit flags, 2B/3B 11-bit direct-distance matches, and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-planar-rle-len16",
+      "notes": "2-plane 0xFF 0xFF-terminated bitplane RLE with u16_le 8-byte-aligned compressed-length header and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
         "edit"
       ],
       "category": "gfx",
@@ -1002,5 +1038,5 @@
   ],
   "schema": "formatkit.capabilities.v1",
   "tool": "swankit",
-  "version": "0.2.1"
+  "version": "0.2.2"
 }

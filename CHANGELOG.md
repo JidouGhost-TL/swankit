@@ -2,6 +2,16 @@
 
 All notable changes to `swankit` are documented in this file.
 
+## [0.2.2] - 2026-12-05
+
+### Added
+- **Compression (`ws-compress`, `ws-assets`, `swankit`, `swankit-cli`)**: Expanded codec coverage from `62` to `65` compression codecs:
+  - `ws-rle-bit7-ff` (`ws.codec.rle-bit7-ff`): headerless bit-7 PackBits-style byte RLE (`0x00..=0x7F` literal `1..=128`, `0x80..=0xFE` repeat `2..=128`, `0xFF` terminator) with deterministic encoder.
+  - `ws-lzss-token-be-msb11` (`ws.codec.lzss-token-be-msb11`): 4-byte `00 00 <u16_be token_count>` header LZSS with MSB-first 8-bit flag bytes, 2-byte short (`3..=18`) and 3-byte extended (`3..=258`) 11-bit direct-distance matches, and deterministic encoder.
+  - `ws-planar-rle-len16` (`ws.codec.planar-rle-len16`): 2-byte `u16_le` 8-byte-aligned compressed-length header followed by 2-plane `0xFF 0xFF`-terminated bitplane RLE interleaved into 2bpp planar tiles, with deterministic encoder.
+- **Asset Format (`ws-assets`)**: Added optional `format.trailer_bytes` support so decoded streams with a fixed trailing footer (e.g. `16*N + 2` byte tile payloads with `trailer_bytes: 2`) strip the trailer before tile/tilemap length validation and rendering, and preserve/re-append it on replacement.
+- Expanded 65-codec lockstep round-trip, adversarial malformed-stream, `formatkit.asset-map.v1`, and `trailer_bytes` unit tests.
+
 ## [0.2.1] - 2026-12-05
 
 ### Added
