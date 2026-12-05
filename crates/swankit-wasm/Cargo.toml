@@ -11,7 +11,7 @@ description = "WebAssembly bindings for Swankit WonderSwan ROM, asset, save, and
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-formatkit-codec.workspace = true
+formatkit-codec = { workspace = true, default-features = false, features = ["std"] }
 formatkit-core.workspace = true
 js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }

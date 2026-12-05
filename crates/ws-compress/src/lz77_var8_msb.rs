@@ -14,6 +14,7 @@
 //!       - `length = (tok & len_mask) + 1` (`1..=(1 << len_bits)`)
 //!       - Copy `length` bytes byte-by-byte from `out.len() - distance` (overlap allowed).
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::sliding_window::find_longest_match;
 use formatkit_core::{Error, Reader, Result, Writer};
 
 /// Decode `flag_groups` MSB-first flag groups, leaving trailing carrier bytes unconsumed.
@@ -73,26 +74,7 @@ fn encode_mode(src: &[u8], mode: u8) -> Option<Vec<u8>> {
     let mut tokens = Vec::with_capacity(src.len());
     let mut i = 0usize;
     while i < src.len() {
-        let limit_len = (src.len() - i).min(max_len);
-        let mut best_len = 0usize;
-        let mut best_dist = 0usize;
-        if limit_len >= 2 {
-            let max_d = i.min(max_dist);
-            for d in 1..=max_d {
-                let mut l = 0usize;
-                while l < limit_len && src[i + l] == src[i + l - d] {
-                    l += 1;
-                }
-                if l > best_len {
-                    best_len = l;
-                    best_dist = d;
-                    if best_len == limit_len {
-                        break;
-                    }
-                }
-            }
-        }
-        if best_len >= 2 {
+        if let Some((best_dist, best_len)) = find_longest_match(src, i, 1, max_dist, 2, max_len) {
             tokens.push(Token::Match {
                 dist: best_dist,
                 len: best_len,

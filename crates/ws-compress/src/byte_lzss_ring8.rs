@@ -7,6 +7,7 @@
 //!   - Flag `0`: 8-bit ring index followed by 3-bit length code (`count = code + 3`, `3..=10` bytes).
 //! - Ring buffer has 256 byte entries initialized to zero, with write cursor starting at `1`.
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::sliding_window::RingBuffer;
 use formatkit_core::{Error, MsbBitCursor, MsbBitWriter, Reader, Result};
 
 #[inline]
@@ -32,28 +33,18 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     }
 
     let mut br = MsbBitCursor::new(&src[2..]);
-    let mut ring = [0u8; 256];
-    let mut bp: usize = 1;
+    let mut ring = RingBuffer::<256>::new(0, 1);
     let mut out = Vec::with_capacity(out_len);
 
     while out.len() < out_len {
         if read_bits(&mut br, 1)? == 1 {
             let b = read_bits(&mut br, 8)? as u8;
-            ring[bp] = b;
-            bp = (bp + 1) & 0xFF;
+            ring.push(b);
             out.push(b);
         } else {
-            let mut pos = read_bits(&mut br, 8)? as usize;
-            let count = (read_bits(&mut br, 3)? as usize) + 3;
-            for _ in 0..count {
-                let b = ring[pos];
-                pos = (pos + 1) & 0xFF;
-                ring[bp] = b;
-                bp = (bp + 1) & 0xFF;
-                if out.len() < out_len {
-                    out.push(b);
-                }
-            }
+            let pos = read_bits(&mut br, 8)? as usize;
+            let count = ((read_bits(&mut br, 3)? as usize) + 3).min(out_len - out.len());
+            let _ = ring.copy_match(pos, count, &mut out, out_len);
         }
     }
 

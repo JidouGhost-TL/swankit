@@ -8,6 +8,7 @@
 //! - 2048-byte zero-initialized ring buffer starting at cursor `0x7de` (`2014`).
 use crate::match_finder::HashChain;
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::sliding_window::RingBuffer;
 use formatkit_core::{Error, Reader, Result, Writer};
 
 const RING_SIZE: usize = 2048;
@@ -32,8 +33,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
         });
     }
 
-    let mut ring = [0u8; RING_SIZE];
-    let mut cursor = RING_INIT;
+    let mut ring = RingBuffer::<RING_SIZE>::new(0, RING_INIT);
     let mut out = Vec::with_capacity(declared);
 
     while out.len() < declared {
@@ -41,21 +41,14 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
         for _ in 0..8 {
             if flags & 1 != 0 {
                 let b = r.u8()?;
-                ring[cursor] = b;
-                cursor = (cursor + 1) & RING_MASK;
+                ring.push(b);
                 out.push(b);
             } else {
                 let lo = r.u8()?;
                 let hi = r.u8()?;
-                let length = usize::from(hi & 0x1f) + 3;
-                let mut pos = (usize::from(hi >> 5) << 8) | usize::from(lo);
-                for _ in 0..length {
-                    let b = ring[pos];
-                    pos = (pos + 1) & RING_MASK;
-                    ring[cursor] = b;
-                    cursor = (cursor + 1) & RING_MASK;
-                    out.push(b);
-                }
+                let length = (usize::from(hi & 0x1f) + 3).min(declared - out.len());
+                let pos = (usize::from(hi >> 5) << 8) | usize::from(lo);
+                let _ = ring.copy_match(pos, length, &mut out, declared);
             }
             flags >>= 1;
             if out.len() >= declared {
@@ -63,7 +56,6 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
             }
         }
     }
-    out.truncate(declared);
 
     Ok(DecodeOutcome {
         bytes: out,

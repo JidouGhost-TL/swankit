@@ -1,6 +1,7 @@
 //! Counted commands with a lazy, interleaved least-significant-bit flag stream.
-use crate::{copy_match, grow, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Reader, Result};
+use crate::{DecodeOutcome, MAX_DECODED};
+use formatkit_codec::counted_lsb;
+use formatkit_core::{Reader, Result, WorkBudget, WorkLimits};
 
 /// Decode with no bytes available before the output window.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
@@ -11,60 +12,22 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 /// Only the last 4096 bytes can be reached by this grammar.
 pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let mut reader = Reader::new(src);
-    let command_count = usize::from(reader.u16_be()?);
-    if command_count == 0 {
-        return Ok(DecodeOutcome {
-            bytes: Vec::new(),
-            consumed: reader.pos(),
-        });
-    }
-
+    let command_count = reader.u16_be()?;
+    let header_len = reader.pos();
     let limit = max_output.min(MAX_DECODED);
-    let history = &history[history.len().saturating_sub(4096)..];
-    let mut flags = 0u8;
-    let mut bits_left = 0u8;
-    let mut out = Vec::new();
-
-    for _ in 0..command_count {
-        if !next_flag(&mut reader, &mut flags, &mut bits_left)? {
-            grow(&out, 1, limit)?;
-            out.push(reader.u8()?);
-            continue;
-        }
-
-        if !next_flag(&mut reader, &mut flags, &mut bits_left)? {
-            let length = usize::from(reader.u8()?) + 11;
-            grow(&out, length, limit)?;
-            out.extend_from_slice(reader.bytes(length)?);
-            continue;
-        }
-
-        let token = usize::from(reader.u16_le()?);
-        let distance = (token & 0x0fff) + 1;
-        let length_code = token >> 12;
-        let length = if length_code == 0 {
-            usize::from(reader.u8()?) + 18
-        } else {
-            length_code + 2
-        };
-        copy_match(&mut out, history, distance, length, limit)?;
-    }
-
+    let mut work = WorkBudget::new(WorkLimits::unlimited());
+    let decoded = counted_lsb::decode_with_work(
+        &src[header_len..],
+        u32::from(command_count),
+        history,
+        limit,
+        &mut work,
+    )?;
+    let (bytes, extent, _permit) = decoded.into_parts();
     Ok(DecodeOutcome {
-        bytes: out,
-        consumed: reader.pos(),
+        bytes,
+        consumed: header_len + extent.consumed,
     })
-}
-
-fn next_flag(reader: &mut Reader<'_>, flags: &mut u8, bits_left: &mut u8) -> Result<bool> {
-    if *bits_left == 0 {
-        *flags = reader.u8()?;
-        *bits_left = 8;
-    }
-    let bit = *flags & 1 != 0;
-    *flags >>= 1;
-    *bits_left -= 1;
-    Ok(bit)
 }
 
 #[cfg(test)]
@@ -204,9 +167,9 @@ mod tests {
         let history: Vec<u8> = (0..4097).map(|n| n as u8).collect();
         assert_eq!(
             decode(&source, 3).unwrap_err(),
-            Error::InvalidField {
-                what: "back-reference distance beyond available history",
-                value: 4096,
+            Error::UnsupportedDialect {
+                family: "counted LSB LZ",
+                dialect: "undefined pre-output history",
             }
         );
         assert_eq!(

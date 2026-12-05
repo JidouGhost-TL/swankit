@@ -8,50 +8,29 @@
 //!   - `1, 1`: `u16_le w` with `dist = (w & 0x0fff) + 1`, `len = (w >> 12) & 0x0f`;
 //!     if `len == 0`, `len = next_byte + 16`; copy `len + 2` bytes from `out[-dist]`.
 use crate::match_finder::HashChain;
-use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Error, Reader, Result, Writer};
+use crate::{input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::counted_lsb;
+use formatkit_core::{Error, Reader, Result, WorkBudget, WorkLimits, Writer};
 
 /// Decode a big-endian token-counted bit-flag LZSS stream.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let limit = max_output.min(MAX_DECODED);
     let mut r = Reader::new(src);
     let _header = r.u8()?;
-    let tokens = usize::from(r.u16_be()?);
-    let mut out = Vec::with_capacity(src.len().min(limit));
-    let mut flags: u16 = 0;
-
-    let mut next_bit = |r: &mut Reader<'_>| -> Result<bool> {
-        let hi = (flags >> 8) as u8;
-        flags >>= 1;
-        if (hi >> 1) == 0 {
-            flags = 0xff00 | u16::from(r.u8()?);
-        }
-        Ok((flags & 1) != 0)
-    };
-
-    for _ in 0..tokens {
-        if !next_bit(&mut r)? {
-            grow(&out, 1, limit)?;
-            out.push(r.u8()?);
-        } else if !next_bit(&mut r)? {
-            let cnt = usize::from(r.u8()?) + 11;
-            grow(&out, cnt, limit)?;
-            out.extend_from_slice(r.bytes(cnt)?);
-        } else {
-            let w = r.u16_le()?;
-            let dist = usize::from(w & 0x0fff) + 1;
-            let mut len = usize::from((w >> 12) & 0x0f);
-            if len == 0 {
-                len = usize::from(r.u8()?) + 16;
-            }
-            len += 2;
-            copy_match(&mut out, &[], dist, len, limit)?;
-        }
-    }
-
+    let tokens = r.u16_be()?;
+    let header_len = r.pos();
+    let mut work = WorkBudget::new(WorkLimits::unlimited());
+    let decoded = counted_lsb::decode_with_work(
+        &src[header_len..],
+        u32::from(tokens),
+        &[],
+        limit,
+        &mut work,
+    )?;
+    let (bytes, extent, _permit) = decoded.into_parts();
     Ok(DecodeOutcome {
-        bytes: out,
-        consumed: r.pos(),
+        bytes,
+        consumed: header_len + extent.consumed,
     })
 }
 

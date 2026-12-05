@@ -9,8 +9,12 @@
 //!     - `length = (token >> 12) + 3` (`3..=18`).
 //!     - Copy `length` bytes byte-by-byte from `out.len() - distance` (overlap allowed).
 use crate::match_finder::HashChain;
-use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Reader, Result, Writer};
+use crate::{input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::flag_lzss::{
+    decode_flag_lzss_actions, FlagAction, FlagBitOrder, FlagLzssConfig, FlagPolarity, FlagWidth,
+    OvershootPolicy,
+};
+use formatkit_core::{u16_at, Error, Result, Writer};
 
 /// Decode through the `0x0000` match token, leaving trailing carrier bytes unconsumed.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
@@ -21,30 +25,34 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let history = &history[history.len().saturating_sub(4096)..];
     let limit = max_output.min(MAX_DECODED);
-    let mut r = Reader::new(src);
-    let mut out = Vec::with_capacity(src.len().min(limit));
-
-    loop {
-        let flags = r.u8()?;
-        for bit in 0..8u8 {
-            if (flags & (1u8 << bit)) != 0 {
-                let b = r.u8()?;
-                grow(&out, 1, limit)?;
-                out.push(b);
-            } else {
-                let token = r.u16_le()?;
-                if token == 0 {
-                    return Ok(DecodeOutcome {
-                        bytes: out,
-                        consumed: r.pos(),
-                    });
-                }
-                let distance = 4096usize - usize::from(token & 0x0fff);
-                let length = usize::from(token >> 12) + 3;
-                copy_match(&mut out, history, distance, length, limit)?;
-            }
+    let config = FlagLzssConfig {
+        flag_width: FlagWidth::U8,
+        bit_order: FlagBitOrder::LsbFirst,
+        polarity: FlagPolarity::LiteralIsOne,
+        overshoot: OvershootPolicy::Reject,
+    };
+    let mut saw_eof = false;
+    let outcome = decode_flag_lzss_actions(src, history, None, limit, config, |buf, pos| {
+        let token = u16_at(buf, pos)?;
+        if token == 0 {
+            saw_eof = true;
+            return Ok((FlagAction::EndOfStream, 2));
         }
+        let distance = 4096usize - usize::from(token & 0x0fff);
+        let length = usize::from(token >> 12) + 3;
+        Ok((FlagAction::LinearMatch { distance, length }, 2))
+    })?;
+    if !saw_eof {
+        return Err(Error::Truncated {
+            offset: src.len(),
+            needed: 1,
+            available: 0,
+        });
     }
+    Ok(DecodeOutcome {
+        bytes: outcome.output,
+        consumed: outcome.bytes_consumed,
+    })
 }
 
 /// Deterministic greedy encoder emitting 8-bit LSB-first flag groups and a `0x0000` EOF token.

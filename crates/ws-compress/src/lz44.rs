@@ -10,8 +10,13 @@
 //!
 //! Stream extent is supplied by the enclosing carrier (and optionally validated
 //! against an explicit `decoded_length`).
-use crate::{copy_match, grow, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Error, Reader, Result};
+use crate::{grow, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::flag_lzss::{
+    decode_flag_lzss_actions, FlagAction, FlagBitOrder, FlagLzssConfig, FlagPolarity, FlagWidth,
+    OvershootPolicy,
+};
+use formatkit_codec::sliding_window::find_longest_match;
+use formatkit_core::{u8_at, Error, Result};
 
 /// Decode a carrier-bounded 4-bit/4-bit LSB-flag LZ77 stream.
 pub fn decode(
@@ -20,47 +25,28 @@ pub fn decode(
     max_output: usize,
 ) -> Result<DecodeOutcome> {
     let limit = max_output.min(MAX_DECODED);
-    let effective_limit = match decoded_length {
-        Some(expected) => {
-            grow(&[], expected, limit)?;
-            expected
-        }
-        None => limit,
+    let config = FlagLzssConfig {
+        flag_width: FlagWidth::U8,
+        bit_order: FlagBitOrder::LsbFirst,
+        polarity: FlagPolarity::LiteralIsOne,
+        overshoot: OvershootPolicy::Reject,
     };
-
-    let mut r = Reader::new(src);
-    let mut out = Vec::with_capacity(decoded_length.unwrap_or(0).min(limit));
-
-    while r.remaining() > 0 && decoded_length.is_none_or(|n| out.len() < n) {
-        let flags = r.u8()?;
-        for bit in 0..8 {
-            if r.remaining() == 0 || decoded_length.is_some_and(|n| out.len() >= n) {
-                break;
-            }
-            let b = r.u8()?;
-            if (flags >> bit) & 1 != 0 {
-                grow(&out, 1, effective_limit)?;
-                out.push(b);
-            } else {
-                let dist = usize::from(b >> 4) + 1;
-                let length = usize::from(b & 0x0f) + 1;
-                copy_match(&mut out, &[], dist, length, effective_limit)?;
-            }
+    let outcome = decode_flag_lzss_actions(src, &[], decoded_length, limit, config, |buf, pos| {
+        let b = u8_at(buf, pos)?;
+        let distance = usize::from(b >> 4) + 1;
+        let length = usize::from(b & 0x0f) + 1;
+        Ok((FlagAction::LinearMatch { distance, length }, 1))
+    })
+    .map_err(|err| match (decoded_length, err) {
+        (Some(expected), Error::Truncated { .. }) => {
+            Error::Malformed(format!("lz44 truncated before expected {expected} bytes"))
         }
-    }
-
-    if let Some(expected) = decoded_length {
-        if out.len() != expected {
-            return Err(Error::Malformed(format!(
-                "lz44 decoded {} bytes, expected {expected}",
-                out.len()
-            )));
-        }
-    }
+        (_, other) => other,
+    })?;
 
     Ok(DecodeOutcome {
-        bytes: out,
-        consumed: r.pos(),
+        bytes: outcome.output,
+        consumed: outcome.bytes_consumed,
     })
 }
 
@@ -79,24 +65,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             if i >= src.len() {
                 break;
             }
-            let mut best_len = 0usize;
-            let mut best_dist = 1usize;
-            let max_d = i.min(16);
-            let max_l = (src.len() - i).min(16);
-            for d in 1..=max_d {
-                let mut l = 0usize;
-                while l < max_l && src[i - d + l] == src[i + l] {
-                    l += 1;
-                }
-                if l > best_len {
-                    best_len = l;
-                    best_dist = d;
-                    if best_len == max_l {
-                        break;
-                    }
-                }
-            }
-            if best_len >= 2 {
+            if let Some((best_dist, best_len)) = find_longest_match(src, i, 1, 16, 2, 16) {
                 let tok = (((best_dist - 1) as u8) << 4) | ((best_len - 1) as u8);
                 out.push(tok);
                 i += best_len;

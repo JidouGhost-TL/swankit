@@ -36,12 +36,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
-name = "byteorder"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
-
-[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -103,30 +97,29 @@ dependencies = [
 
 [[package]]
 name = "formatkit-catalog"
-version = "0.1.14"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "689ea8e2f55a7dd72f3ffb82455ea4cb3276c97e989cab81ec11dbbc2c9183a8"
+checksum = "d446cb92746f6971d449f0a4e0491fb4b4282cc3e3b3a93707f699114254c904"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-codec"
-version = "0.1.14"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96355866c98c192ac274cd6576b204cac3d27b748331301e46f69307a5055a3d"
+checksum = "9b31e339571962df112df19a9b96bfe9534acec24f5279f3b6617d91c8585210"
 dependencies = [
  "formatkit-core",
  "formatkit-pixel",
- "lzma-rs",
  "miniz_oxide",
 ]
 
 [[package]]
 name = "formatkit-core"
-version = "0.1.14"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59dafb92e4c7537910016bb36711bbf5915404eac515c99723db4c5513b1534f"
+checksum = "2b6748e553020b63b8e0ddb25bb0f581bf50f5f465daceec435ed270cd63a54f"
 dependencies = [
  "sha2",
  "thiserror",
@@ -135,15 +128,15 @@ dependencies = [
 
 [[package]]
 name = "formatkit-corpus"
-version = "0.1.14"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71f2dcebb5c4cd33859e33378118286f78aaf66a101e4b7a1a9a0729c7be5b2b"
+checksum = "f50d61540931fd8a2c6b11247e7d95a3fb94c48070f1670023a9273ccda03eac"
 
 [[package]]
 name = "formatkit-corpus-test"
-version = "0.1.14"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95d7b485a12f34e9c0a1df5c2727b1b4aeba5f125bb21e3555f0657003e0986b"
+checksum = "6094719b8f43e094dd455c444e00d4d05703e693b93547e18699e4964fdcf440"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus",
@@ -155,36 +148,36 @@ dependencies = [
 
 [[package]]
 name = "formatkit-layout"
-version = "0.1.14"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0ff37d829715971d8a495fe178a0d3fc0ff265bb3acddcbcde2b86a8110cce8"
+checksum = "4643b080bdd4fd335a29ba01058dd262f1fe3226c1a1d4b517f8d6deed9a5a18"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-patch"
-version = "0.1.14"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "157040ac21bbf8fa3b75c464f33dc00d5a6b9bd3d4e8a8cacdc5ce3a64421d43"
+checksum = "164a7802779b05feb5c4153f0f47e6dd66745b72350a562c3e0cb12508b0f52e"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-pixel"
-version = "0.1.14"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7b478a4dcac73e81f01188657dc753d515b3d87e7c6a1e8a4d85cabc79bf3ed"
+checksum = "e0c978bcf662186c0728d435f4724f516343d1156e37612a2b6fcd17bc70a3e5"
 dependencies = [
  "formatkit-core",
 ]
 
 [[package]]
 name = "formatkit-runtime"
-version = "0.1.14"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a75adbf4ed1a5fabec3ea5fe397a30059aa511905b09cac1aae5d493e12e7879"
+checksum = "9b99dbc38ca3cd223bfca3daf7076336c89e8f2598dcceacbbb30e5376b44f26"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -267,16 +260,6 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
-
-[[package]]
-name = "lzma-rs"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "297e814c836ae64db86b36cf2a557ba54368d03f6afcd7d947c266692f71115e"
-dependencies = [
- "byteorder",
- "crc",
-]
 
 [[package]]
 name = "memchr"
@@ -637,22 +620,22 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
 name = "thiserror"
-version = "1.0.69"
+version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
+checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "1.0.69"
+version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.6",
 ]
 
 [[package]]

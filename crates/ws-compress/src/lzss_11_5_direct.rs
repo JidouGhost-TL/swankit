@@ -9,8 +9,12 @@
 //!     `length = ((w >> 8) & 0x1f) + 3` (`3..=34`) and
 //!     direct negative distance `dist = ((w >> 13) << 8) | (w & 0xff)` (`1..=2047`).
 use crate::match_finder::HashChain;
-use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Error, Reader, Result, Writer};
+use crate::{input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::flag_lzss::{
+    decode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
+    OvershootPolicy,
+};
+use formatkit_core::{u16_at, Error, Reader, Result, Writer};
 
 const MAX_DIST: usize = 2047;
 const MIN_MATCH: usize = 3;
@@ -22,51 +26,28 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let mut r = Reader::new(src);
     let declared = usize::from(r.u16_le()?);
     let _tag = r.u16_le()?;
-    grow(&[], declared, limit)?;
-    if declared == 0 {
-        return Ok(DecodeOutcome {
-            bytes: Vec::new(),
-            consumed: r.pos(),
-        });
-    }
-
-    let mut out = Vec::with_capacity(declared);
-    while out.len() < declared {
-        let mut flags = r.u8()?;
-        for _ in 0..8 {
-            if flags & 1 != 0 {
-                let b = r.u8()?;
-                out.push(b);
-                if out.len() == declared {
-                    break;
-                }
-            } else {
-                let w = r.u16_le()?;
-                let length = usize::from((w >> 8) & 0x1f) + MIN_MATCH;
-                let dist = (usize::from(w >> 13) << 8) | usize::from(w & 0xff);
-                if dist == 0 || dist > out.len() {
-                    return Err(Error::InvalidField {
-                        what: "back-reference distance beyond available history",
-                        value: dist as u64,
-                    });
-                }
-                if out.len() + length > declared {
-                    return Err(Error::Malformed(
-                        "lzss-11-5-direct match overshoots declared output length".into(),
-                    ));
-                }
-                copy_match(&mut out, &[], dist, length, declared)?;
-                if out.len() == declared {
-                    break;
-                }
-            }
-            flags >>= 1;
+    let header_len = r.pos();
+    let config = FlagLzssConfig {
+        flag_width: FlagWidth::U8,
+        bit_order: FlagBitOrder::LsbFirst,
+        polarity: FlagPolarity::LiteralIsOne,
+        overshoot: OvershootPolicy::Reject,
+    };
+    let outcome = decode_flag_lzss(&src[header_len..], &[], declared, limit, config, |buf, pos| {
+        let w = u16_at(buf, pos)?;
+        let length = usize::from((w >> 8) & 0x1f) + MIN_MATCH;
+        let distance = (usize::from(w >> 13) << 8) | usize::from(w & 0xff);
+        if distance == 0 {
+            return Err(Error::InvalidField {
+                what: "back-reference distance beyond available history",
+                value: 0,
+            });
         }
-    }
-
+        Ok((FlagLzssMatch { distance, length }, 2))
+    })?;
     Ok(DecodeOutcome {
-        bytes: out,
-        consumed: r.pos(),
+        bytes: outcome.output,
+        consumed: header_len + outcome.bytes_consumed,
     })
 }
 

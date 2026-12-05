@@ -14,7 +14,11 @@
 //! interleaved into even (`2 * i`) and odd (`2 * i + 1`) output bytes.
 use crate::match_finder::HashChain;
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Error, Reader, Result};
+use formatkit_codec::flag_lzss::{
+    decode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
+    OvershootPolicy,
+};
+use formatkit_core::{u8_at, Error, Reader, Result};
 
 fn decode_plane_into(
     reader: &mut Reader<'_>,
@@ -92,12 +96,23 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     }
 
     let out_len = usize::from(header);
-    grow(&[], out_len, limit)?;
-    let mut out = vec![0u8; out_len];
-    decode_plane_into(&mut reader, &mut out, out_len, 1, 0)?;
+    let header_len = reader.pos();
+    let config = FlagLzssConfig {
+        flag_width: FlagWidth::U8,
+        bit_order: FlagBitOrder::LsbFirst,
+        polarity: FlagPolarity::LiteralIsOne,
+        overshoot: OvershootPolicy::Reject,
+    };
+    let outcome = decode_flag_lzss(&src[header_len..], &[], out_len, limit, config, |buf, pos| {
+        let b0 = u8_at(buf, pos)?;
+        let b1 = u8_at(buf, pos + 1)?;
+        let length = usize::from(b0 >> 3) + 2;
+        let distance = (usize::from(b0 & 0x07) << 8) | usize::from(b1);
+        Ok((FlagLzssMatch { distance, length }, 2))
+    })?;
     Ok(DecodeOutcome {
-        bytes: out,
-        consumed: reader.pos(),
+        bytes: outcome.output,
+        consumed: header_len + outcome.bytes_consumed,
     })
 }
 

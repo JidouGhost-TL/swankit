@@ -12,6 +12,7 @@
 //!     advancing both `rpos` and `bp` modulo 4096.
 use crate::match_finder::HashChain;
 use crate::{grow, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::sliding_window::RingBuffer;
 use formatkit_core::{Error, MsbBitCursor, MsbBitWriter, Result};
 
 #[inline]
@@ -27,8 +28,7 @@ fn read_bits(br: &mut MsbBitCursor<'_>, n: u32) -> Result<u32> {
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let limit = max_output.min(MAX_DECODED);
     let mut br = MsbBitCursor::new(src);
-    let mut ring = [0u8; 4096];
-    let mut bp = 1usize;
+    let mut ring = RingBuffer::<4096>::new(0, 1);
     let mut out = Vec::with_capacity(src.len().min(limit));
 
     loop {
@@ -36,22 +36,19 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
             let b = read_bits(&mut br, 8)? as u8;
             grow(&out, 1, limit)?;
             out.push(b);
-            ring[bp] = b;
-            bp = (bp + 1) & 0x0fff;
+            ring.push(b);
         } else {
-            let mut rpos = read_bits(&mut br, 12)? as usize;
+            let rpos = read_bits(&mut br, 12)? as usize;
             if rpos == 0 {
                 break;
             }
             let count = (read_bits(&mut br, 4)? as usize) + 2;
-            grow(&out, count, limit)?;
-            for _ in 0..count {
-                let b = ring[rpos];
-                out.push(b);
-                ring[bp] = b;
-                rpos = (rpos + 1) & 0x0fff;
-                bp = (bp + 1) & 0x0fff;
-            }
+            ring.copy_match(rpos, count, &mut out, limit)
+                .map_err(|_| Error::ResourceLimit {
+                    resource: "decoded bytes",
+                    requested: out.len().saturating_add(count) as u64,
+                    limit: limit as u64,
+                })?;
         }
     }
 
