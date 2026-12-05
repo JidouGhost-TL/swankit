@@ -6,7 +6,9 @@ use crate::malformed;
 use crate::map::{parse_rgb, Asset, AssetMap, Kind, Layer, SpriteLayer, Window};
 use crate::text::Charmaps;
 use formatkit_core::{Image, Result};
-use formatkit_pixel::{grayscale_palette, nearest_palette_index, PaletteDistanceMetric};
+use formatkit_pixel::{
+    grayscale_palette, nearest_palette_index, rgb444_to_rgba, PaletteDistanceMetric,
+};
 use std::collections::BTreeMap;
 use ws_gfx::{
     decode_tile, encode_tile, transparent, Arrangement, ColorPalettes, MapEntry, Order, Sprite,
@@ -90,6 +92,27 @@ pub fn palette_colors(
                 let parsed = ColorPalettes::parse(&padded)?;
                 for i in 0..bytes.len() / 32 {
                     set[first + i] = Some(*parsed.palette(i as u8)?);
+                }
+            }
+            "rgb444-4color" => {
+                if bytes.is_empty() || bytes.len() % 8 != 0 {
+                    return Err(malformed(format!(
+                        "{name}: rgb444-4color palettes are 8-byte records"
+                    )));
+                }
+                let count = bytes.len() / 8;
+                let needed = first
+                    .checked_add(count)
+                    .ok_or_else(|| malformed(format!("{name}: palette_index overflow")))?;
+                if needed > set.len() {
+                    set.resize(needed, None);
+                }
+                for (i, chunk) in bytes.chunks_exact(8).enumerate() {
+                    let mut p = [[0, 0, 0, 255]; 16];
+                    for (c, word) in chunk.chunks_exact(2).enumerate() {
+                        p[c] = rgb444_to_rgba(u16::from_le_bytes([word[0], word[1]]));
+                    }
+                    set[first + i] = Some(p);
                 }
             }
             "mono-lut" => {
@@ -194,11 +217,18 @@ fn get(image: &Image, x: usize, y: usize) -> Rgba {
 
 /// Parse a caller-supplied palette override buffer into 16 RGBA colours.
 ///
-/// Accepts 32 bytes (single RGB444 palette), 512 bytes (16x RGB444 palettes,
-/// taking palette 0), 64 bytes (16x RGBA), 16 bytes (4x RGBA), or 2 bytes
-/// (monochrome LUT).
+/// Accepts 8 bytes (single 4-color RGB444 palette), 32 bytes (single RGB444
+/// palette), 512 bytes (16x RGB444 palettes, taking palette 0), 64 bytes
+/// (16x RGBA), 16 bytes (4x RGBA), or 2 bytes (monochrome LUT).
 pub fn parse_palette_override(bytes: &[u8]) -> Result<[Rgba; 16]> {
     match bytes.len() {
+        8 => {
+            let mut out = [[0, 0, 0, 255]; 16];
+            for (c, word) in bytes.chunks_exact(2).enumerate() {
+                out[c] = rgb444_to_rgba(u16::from_le_bytes([word[0], word[1]]));
+            }
+            Ok(out)
+        }
         32 => {
             let mut padded = vec![0u8; 512];
             padded[..32].copy_from_slice(bytes);
@@ -227,18 +257,19 @@ pub fn parse_palette_override(bytes: &[u8]) -> Result<[Rgba; 16]> {
             Ok(out)
         }
         other => Err(malformed(format!(
-            "palette_override must be 32 (rgb444), 512 (16x rgb444), 64 (16x rgba), 16 (4x rgba), or 2 (mono-lut) bytes; got {other}"
+            "palette_override must be 8 (rgb444-4color), 32 (rgb444), 512 (16x rgb444), 64 (16x rgba), 16 (4x rgba), or 2 (mono-lut) bytes; got {other}"
         ))),
     }
 }
 
-/// Render a set of 16-colour hardware palettes as an 8x8-pixel-per-swatch image.
-pub fn render_palette_swatch(set: &[Option<[Rgba; 16]>]) -> Result<Image> {
+/// Render a set of palettes as an 8x8-pixel-per-swatch image with `cols` colours per row (1..=16).
+pub fn render_palette_swatch_cols(set: &[Option<[Rgba; 16]>], cols: usize) -> Result<Image> {
     let rows: Vec<_> = set.iter().flatten().collect();
     if rows.is_empty() {
         return Err(malformed("palette has no colours"));
     }
-    let w: usize = 16 * 8;
+    let cols = cols.clamp(1, 16);
+    let w: usize = cols * 8;
     let h = rows
         .len()
         .checked_mul(8)
@@ -252,6 +283,20 @@ pub fn render_palette_swatch(set: &[Option<[Rgba; 16]>]) -> Result<Image> {
         }
     }
     Image::try_new(w_u32, h_u32, rgba)
+}
+
+/// Render a palette asset's swatch image using its format's colour count (4 for `rgb444-4color`, 16 otherwise).
+pub fn render_palette_swatch_for(asset: &Asset, set: &[Option<[Rgba; 16]>]) -> Result<Image> {
+    let cols = match asset.format.palette_format.as_deref() {
+        Some("rgb444-4color") => 4,
+        _ => 16,
+    };
+    render_palette_swatch_cols(set, cols)
+}
+
+/// Render a set of 16-colour hardware palettes as an 8x8-pixel-per-swatch image.
+pub fn render_palette_swatch(set: &[Option<[Rgba; 16]>]) -> Result<Image> {
+    render_palette_swatch_cols(set, 16)
 }
 
 /// Render decoded tile bytes as a sheet with optional palette override and

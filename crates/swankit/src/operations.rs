@@ -111,6 +111,9 @@ impl Toolkit {
             extract::Codec::RleWord7b => compress::catalog::RLE_WORD_7B_ID,
             extract::Codec::WordRleFlag => compress::catalog::WORD_RLE_FLAG_ID,
             extract::Codec::Lzs2 => compress::catalog::LZS2_ID,
+            extract::Codec::LzssU8Neg12Zero => compress::catalog::LZSS_U8_NEG12_ZERO_ID,
+            extract::Codec::Lz77Var8Msb => compress::catalog::LZ77_VAR8_MSB_ID,
+            extract::Codec::LzBit8Msb => compress::catalog::LZ_BIT8_MSB_ID,
         })?;
         definition.decode(bytes)
     }

@@ -542,6 +542,42 @@
         "parse",
         "decode",
         "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-lzss-u8-neg12-zero",
+      "notes": "LSB-first 8-bit flag LZSS with negated 12-bit distance and 0x0000 EOF token",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-lz77-var8-msb",
+      "notes": "Variable bit-split 8-bit token LZ77 with MSB-first flag groups and 16-bit header",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-lz-bit8-msb",
+      "notes": "MSB-first bitstream 8-bit distance and 8-bit length LZ77 with 0-distance EOF",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
         "edit"
       ],
       "category": "gfx",

@@ -1,7 +1,7 @@
 //! Extraction: every mapped asset to a file, plus an index.
 use crate::data::decode_asset;
 use crate::gfx::{
-    palette_colors, parse_palette_override, render_palette_swatch, render_screen, render_sprites,
+    palette_colors, parse_palette_override, render_palette_swatch_for, render_screen, render_sprites,
     render_tilemap, render_tiles, MAX_IMAGE_BYTES,
 };
 use crate::map::{Asset, AssetMap, Codec, Kind};
@@ -289,7 +289,7 @@ pub(crate) fn verify_asset_render(
         }
         Kind::Palette => {
             let set = palette_colors(map, charmaps, rom, &[id])?;
-            render_palette_swatch(&set)?;
+            render_palette_swatch_for(asset, &set)?;
         }
         Kind::Font => {
             font_sheet(map, charmaps, rom, asset)?;
@@ -396,7 +396,7 @@ pub(crate) fn extract_one(
             let set = palette_colors(map, charmaps, rom, &[id])?;
             add(
                 format!("{id}.png"),
-                ExtractedFile::Image(render_palette_swatch(&set)?),
+                ExtractedFile::Image(render_palette_swatch_for(asset, &set)?),
                 files,
             );
         }

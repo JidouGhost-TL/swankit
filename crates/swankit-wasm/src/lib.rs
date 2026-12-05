@@ -15,7 +15,7 @@ use ws_assets::formatkit::format_id_for;
 use ws_assets::map::{Asset, AssetMap, Kind};
 use ws_assets::{
     decode_asset, extract_audio_wav, grayscale_rgba, is_audio_codec, palette_colors,
-    parse_tile_order, render_font_with_options, render_palette_swatch, render_sprites,
+    parse_tile_order, render_font_with_options, render_palette_swatch_for, render_sprites,
     render_tilemap, render_tilemap_composite as render_tilemap_composite_image,
     render_tilemap_with_options, render_tiles_arranged, render_tiles_with_options, replace,
     sha256_hex, Charmaps, LoadedAssetMap, ReplaceInput, Replacement, TileArrangeOptions,
@@ -430,7 +430,7 @@ pub fn preview_asset_impl(
         Kind::Palette => {
             let set =
                 palette_colors(asset_map, charmaps, rom, &[entry_id]).map_err(|e| e.to_string())?;
-            let img = render_palette_swatch(&set).map_err(|e| e.to_string())?;
+            let img = render_palette_swatch_for(asset, &set).map_err(|e| e.to_string())?;
             Ok(PreviewOutput::Image {
                 width: img.width,
                 height: img.height,
@@ -1274,7 +1274,7 @@ fn resolve_option_palette(
         let set = palette_colors(&bundle.asset_map, &bundle.charmaps, rom, &[name])
             .map_err(|e| e.to_string())?;
         let idx = if let Some(i) = palette_index {
-            usize::from(i.min(15))
+            usize::from(i)
         } else if let Some(asset) = asset_opt {
             asset
                 .format
@@ -1282,7 +1282,6 @@ fn resolve_option_palette(
                 .unwrap_or_default()
                 .usize()
                 .unwrap_or(0)
-                .min(15)
         } else {
             0
         };
@@ -1427,7 +1426,7 @@ pub fn preview_asset_with_options_impl(
             Kind::Palette => {
                 let set = palette_colors(&bundle.asset_map, &bundle.charmaps, rom, &[asset_id])
                     .map_err(|e| e.to_string())?;
-                render_palette_swatch(&set).map_err(|e| e.to_string())?
+                render_palette_swatch_for(asset, &set).map_err(|e| e.to_string())?
             }
             Kind::Tilemap if !asset.relations.tiles.is_empty() => {
                 if opts.palette_id.is_some()
@@ -3335,6 +3334,99 @@ mod tests {
             PreviewOutput::Text {
                 text: en_text.to_owned()
             }
+        );
+    }
+
+    #[test]
+    fn rgb444_4color_palette_preview_tiles_and_replace_round_trip() {
+        let mut rom = vec![0xffu8; 0x10000];
+        // 20 x 8B = 160B (> 16 hardware slots)
+        let mut pal_bytes = Vec::with_capacity(20 * 8);
+        for p in 0..20u16 {
+            let c1 = if p == 18 { 0x50f0u16 } else { 0x0f00u16 }; // green with hi_nibble=5 on palette 18
+            for w in [0x0000u16, c1, 0x000fu16, 0x0fffu16] {
+                pal_bytes.extend_from_slice(&w.to_le_bytes());
+            }
+        }
+        let pal_off = 0x200usize;
+        rom[pal_off..pal_off + pal_bytes.len()].copy_from_slice(&pal_bytes);
+        let tile_off = 0x400usize;
+        let mut tile = vec![0u8; 16];
+        tile[0] = 0xff; // row 0 pixel index 1
+        rom[tile_off..tile_off + 16].copy_from_slice(&tile);
+        let _ = ws_assets::fix_checksum(&mut rom).unwrap();
+
+        let map_json = serde_json::json!({
+            "schema": ws_assets::FORMATKIT_SCHEMA,
+            "schema_version": 1,
+            "kit": "swankit",
+            "media": {
+                "kind": "flat-rom",
+                "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+                "total_bytes": rom.len()
+            },
+            "entries": [
+                {
+                    "id": "pal4",
+                    "offset": pal_off,
+                    "size": pal_bytes.len(),
+                    "sha256": sha256_hex(&pal_bytes),
+                    "status": "mapped",
+                    "format_id": "ws.palette.rgb444-4color",
+                    "mapping": { "kind": "raw-image" }
+                },
+                {
+                    "id": "tiles2",
+                    "offset": tile_off,
+                    "size": 16,
+                    "sha256": sha256_hex(&tile),
+                    "status": "mapped",
+                    "format_id": "ws.tiles.2bpp-planar",
+                    "mapping": {
+                        "kind": "raw-image",
+                        "paired_with": "pal4",
+                        "params": { "palette_index": 18, "width": 1 }
+                    }
+                }
+            ]
+        })
+        .to_string();
+
+        // Preview palette renders 4-color rows (32 x 20*8).
+        let pal_prev = preview_asset_impl(&rom, &map_json, "pal4", None, None, None).unwrap();
+        let (pw, ph, mut rgba) = match pal_prev {
+            PreviewOutput::Image {
+                width,
+                height,
+                rgba,
+            } => (width, height, rgba),
+            other => panic!("expected image preview for pal4, got {other:?}"),
+        };
+        assert_eq!((pw, ph), (32, 20 * 8));
+
+        // Preview 2bpp tile with palette_index 18 uses green [0, 255, 0, 255].
+        let tile_prev = preview_asset_impl(&rom, &map_json, "tiles2", None, None, None).unwrap();
+        match tile_prev {
+            PreviewOutput::Image { rgba: t_rgba, .. } => {
+                assert_eq!(&t_rgba[0..4], &[0, 255, 0, 255]);
+            }
+            other => panic!("expected image preview for tiles2, got {other:?}"),
+        }
+
+        // Replace pal4 via PNG swatch, changing palette 18 color 1 to blue [0, 0, 255, 255].
+        for dy in 0..8usize {
+            for dx in 0..8usize {
+                let p = ((18 * 8 + dy) * 32 + (8 + dx)) * 4;
+                rgba[p..p + 4].copy_from_slice(&[0, 0, 255, 255]);
+            }
+        }
+        let img = formatkit_core::Image::try_new(pw, ph, rgba).unwrap();
+        let png = encode_rgba_png(&img).unwrap();
+        let out = replace_asset_with_kind_impl(&rom, &map_json, "pal4", "png", &png).unwrap();
+        let word_off = pal_off + 18 * 8 + 2;
+        assert_eq!(
+            u16::from_le_bytes([out.patched_rom[word_off], out.patched_rom[word_off + 1]]),
+            0x500f
         );
     }
 }

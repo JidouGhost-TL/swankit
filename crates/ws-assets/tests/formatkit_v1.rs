@@ -1968,6 +1968,9 @@ fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
         (make_asset("rle2", "ws-rle2-double-byte", serde_json::json!({}), serde_json::json!({ "planes": 2 })), vec![1, 2, 1, 2, 1, 2, 3, 4]),
         (make_asset("rw7", "ws-rle-word-7b", serde_json::json!({}), serde_json::json!({})), vec![0x10, 0x20, 0x10, 0x20, 0x30, 0x40]),
         (make_asset("wrf", "ws-word-rle-flag", serde_json::json!({}), serde_json::json!({})), vec![0x01, 0x02, 0x02, 0x02, 0x03, 0x02, 0x99]),
+        (make_asset("neg12", "ws-lzss-u8-neg12-zero", serde_json::json!({}), serde_json::json!({})), b"ABCDABCDABCD0123456789ABCDABCD".to_vec()),
+        (make_asset("var8", "ws-lz77-var8-msb", serde_json::json!({}), serde_json::json!({})), b"0123456701234567ABCDEFGHABCDEFGH".to_vec()),
+        (make_asset("bit8", "ws-lz-bit8-msb", serde_json::json!({}), serde_json::json!({})), b"BIT8_BIT8_BIT8_0123456789".to_vec()),
     ];
 
     for (asset_json, payload) in lossless_cases {
@@ -2207,4 +2210,147 @@ fn formatkit_v1_script_sjis_verify_extract_replace_and_reject_garbage() {
     let bad_cm = Charmaps::load(&bad_map, |_| unreachable!()).unwrap();
     let bad_report = bad_loaded.verify(&bad_cm, &rom).unwrap();
     assert!(!bad_report.ok(), "garbage binary must fail ws.text.script-sjis verify");
+}
+
+#[test]
+fn formatkit_v1_rgb444_4color_palette_verify_extract_tiles_and_replace() {
+    use ws_assets::{extract, replace, ExtractedFile, ReplaceInput, Replacement};
+
+    // 24 palettes x 8 bytes = 192 bytes (> 16 hardware slots, testing uncapped table size).
+    let mut pal_bytes = Vec::with_capacity(24 * 8);
+    for p in 0..24u16 {
+        // Set reserved high nibble 0xA000 on palette 20 color 1 to verify preservation.
+        let hi = if p == 20 { 0xa000 } else { 0x0000 };
+        let c0 = 0x0000u16;
+        let c1 = hi | 0x0f00u16; // pure red
+        let c2 = 0x00f0u16; // pure green
+        let c3 = 0x000fu16; // pure blue
+        for w in [c0, c1, c2, c3] {
+            pal_bytes.extend_from_slice(&w.to_le_bytes());
+        }
+    }
+
+    // One 2bpp tile (16 bytes): row 0 all index 1 (bp0=0xFF, bp1=0x00), rest index 0.
+    let mut tile_bytes = vec![0u8; 16];
+    tile_bytes[0] = 0xff;
+
+    let mut rom = vec![0xffu8; 65536];
+    let pal_off = 0x200usize;
+    let tile_off = 0x400usize;
+    rom[pal_off..pal_off + pal_bytes.len()].copy_from_slice(&pal_bytes);
+    rom[tile_off..tile_off + tile_bytes.len()].copy_from_slice(&tile_bytes);
+    let _ = ws_assets::fix_checksum(&mut rom).unwrap();
+
+    let fk_doc = serde_json::json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": 1,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "pal.table",
+                "offset": pal_off,
+                "size": pal_bytes.len(),
+                "sha256": sha256_hex(&pal_bytes),
+                "status": "mapped",
+                "format_id": "ws.palette.rgb444-4color",
+                "mapping": { "kind": "raw-image" }
+            },
+            {
+                "id": "tiles.2bpp",
+                "offset": tile_off,
+                "size": tile_bytes.len(),
+                "sha256": sha256_hex(&tile_bytes),
+                "status": "mapped",
+                "format_id": "ws.tiles.2bpp-planar",
+                "mapping": {
+                    "kind": "raw-image",
+                    "relations": { "palette": "pal.table" },
+                    "params": {
+                        "palette_index": 20,
+                        "width": 1
+                    }
+                }
+            }
+        ]
+    });
+
+    let loaded = LoadedAssetMap::from_json(&serde_json::to_vec(&fk_doc).unwrap()).unwrap();
+    let map = loaded.to_asset_map().unwrap();
+    let cm = Charmaps::load(&map, |_| unreachable!()).unwrap();
+    let report = loaded.verify(&cm, &rom).unwrap();
+    assert!(report.ok(), "verify failed: {:?}", report.errors);
+
+    // FormatKit round-trip preserves format_id ws.palette.rgb444-4color.
+    let exported = ws_assets::to_formatkit_v1(&map, &rom).unwrap();
+    assert_eq!(
+        exported.entries[0].format_id.as_deref(),
+        Some("ws.palette.rgb444-4color")
+    );
+
+    // Extract renders 4-color-wide swatch (32 x 24*8) and 2bpp tile using palette 20.
+    let extracted = extract(&map, &cm, &rom).unwrap();
+    let pal_img = extracted
+        .files
+        .iter()
+        .find_map(|(k, v)| match (k.as_str(), v) {
+            ("pal.table.png", ExtractedFile::Image(img)) => Some(img.clone()),
+            _ => None,
+        })
+        .expect("expected image for pal.table");
+    assert_eq!(pal_img.width, 32);
+    assert_eq!(pal_img.height, 24 * 8);
+    // Check palette 20 color 1 (x=12, y=20*8+4) is red [255, 0, 0, 255].
+    let at = ((20 * 8 + 4) * 32 + 12) * 4;
+    assert_eq!(&pal_img.rgba[at..at + 4], &[255, 0, 0, 255]);
+
+    // Check tile row 0 pixel 0 uses palette 20 color 1 (red).
+    let tile_img = extracted
+        .files
+        .iter()
+        .find_map(|(k, v)| match (k.as_str(), v) {
+            ("tiles.2bpp.png", ExtractedFile::Image(img)) => Some(img),
+            _ => None,
+        })
+        .expect("expected image for tiles.2bpp");
+    assert_eq!(&tile_img.rgba[0..4], &[255, 0, 0, 255]);
+
+    // Replace palette 20 color 1 with yellow [255, 255, 0, 255] -> 0x0FF0, preserving high nibble 0xA000 -> 0xAFF0.
+    let mut edited_img = pal_img;
+    for dy in 0..8 {
+        for dx in 0..8 {
+            let p = ((20 * 8 + dy) * 32 + (8 + dx)) * 4;
+            edited_img.rgba[p..p + 4].copy_from_slice(&[255, 255, 0, 255]);
+        }
+    }
+    let edited = replace(
+        &map,
+        &cm,
+        &rom,
+        &Replacement {
+            id: "pal.table".into(),
+            input: ReplaceInput::Image(edited_img),
+        },
+    )
+    .unwrap();
+    let word_off = pal_off + 20 * 8 + 2;
+    assert_eq!(
+        u16::from_le_bytes([edited.rom[word_off], edited.rom[word_off + 1]]),
+        0xaff0
+    );
+
+    // Non-multiple-of-8 length must fail verify.
+    let mut bad_doc = fk_doc;
+    bad_doc["entries"][0]["size"] = serde_json::json!(12);
+    bad_doc["entries"][0]["sha256"] = serde_json::json!(sha256_hex(&pal_bytes[..12]));
+    bad_doc["entries"].as_array_mut().unwrap().truncate(1);
+    let bad_loaded = LoadedAssetMap::from_json(&serde_json::to_vec(&bad_doc).unwrap()).unwrap();
+    let bad_map = bad_loaded.to_asset_map().unwrap();
+    let bad_cm = Charmaps::load(&bad_map, |_| unreachable!()).unwrap();
+    let bad_report = bad_loaded.verify(&bad_cm, &rom).unwrap();
+    assert!(!bad_report.ok(), "12-byte rgb444-4color palette must fail verify");
 }

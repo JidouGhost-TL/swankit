@@ -256,6 +256,12 @@ pub enum Codec {
     RleWord7b,
     #[serde(rename = "ws-word-rle-flag")]
     WordRleFlag,
+    #[serde(rename = "ws-lzss-u8-neg12-zero")]
+    LzssU8Neg12Zero,
+    #[serde(rename = "ws-lz77-var8-msb")]
+    Lz77Var8Msb,
+    #[serde(rename = "ws-lz-bit8-msb")]
+    LzBit8Msb,
 }
 
 impl Codec {
@@ -291,6 +297,9 @@ impl Codec {
                 | Codec::Dict16Rle
                 | Codec::Rle2DoubleByte
                 | Codec::WordRleFlag
+                | Codec::LzssU8Neg12Zero
+                | Codec::Lz77Var8Msb
+                | Codec::LzBit8Msb
         )
     }
 }
@@ -572,7 +581,7 @@ pub struct Format {
     /// 15 = black); default linear.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shades: Option<Vec<u8>>,
-    /// Palette: `rgb444` (colour RAM words) or `mono-lut` (port 20-3F pairs).
+    /// Palette: `rgb444` (32-byte colour RAM records), `rgb444-4color` (8-byte 2bpp records), or `mono-lut` (port 20-3F pairs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette_format: Option<String>,
     /// Palette / tilemap: hardware palette index of the asset's first palette,
@@ -1121,6 +1130,9 @@ mod tests {
             Codec::Rle2DoubleByte,
             Codec::RleWord7b,
             Codec::WordRleFlag,
+            Codec::LzssU8Neg12Zero,
+            Codec::Lz77Var8Msb,
+            Codec::LzBit8Msb,
         ];
         // Exhaustiveness guard: adding a new Codec variant forces updating ALL_CODECS.
         let mut codec_ids = BTreeSet::new();
@@ -1171,7 +1183,10 @@ mod tests {
                 | Codec::Lz44
                 | Codec::Rle2DoubleByte
                 | Codec::RleWord7b
-                | Codec::WordRleFlag => {
+                | Codec::WordRleFlag
+                | Codec::LzssU8Neg12Zero
+                | Codec::Lz77Var8Msb
+                | Codec::LzBit8Msb => {
                     let s = serde_json::to_value(c).unwrap();
                     assert!(codec_ids.insert(s.as_str().unwrap().to_owned()));
                 }

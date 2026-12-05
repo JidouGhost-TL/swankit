@@ -747,6 +747,9 @@ pub fn format_id_for(asset: &Asset) -> String {
         Codec::Rle2DoubleByte => "ws.codec.rle2-double-byte".into(),
         Codec::RleWord7b => "ws.codec.rle-word-7b".into(),
         Codec::WordRleFlag => "ws.codec.word-rle-flag".into(),
+        Codec::LzssU8Neg12Zero => "ws.codec.lzss-u8-neg12-zero".into(),
+        Codec::Lz77Var8Msb => "ws.codec.lz77-var8-msb".into(),
+        Codec::LzBit8Msb => "ws.codec.lz-bit8-msb".into(),
     }
 }
 
@@ -1392,6 +1395,9 @@ fn infer_codec(entry: &FormatkitEntry) -> Codec {
         "ws.codec.rle2-double-byte" => Codec::Rle2DoubleByte,
         "ws.codec.rle-word-7b" => Codec::RleWord7b,
         "ws.codec.word-rle-flag" => Codec::WordRleFlag,
+        "ws.codec.lzss-u8-neg12-zero" => Codec::LzssU8Neg12Zero,
+        "ws.codec.lz77-var8-msb" => Codec::Lz77Var8Msb,
+        "ws.codec.lz-bit8-msb" => Codec::LzBit8Msb,
         _ => Codec::Raw,
     }
 }
@@ -1546,6 +1552,9 @@ fn entry_to_asset(
         parse_param::<CodecParams>(params, "codec_params", &entry.id)?.unwrap_or_default();
     let mut format =
         parse_param::<Format>(params, "format", &entry.id)?.unwrap_or_else(|| infer_format(entry));
+    if format.palette_index.is_none() {
+        format.palette_index = parse_param::<Num>(params, "palette_index", &entry.id)?;
+    }
     if format.sample_format.is_none() && entry.format_id.as_deref() == Some("ws.pcm.s8") {
         format.sample_format = Some("s8".to_owned());
     }

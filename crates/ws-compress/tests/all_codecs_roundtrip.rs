@@ -1,6 +1,6 @@
-//! Exhaustive 45-codec round-trip and adversarial edge-case test suite.
+//! Exhaustive 48-codec round-trip and adversarial edge-case test suite.
 //!
-//! Covers every codec in `ws_compress::catalog::FORMATS` (45/45):
+//! Covers every codec in `ws_compress::catalog::FORMATS` (48/48):
 //! - Empty (`&[]`), 1-byte, 2-byte, and odd-length inputs
 //! - All-`0x00` (512 B) and all-`0xFF` (512 B)
 //! - Alternating pattern (512 B) and deterministic PRNG (4 KiB)
@@ -10,10 +10,11 @@
 use formatkit_core::Result;
 use ws_compress::{
     byte_lzss_ring8, catalog, counted_word_lz, dict16_rle, dpcm_4bit_nibble, dpcm_4bit_sm,
-    dpcm_6bit, flag16_distance11, huffman_static, lz44, lz_bits_16, lz_command16_lsb, lz_rle_7f,
-    lz_rle_pat, lz_tile_7b, lz_u8_zero, lz_word16_msb, lz_word_counted, lzs2, lzss_11_5,
-    lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext, lzss_bandai_g, lzss_be_units,
-    lzss_msb_distance12, lzss_token_be, lzss_u16_zero, mask16_fill, nibble_lzss_ring8, okumura,
+    dpcm_6bit, flag16_distance11, huffman_static, lz44, lz77_var8_msb, lz_bit8_msb, lz_bits_16,
+    lz_command16_lsb, lz_rle_7f, lz_rle_pat, lz_tile_7b, lz_u8_zero, lz_word16_msb,
+    lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext,
+    lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_token_be, lzss_u16_zero,
+    lzss_u8_neg12_zero, mask16_fill, nibble_lzss_ring8, okumura,
     planar_rle, rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b,
     strided_rle, tile_xor_pack, tilemap_2bit, wave_4bit_packed, word_rle_00, word_rle_flag,
     zero_rle16, BitOrder, DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
@@ -275,6 +276,8 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         ("ws-tile-xor-pack", tile_xor_pack::encode, tile_xor_pack::decode, MAX_DECODED),
         ("ws-word-rle-flag", word_rle_flag::encode, word_rle_flag::decode, MAX_DECODED),
         ("ws-zero-rle16", zero_rle16::encode, zero_rle16::decode, MAX_STREAM_DECODED),
+        ("ws-lzss-u8-neg12-zero", lzss_u8_neg12_zero::encode, lzss_u8_neg12_zero::decode, MAX_DECODED),
+        ("ws-lz-bit8-msb", lz_bit8_msb::encode, lz_bit8_msb::decode, MAX_DECODED),
     ];
     for (name, enc, dec, limit) in standard_codecs {
         run_standard_codec(name, enc, dec, limit);
@@ -744,7 +747,30 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         tested.push(name);
     }
 
-    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (45/45).
+    // 48. ws-lz77-var8-msb (requires >= 8 bytes and whole 8-symbol flag groups)
+    {
+        let name = "ws-lz77-var8-msb";
+        let mut enc_512 = None;
+        for (label, payload) in adversarial_payloads() {
+            if payload.len() < 8 {
+                assert!(lz77_var8_msb::encode(&payload).is_err(), "{name} [{label}]");
+                continue;
+            }
+            if let Ok(enc) = lz77_var8_msb::encode(&payload) {
+                let dec = lz77_var8_msb::decode(&enc, MAX_DECODED).unwrap();
+                assert_eq!(dec.bytes, payload, "{name} [{label}]");
+                assert_eq!(dec.consumed, enc.len(), "{name} [{label}]");
+                check_truncation_no_panic(name, &enc, lz77_var8_msb::decode);
+                if label == "alternating-512" {
+                    enc_512 = Some(enc);
+                }
+            }
+        }
+        check_max_output_cap(name, &enc_512.unwrap(), lz77_var8_msb::decode);
+        tested.push(name);
+    }
+
+    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (48/48).
     let mut catalog_ids: Vec<&str> = catalog::FORMATS.iter().map(|f| f.id.as_str()).collect();
     catalog_ids.sort_unstable();
     let mut tested_sorted: Vec<&str> = tested.clone();
@@ -752,13 +778,13 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
     tested_sorted.dedup();
     assert_eq!(
         tested_sorted, catalog_ids,
-        "tested codec set must exactly match catalog::FORMATS (45/45)"
+        "tested codec set must exactly match catalog::FORMATS (48/48)"
     );
-    assert_eq!(tested_sorted.len(), 45);
+    assert_eq!(tested_sorted.len(), 48);
 }
 
 #[test]
-fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_45_codecs() {
+fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_48_codecs() {
     let tree = build_huffman_16_tree();
     let lengths = [0usize, 1, 2, 3, 4, 7, 8, 15, 16, 17, 32, 64, 256];
     let mut corpora: Vec<Vec<u8>> = Vec::new();
@@ -835,6 +861,9 @@ fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_45_cod
             check("ws-word-rle-00", src, limit, word_rle_00::decode(src, None, limit));
             check("ws-word-rle-flag", src, limit, word_rle_flag::decode(src, limit));
             check("ws-zero-rle16", src, limit, zero_rle16::decode(src, limit));
+            check("ws-lzss-u8-neg12-zero", src, limit, lzss_u8_neg12_zero::decode(src, limit));
+            check("ws-lz77-var8-msb", src, limit, lz77_var8_msb::decode(src, limit));
+            check("ws-lz-bit8-msb", src, limit, lz_bit8_msb::decode(src, limit));
         }
     }
 }

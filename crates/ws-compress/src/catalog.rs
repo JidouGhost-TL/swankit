@@ -46,6 +46,9 @@ pub const RLE2_DOUBLE_BYTE_ID: FormatId = FormatId::new("ws-rle2-double-byte");
 pub const RLE_WORD_7B_ID: FormatId = FormatId::new("ws-rle-word-7b");
 pub const WORD_RLE_FLAG_ID: FormatId = FormatId::new("ws-word-rle-flag");
 pub const LZS2_ID: FormatId = FormatId::new("ws-lzs2");
+pub const LZSS_U8_NEG12_ZERO_ID: FormatId = FormatId::new("ws-lzss-u8-neg12-zero");
+pub const LZ77_VAR8_MSB_ID: FormatId = FormatId::new("ws-lz77-var8-msb");
+pub const LZ_BIT8_MSB_ID: FormatId = FormatId::new("ws-lz-bit8-msb");
 
 /// Explicit decode-only LZS2 container; no automatic probe or encoder.
 pub const LZS2_FORMAT: FormatDescriptor = {
@@ -253,6 +256,21 @@ pub const FORMATS: &[FormatDescriptor] = &[
         Confidence::CorpusBacked,
     ),
     LZS2_FORMAT,
+    descriptor(
+        LZSS_U8_NEG12_ZERO_ID,
+        "ws-lzss-u8-neg12-zero",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        LZ77_VAR8_MSB_ID,
+        "ws-lz77-var8-msb",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        LZ_BIT8_MSB_ID,
+        "ws-lz-bit8-msb",
+        Confidence::CorpusBacked,
+    ),
 ];
 
 /// Decode-only external-length support, with separately scoped corpus evidence.
@@ -1274,6 +1292,78 @@ pub const EMBEDDED: &[EmbeddedFormatSupport] = &[
         capabilities: LZS2_FORMAT.capabilities,
         corpus_evidence: Some(CorpusEvidence {
             handler: "ws-compress-lzs2",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: LZSS_U8_NEG12_ZERO_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "lzss-u8-neg12-zero",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-lzss-u8-neg12-zero",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: LZ77_VAR8_MSB_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "lz77-var8-msb",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-lz77-var8-msb",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: LZ_BIT8_MSB_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "lz-bit8-msb",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-lz-bit8-msb",
             sample_floor: 1,
         }),
     },

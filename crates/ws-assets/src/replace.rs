@@ -63,22 +63,25 @@ pub fn fix_checksum(rom: &mut [u8]) -> Result<u16> {
     Ok(sum)
 }
 
-fn palette_from_swatch(image: &Image, old: &[u8]) -> Result<Vec<u8>> {
-    let rows = old.len() / 32;
-    if image.width != 128 || image.height as usize != rows * 8 {
+fn palette_from_swatch(image: &Image, old: &[u8], cols: usize) -> Result<Vec<u8>> {
+    let row_bytes = cols * 2;
+    let rows = old.len() / row_bytes;
+    let expected_w = (cols * 8) as u32;
+    if image.width != expected_w || image.height as usize != rows * 8 {
         return Err(malformed(format!(
-            "palette image must be 128x{} like the extracted swatch",
+            "palette image must be {expected_w}x{} like the extracted swatch",
             rows * 8
         )));
     }
     let mut out = Vec::with_capacity(old.len());
     for r in 0..rows {
-        for c in 0..16 {
-            let at = ((r * 8 + 4) * 128 + c * 8 + 4) * 4;
+        for c in 0..cols {
+            let at = ((r * 8 + 4) * expected_w as usize + c * 8 + 4) * 4;
             let px = &image.rgba[at..at + 3];
             let q = |v: u8| ((u16::from(v) + 8) / 17).min(15);
             let word = (q(px[0]) << 8) | (q(px[1]) << 4) | q(px[2]);
-            let old_word = u16::from_le_bytes([old[(r * 16 + c) * 2], old[(r * 16 + c) * 2 + 1]]);
+            let old_word =
+                u16::from_le_bytes([old[(r * cols + c) * 2], old[(r * cols + c) * 2 + 1]]);
             out.extend_from_slice(&((old_word & 0xf000) | word).to_le_bytes());
         }
     }
@@ -112,15 +115,17 @@ fn payloads(
             (edits.payloads, edits.approximated)
         }
         (ReplaceInput::Image(img), Kind::Palette) => {
-            if asset.format.palette_format.as_deref().unwrap_or("rgb444") != "rgb444" {
+            let pf = asset.format.palette_format.as_deref().unwrap_or("rgb444");
+            if pf != "rgb444" && pf != "rgb444-4color" {
                 return Err(malformed(format!(
-                    "{}: only rgb444 palettes take an image",
+                    "{}: only rgb444 and rgb444-4color palettes take an image",
                     r.id
                 )));
             }
             let old = decode_asset(map, charmaps, rom, &r.id)?.decoded;
+            let cols = if pf == "rgb444-4color" { 4 } else { 16 };
             (
-                BTreeMap::from([(r.id.clone(), palette_from_swatch(img, &old)?)]),
+                BTreeMap::from([(r.id.clone(), palette_from_swatch(img, &old, cols)?)]),
                 0,
             )
         }

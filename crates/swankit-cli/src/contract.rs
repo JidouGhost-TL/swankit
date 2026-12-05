@@ -381,6 +381,27 @@ static FORMATS: &[FormatCapability] = &[
         tier: 2,
         notes: "LZS2 16-byte framed MSB 12-bit distance LZSS container decoder",
     },
+    FormatCapability {
+        id: "ws-lzss-u8-neg12-zero",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "LSB-first 8-bit flag LZSS with negated 12-bit distance and 0x0000 EOF token",
+    },
+    FormatCapability {
+        id: "ws-lz77-var8-msb",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "Variable bit-split 8-bit token LZ77 with MSB-first flag groups and 16-bit header",
+    },
+    FormatCapability {
+        id: "ws-lz-bit8-msb",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "MSB-first bitstream 8-bit distance and 8-bit length LZ77 with 0-distance EOF",
+    },
     // Graphics (ws-gfx)
     FormatCapability {
         id: "ws-tile-2bpp",

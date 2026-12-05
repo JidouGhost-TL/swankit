@@ -5,10 +5,11 @@ use crate::{malformed, AssetMap};
 use formatkit_core::{bytes_at, Result};
 use ws_compress::{
     byte_lzss_ring8, counted_word_lz, dict16_rle, dpcm_4bit_nibble, dpcm_4bit_sm, dpcm_6bit,
-    flag16_distance11, huffman_static, lz44, lz_bits_16, lz_command16_lsb, lz_rle_7f, lz_rle_pat,
-    lz_tile_7b, lz_u8_zero, lz_word16_msb, lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct,
-    lzss_12, lzss_12_4_msb, lzss_12_ext, lzss_bandai_g, lzss_be_units, lzss_msb_distance12,
-    lzss_token_be, lzss_u16_zero, mask16_fill, nibble_lzss_ring8, okumura, planar_rle,
+    flag16_distance11, huffman_static, lz44, lz77_var8_msb, lz_bit8_msb, lz_bits_16,
+    lz_command16_lsb, lz_rle_7f, lz_rle_pat, lz_tile_7b, lz_u8_zero, lz_word16_msb,
+    lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext,
+    lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_token_be, lzss_u16_zero,
+    lzss_u8_neg12_zero, mask16_fill, nibble_lzss_ring8, okumura, planar_rle,
     rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b, strided_rle,
     tile_xor_pack, tilemap_2bit, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16,
     BitOrder, MAX_DECODED,
@@ -595,6 +596,9 @@ pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -
                 rle_word_7b::decode(window, MAX_ASSET_BYTES)?
             }
             Codec::WordRleFlag => word_rle_flag::decode(window, MAX_DECODED)?,
+            Codec::LzssU8Neg12Zero => lzss_u8_neg12_zero::decode(window, MAX_DECODED)?,
+            Codec::Lz77Var8Msb => lz77_var8_msb::decode(window, MAX_DECODED)?,
+            Codec::LzBit8Msb => lz_bit8_msb::decode(window, MAX_DECODED)?,
         };
         if let Some(n) = declared {
             if outcome.consumed != n {
@@ -1157,6 +1161,9 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
         }
         Codec::RleWord7b => rle_word_7b::encode(decoded),
         Codec::WordRleFlag => word_rle_flag::encode(decoded),
+        Codec::LzssU8Neg12Zero => lzss_u8_neg12_zero::encode(decoded),
+        Codec::Lz77Var8Msb => lz77_var8_msb::encode(decoded),
+        Codec::LzBit8Msb => lz_bit8_msb::encode(decoded),
     }
 }
 

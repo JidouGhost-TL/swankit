@@ -104,6 +104,12 @@ pub enum Codec {
     WordRleFlag,
     #[serde(rename = "lzs2")]
     Lzs2,
+    #[serde(rename = "lzss-u8-neg12-zero")]
+    LzssU8Neg12Zero,
+    #[serde(rename = "lz77-var8-msb")]
+    Lz77Var8Msb,
+    #[serde(rename = "lz-bit8-msb")]
+    LzBit8Msb,
     #[serde(skip_deserializing)]
     LzssBeUnits(TokenParameters),
 }
@@ -694,6 +700,27 @@ impl CodecDefinition {
                     return Err(bad("lzs2 has no history input"));
                 }
                 compress::lzs2::decode(source, self.max_output)
+            }
+            Codec::LzssU8Neg12Zero => {
+                compress::lzss_u8_neg12_zero::decode_with_history(
+                    source,
+                    &self.history,
+                    self.max_output,
+                )
+            }
+            Codec::Lz77Var8Msb => {
+                compress::lz77_var8_msb::decode_with_history(
+                    source,
+                    &self.history,
+                    self.max_output,
+                )
+            }
+            Codec::LzBit8Msb => {
+                compress::lz_bit8_msb::decode_with_history(
+                    source,
+                    &self.history,
+                    self.max_output,
+                )
             }
         }
     }
