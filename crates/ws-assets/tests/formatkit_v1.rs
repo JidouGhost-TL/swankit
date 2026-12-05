@@ -2854,3 +2854,386 @@ fn formatkit_v1_dict_codecs_decode_from_rom_dict_offset_and_length() {
         ws_assets::decode_asset(&map, &Charmaps::default(), &rom, "tiledict_rom").unwrap();
     assert_eq!(dec_tile.decoded, tile_raw);
 }
+
+#[test]
+fn formatkit_v1_header_bytes_across_tiles_tilemap_palettes_verify_and_replace() {
+    let mut rom = vec![0u8; ws_rom::MIN_ROM_SIZE];
+
+    // 1) ws.palette.rgb444 with header_bytes = 2 (header has 0xF000 high-nibble bits!) + 2 sub-palettes (64 B)
+    let pal2_off = 0x100usize;
+    let mut pal2_raw = vec![0xFFu8, 0xFF];
+    for sub in 0..2u16 {
+        for c in 0..16u16 {
+            let word = ((sub * 4 + (c & 3)) << 8) | ((c & 7) << 4) | (c & 0xF);
+            pal2_raw.extend_from_slice(&(word & 0x0FFF).to_le_bytes());
+        }
+    }
+    rom[pal2_off..pal2_off + pal2_raw.len()].copy_from_slice(&pal2_raw);
+
+    // 2) ws.palette.rgb444 with header_bytes = 6 (header has 0xF000 high-nibble bits!) + 1 sub-palette (32 B)
+    let pal6_off = 0x200usize;
+    let mut pal6_raw = vec![0xFEu8, 0xFF, 0xAB, 0xCD, 0xEF, 0xF0];
+    for c in 0..16u16 {
+        let word = (c << 8) | (c << 4) | c;
+        pal6_raw.extend_from_slice(&(word & 0x0FFF).to_le_bytes());
+    }
+    rom[pal6_off..pal6_off + pal6_raw.len()].copy_from_slice(&pal6_raw);
+
+    // 3) ws.palette.mono-lut with header_bytes = 2 (header has nibbles > 7!) + 2 sub-palettes (4 B)
+    let mono_off = 0x300usize;
+    let mono_raw = vec![0xFFu8, 0x88, 0x76, 0x54, 0x32, 0x10];
+    rom[mono_off..mono_off + mono_raw.len()].copy_from_slice(&mono_raw);
+
+    // 4) ws.tiles.2bpp-planar with header_bytes = 4 + 2 tiles (32 B)
+    let t2_off = 0x400usize;
+    let mut t2_raw = vec![0x11u8, 0x22, 0x33, 0x44];
+    t2_raw.extend((0..32u8).map(|i| i.wrapping_mul(3)));
+    rom[t2_off..t2_off + t2_raw.len()].copy_from_slice(&t2_raw);
+
+    // 5) ws.tiles.4bpp-planar with header_bytes = 2 + 2 tiles (64 B)
+    let t4_off = 0x500usize;
+    let mut t4_raw = vec![0xDEu8, 0xAD];
+    t4_raw.extend((0..64u8).map(|i| i.wrapping_mul(7)));
+    rom[t4_off..t4_off + t4_raw.len()].copy_from_slice(&t4_raw);
+
+    // 6) ws.tiles.4bpp-planar referencing pal_rgb444_hdr6 with palette_index = 0
+    let t4_ref6_off = 0x600usize;
+    let t4_ref6_raw: Vec<u8> = (0..32u8).map(|i| i.wrapping_mul(11)).collect();
+    rom[t4_ref6_off..t4_ref6_off + t4_ref6_raw.len()].copy_from_slice(&t4_ref6_raw);
+
+    // 7) ws.tilemap.ws-word with header_bytes = 4 + 2x2 map (8 B)
+    let tm_off = 0x700usize;
+    let mut tm_raw = vec![0xAAu8, 0xBB, 0xCC, 0xDD];
+    for cell in [0u16, 1, 1, 0] {
+        tm_raw.extend_from_slice(&cell.to_le_bytes());
+    }
+    rom[tm_off..tm_off + tm_raw.len()].copy_from_slice(&tm_raw);
+
+    ws_assets::fix_checksum(&mut rom).unwrap();
+
+    let make_doc = |ref6_pal_idx: u64| {
+        serde_json::json!({
+            "schema": FORMATKIT_SCHEMA,
+            "schema_version": 1,
+            "kit": "swankit",
+            "media": {
+                "kind": "flat-rom",
+                "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+                "total_bytes": rom.len()
+            },
+            "entries": [
+                {
+                    "id": "pal_rgb444_hdr2",
+                    "offset": pal2_off,
+                    "size": pal2_raw.len(),
+                    "sha256": sha256_hex(&pal2_raw),
+                    "status": "mapped",
+                    "format_id": "ws.palette.rgb444",
+                    "mapping": {
+                        "kind": "raw-image",
+                        "params": { "format": { "header_bytes": 2 } }
+                    },
+                    "verified": true
+                },
+                {
+                    "id": "pal_rgb444_hdr6",
+                    "offset": pal6_off,
+                    "size": pal6_raw.len(),
+                    "sha256": sha256_hex(&pal6_raw),
+                    "status": "mapped",
+                    "format_id": "ws.palette.rgb444",
+                    "mapping": {
+                        "kind": "raw-image",
+                        "params": { "format": { "header_bytes": 6 } }
+                    },
+                    "verified": true
+                },
+                {
+                    "id": "pal_mono_hdr2",
+                    "offset": mono_off,
+                    "size": mono_raw.len(),
+                    "sha256": sha256_hex(&mono_raw),
+                    "status": "mapped",
+                    "format_id": "ws.palette.mono-lut",
+                    "mapping": {
+                        "kind": "raw-image",
+                        "params": { "format": { "header_bytes": 2 } }
+                    },
+                    "verified": true
+                },
+                {
+                    "id": "tiles_2bpp_hdr4",
+                    "offset": t2_off,
+                    "size": t2_raw.len(),
+                    "sha256": sha256_hex(&t2_raw),
+                    "status": "mapped",
+                    "format_id": "ws.tiles.2bpp-planar",
+                    "mapping": {
+                        "kind": "raw-image",
+                        "params": { "format": { "header_bytes": 4, "width": 2, "palette_index": 1 } },
+                        "relations": { "palette": "pal_mono_hdr2" }
+                    },
+                    "verified": true
+                },
+                {
+                    "id": "tiles_4bpp_hdr2",
+                    "offset": t4_off,
+                    "size": t4_raw.len(),
+                    "sha256": sha256_hex(&t4_raw),
+                    "status": "mapped",
+                    "format_id": "ws.tiles.4bpp-planar",
+                    "mapping": {
+                        "kind": "raw-image",
+                        "params": { "format": { "header_bytes": 2, "width": 2, "palette_index": 1 } },
+                        "relations": { "palette": "pal_rgb444_hdr2" }
+                    },
+                    "verified": true
+                },
+                {
+                    "id": "tiles_4bpp_ref6",
+                    "offset": t4_ref6_off,
+                    "size": t4_ref6_raw.len(),
+                    "sha256": sha256_hex(&t4_ref6_raw),
+                    "status": "mapped",
+                    "format_id": "ws.tiles.4bpp-planar",
+                    "mapping": {
+                        "kind": "raw-image",
+                        "params": { "format": { "width": 1, "palette_index": ref6_pal_idx } },
+                        "relations": { "palette": "pal_rgb444_hdr6" }
+                    },
+                    "verified": true
+                },
+                {
+                    "id": "tilemap_hdr4",
+                    "offset": tm_off,
+                    "size": tm_raw.len(),
+                    "sha256": sha256_hex(&tm_raw),
+                    "status": "mapped",
+                    "format_id": "ws.tilemap.ws-word",
+                    "mapping": {
+                        "kind": "raw-image",
+                        "params": { "format": { "header_bytes": 4, "width": 2, "height": 2 } },
+                        "relations": { "tiles": "tiles_4bpp_hdr2", "palette": "pal_rgb444_hdr2" }
+                    },
+                    "verified": true
+                }
+            ]
+        })
+    };
+
+    // Valid map: P0-B (n_sub), P0-C (hi_nibble), P0-D (mono-lut <= 7), and rendering all pass!
+    let fk_bytes = serde_json::to_vec(&make_doc(0)).unwrap();
+    let loaded = LoadedAssetMap::from_json(&fk_bytes).unwrap();
+    let cm = Charmaps::default();
+    let report = loaded.verify(&cm, &rom).unwrap();
+    assert!(report.ok(), "verify errors: {:?}", report.errors);
+
+    // Out-of-bounds palette_index (1 >= n_sub=1) on pal_rgb444_hdr6 is caught by P0-B!
+    let bad_bytes = serde_json::to_vec(&make_doc(1)).unwrap();
+    let bad_loaded = LoadedAssetMap::from_json(&bad_bytes).unwrap();
+    let bad_report = bad_loaded.verify(&cm, &rom).unwrap();
+    assert!(!bad_report.ok());
+    assert!(bad_report.errors.iter().any(|e| {
+        e.id == "tiles_4bpp_ref6"
+            && e.message.contains("palette_index 1 out of bounds")
+            && e.message.contains("1 sub-palette(s)")
+    }));
+
+    // Replace round-trip on tiles_4bpp_hdr2 preserves header_bytes [0xDE, 0xAD] verbatim.
+    let map = loaded.to_asset_map().unwrap();
+    let new_tiles = vec![0x55u8; 64];
+    let outcome = ws_assets::replace(
+        &map,
+        &cm,
+        &rom,
+        &ws_assets::Replacement {
+            id: "tiles_4bpp_hdr2".into(),
+            input: ws_assets::ReplaceInput::Bytes(new_tiles.clone()),
+        },
+    )
+    .unwrap();
+    assert_eq!(&outcome.rom[t4_off..t4_off + 2], &[0xDE, 0xAD]);
+    assert_eq!(&outcome.rom[t4_off + 2..t4_off + 66], &new_tiles[..]);
+    let post_report = ws_assets::verify(&outcome.map, &cm, &outcome.rom).unwrap();
+    assert!(post_report.ok(), "post-replace errors: {:?}", post_report.errors);
+
+    // Replace round-trip on pal_rgb444_hdr2 preserves header_bytes [0xFF, 0xFF] verbatim.
+    let mut new_pal = vec![0u8; 64];
+    for (i, chunk) in new_pal.chunks_exact_mut(2).enumerate() {
+        let word = ((i as u16) & 0x0FFF).to_le_bytes();
+        chunk.copy_from_slice(&word);
+    }
+    let pal_outcome = ws_assets::replace(
+        &outcome.map,
+        &cm,
+        &outcome.rom,
+        &ws_assets::Replacement {
+            id: "pal_rgb444_hdr2".into(),
+            input: ws_assets::ReplaceInput::Bytes(new_pal.clone()),
+        },
+    )
+    .unwrap();
+    assert_eq!(&pal_outcome.rom[pal2_off..pal2_off + 2], &[0xFF, 0xFF]);
+    assert_eq!(&pal_outcome.rom[pal2_off + 2..pal2_off + 66], &new_pal[..]);
+    let post_pal_report = ws_assets::verify(&pal_outcome.map, &cm, &pal_outcome.rom).unwrap();
+    assert!(
+        post_pal_report.ok(),
+        "post-palette-replace errors: {:?}",
+        post_pal_report.errors
+    );
+}
+
+#[test]
+fn formatkit_v1_typed_headers_u16_tile_count_word_count_byte_length_and_u8_wh() {
+    let mut rom = vec![0u8; ws_rom::MIN_ROM_SIZE];
+
+    // 1) Tiles with u16-tile-count (2 tiles = 32 B) + header_bytes: 2 + trailer_bytes: 2, compressed
+    let mut framed_tiles = vec![0x99u8, 0x88]; // header_bytes
+    framed_tiles.extend_from_slice(&2u16.to_le_bytes()); // u16-tile-count = 2
+    framed_tiles.extend((0..32u8).map(|i| i.wrapping_mul(5))); // 2 x 2bpp tiles
+    framed_tiles.extend_from_slice(&[0x34, 0x12]); // trailer_bytes
+    let tiles_enc = ws_compress::lz_rle_7f::encode(&framed_tiles).unwrap();
+    let tiles_off = 0x100usize;
+    rom[tiles_off..tiles_off + tiles_enc.len()].copy_from_slice(&tiles_enc);
+
+    // 2) Palette with u16-word-count (16 words = 32 B)
+    let pal_off = 0x300usize;
+    let mut pal_raw = Vec::new();
+    pal_raw.extend_from_slice(&16u16.to_le_bytes());
+    for c in 0..16u16 {
+        pal_raw.extend_from_slice(&((c << 4) | c).to_le_bytes());
+    }
+    rom[pal_off..pal_off + pal_raw.len()].copy_from_slice(&pal_raw);
+
+    // 3) Tiles with u16-byte-length (16 B = 1 2bpp tile)
+    let bl_off = 0x400usize;
+    let mut bl_raw = Vec::new();
+    bl_raw.extend_from_slice(&16u16.to_le_bytes());
+    bl_raw.extend_from_slice(&[0x33u8; 16]);
+    rom[bl_off..bl_off + bl_raw.len()].copy_from_slice(&bl_raw);
+
+    // 4) Tilemap with u8-width-height (2x2 word cells = 8 B)
+    let tm_off = 0x500usize;
+    let mut tm_raw = vec![2u8, 2];
+    for cell in [0u16, 1, 0, 1] {
+        tm_raw.extend_from_slice(&cell.to_le_bytes());
+    }
+    rom[tm_off..tm_off + tm_raw.len()].copy_from_slice(&tm_raw);
+
+    // Reserve free space for growing tiles_counted
+    let free_off = 0x800usize;
+    let free_len = 0x400usize;
+    rom[free_off..free_off + free_len].fill(0xFF);
+    ws_assets::fix_checksum(&mut rom).unwrap();
+
+    let doc = serde_json::json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": 1,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "free_space": [{ "offset": free_off, "size": free_len }],
+        "entries": [
+            {
+                "id": "tiles_counted",
+                "offset": tiles_off,
+                "size": tiles_enc.len(),
+                "reserved_capacity": 0x100,
+                "sha256": sha256_hex(&tiles_enc),
+                "status": "mapped",
+                "format_id": "ws.codec.lz-rle-7f",
+                "mapping": {
+                    "kind": "compressed",
+                    "params": {
+                        "format": {
+                            "bpp": 2,
+                            "layout": "planar",
+                            "width": 2,
+                            "header": "u16-tile-count",
+                            "header_bytes": 2,
+                            "trailer_bytes": 2
+                        }
+                    },
+                    "inner_format": "tiles"
+                },
+                "verified": true
+            },
+            {
+                "id": "pal_words",
+                "offset": pal_off,
+                "size": pal_raw.len(),
+                "sha256": sha256_hex(&pal_raw),
+                "status": "mapped",
+                "format_id": "ws.palette.rgb444",
+                "mapping": {
+                    "kind": "raw-image",
+                    "params": { "format": { "header": "u16-word-count" } }
+                },
+                "verified": true
+            },
+            {
+                "id": "tiles_bytelen",
+                "offset": bl_off,
+                "size": bl_raw.len(),
+                "sha256": sha256_hex(&bl_raw),
+                "status": "mapped",
+                "format_id": "ws.tiles.2bpp-planar",
+                "mapping": {
+                    "kind": "raw-image",
+                    "params": { "format": { "header": "u16-byte-length", "width": 1 } }
+                },
+                "verified": true
+            },
+            {
+                "id": "tm_u8wh",
+                "offset": tm_off,
+                "size": tm_raw.len(),
+                "sha256": sha256_hex(&tm_raw),
+                "status": "mapped",
+                "format_id": "ws.tilemap.ws-word",
+                "mapping": {
+                    "kind": "raw-image",
+                    "params": { "format": { "header": "u8-width-height", "width": 2, "height": 2 } },
+                    "relations": { "tiles": "tiles_counted", "palette": "pal_words" }
+                },
+                "verified": true
+            }
+        ]
+    });
+
+    let fk_bytes = serde_json::to_vec(&doc).unwrap();
+    let loaded = LoadedAssetMap::from_json(&fk_bytes).unwrap();
+    let cm = Charmaps::default();
+    let report = loaded.verify(&cm, &rom).unwrap();
+    assert!(report.ok(), "verify errors: {:?}", report.errors);
+
+    // Replace tiles_counted with 3 tiles (48 B): header_bytes [0x99, 0x88], u16-tile-count -> 3, trailer [0x34, 0x12]!
+    let map = loaded.to_asset_map().unwrap();
+    let three_tiles: Vec<u8> = (0..48u8).map(|i| i.wrapping_mul(3)).collect();
+    let outcome = ws_assets::replace(
+        &map,
+        &cm,
+        &rom,
+        &ws_assets::Replacement {
+            id: "tiles_counted".into(),
+            input: ws_assets::ReplaceInput::Bytes(three_tiles.clone()),
+        },
+    )
+    .unwrap();
+    let post_report = ws_assets::verify(&outcome.map, &cm, &outcome.rom).unwrap();
+    assert!(post_report.ok(), "post-replace errors: {:?}", post_report.errors);
+
+    let updated = outcome.map.asset("tiles_counted").unwrap();
+    let raw_dec = ws_compress::lz_rle_7f::decode(
+        &outcome.rom[updated.offset.0 as usize..updated.offset.0 as usize + updated.length.unwrap().0 as usize],
+        1024,
+    )
+    .unwrap();
+    assert_eq!(&raw_dec.bytes[..2], &[0x99, 0x88]);
+    assert_eq!(&raw_dec.bytes[2..4], &3u16.to_le_bytes());
+    assert_eq!(&raw_dec.bytes[4..52], &three_tiles[..]);
+    assert_eq!(&raw_dec.bytes[52..54], &[0x34, 0x12]);
+}

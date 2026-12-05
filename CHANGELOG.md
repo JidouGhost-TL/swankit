@@ -2,6 +2,14 @@
 
 All notable changes to `swankit` are documented in this file.
 
+## [0.2.3] - 2026-12-05
+
+### Added
+- **Asset Format (`ws-assets`)**: Added optional `format.header_bytes` (symmetric twin of `format.trailer_bytes`) to strip fixed-size leading header prefixes from decoded streams before typed `format.header`, tile/tilemap/palette validation (including palette `hi_nibble`, `mono-lut` nibble bounds, and `palette_index` sub-palette counts), and rendering, while preserving and re-prepending the original leading bytes verbatim on replacement (or zero-padding in standalone `encode_payload`).
+- **Typed Inline Length Headers (`ws-assets`)**: Expanded `format.header` to support `u16-tile-count`, `u16-word-count`, `u16-byte-length`, and `u8-width-height` alongside `u16-count` and `u16-width-height`, automatically rewriting count headers when payload sizes change on replacement.
+- **Formatkit Asset Maps (`ws-assets`)**: Merged inferred `format_id` fields (`bpp`, `layout`, `palette_format`, `sample_format`, `text_format`, non-default `entry`) when `mapping.params.format` specifies partial overrides such as `header_bytes` or `trailer_bytes`, and accepted top-level `header_bytes`/`trailer_bytes` fallbacks in `mapping.params`.
+- Added unit and `formatkit.asset-map.v1` integration tests covering `header_bytes`, `trailer_bytes`, combined framing bounds checks, palette verification gates, and typed inline headers.
+
 ## [0.2.2] - 2026-12-05
 
 ### Added

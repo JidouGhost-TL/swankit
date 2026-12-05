@@ -1634,16 +1634,39 @@ fn entry_to_asset(
         parse_param::<Codec>(params, "codec", &entry.id)?.unwrap_or_else(|| infer_codec(entry));
     let codec_params =
         parse_param::<CodecParams>(params, "codec_params", &entry.id)?.unwrap_or_default();
-    let mut format =
-        parse_param::<Format>(params, "format", &entry.id)?.unwrap_or_else(|| infer_format(entry));
+    let inferred = infer_format(entry);
+    let mut format = match parse_param::<Format>(params, "format", &entry.id)? {
+        Some(mut f) => {
+            if f.bpp.is_none() {
+                f.bpp = inferred.bpp;
+            }
+            if f.layout.is_none() {
+                f.layout = inferred.layout;
+            }
+            if f.palette_format.is_none() {
+                f.palette_format = inferred.palette_format;
+            }
+            if f.sample_format.is_none() {
+                f.sample_format = inferred.sample_format;
+            }
+            if f.text_format.is_none() {
+                f.text_format = inferred.text_format;
+            }
+            if f.entry.is_none() && inferred.entry.as_deref().is_some_and(|e| e != "ws-word" && e != "ws-oam") {
+                f.entry = inferred.entry;
+            }
+            f
+        }
+        None => inferred,
+    };
     if format.palette_index.is_none() {
         format.palette_index = parse_param::<Num>(params, "palette_index", &entry.id)?;
     }
-    if format.sample_format.is_none() && entry.format_id.as_deref() == Some("ws.pcm.s8") {
-        format.sample_format = Some("s8".to_owned());
+    if format.header_bytes.is_none() {
+        format.header_bytes = parse_param::<Num>(params, "header_bytes", &entry.id)?;
     }
-    if format.text_format.is_none() && entry.format_id.as_deref() == Some("ws.text.script-sjis") {
-        format.text_format = Some("script-sjis".to_owned());
+    if format.trailer_bytes.is_none() {
+        format.trailer_bytes = parse_param::<Num>(params, "trailer_bytes", &entry.id)?;
     }
     if format.text_format.as_deref() == Some("script-sjis") {
         if format.line_break.is_none() {

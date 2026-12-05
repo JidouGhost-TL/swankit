@@ -537,17 +537,18 @@ fn okumura_params(asset: &Asset) -> Result<(usize, BitOrder, u8)> {
 /// Decode the stored bytes at `offset`. With no declared length the codec's
 /// terminator (or the text map's end control) defines the extent.
 pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -> Result<Stored> {
-    decode_asset_with_trailer(map, charmaps, rom, id).map(|(stored, _)| stored)
+    decode_asset_with_framing(map, charmaps, rom, id).map(|(stored, _, _)| stored)
 }
 
-/// Decode the stored bytes at `offset`, also returning any fixed-size trailer
-/// stripped via `format.trailer_bytes` so replacement can re-append it verbatim.
-pub(crate) fn decode_asset_with_trailer(
+/// Decode the stored bytes at `offset`, also returning any fixed-size leading
+/// header (`format.header_bytes`) and trailing footer (`format.trailer_bytes`)
+/// stripped from the decoded stream so replacement can re-attach them verbatim.
+pub(crate) fn decode_asset_with_framing(
     map: &AssetMap,
     charmaps: &Charmaps,
     rom: &[u8],
     id: &str,
-) -> Result<(Stored, Vec<u8>)> {
+) -> Result<(Stored, Vec<u8>, Vec<u8>)> {
     let asset = map.asset(id)?;
     let offset = asset.offset.usize()?;
     if offset >= rom.len() {
@@ -855,7 +856,7 @@ pub(crate) fn decode_asset_with_trailer(
     if decoded.len() > MAX_ASSET_BYTES {
         return Err(malformed(format!("{id}: decoded asset too large")));
     }
-    let (decoded, trailer) = strip_trailer(asset, decoded)?;
+    let (header_prefix, decoded, trailer) = strip_framing(asset, decoded)?;
     let decoded = strip_header(asset, decoded)?;
     allocation_capacity(asset, offset, length, rom.len())?;
     Ok((
@@ -864,6 +865,7 @@ pub(crate) fn decode_asset_with_trailer(
             length,
             decoded,
         },
+        header_prefix,
         trailer,
     ))
 }
@@ -988,13 +990,15 @@ fn u16_at(bytes: &[u8], at: usize) -> usize {
     usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]))
 }
 
-/// Bytes per payload unit counted by a header: one tile, or one map cell.
+/// Bytes per payload unit counted by a typed inline header.
 fn header_unit(asset: &Asset) -> Result<usize> {
     match asset.format.header.as_deref() {
-        Some("u16-count") if asset.kind == Kind::Tiles => {
+        Some("u16-count" | "u16-tile-count") if asset.kind == Kind::Tiles => {
             Ok(crate::gfx::tile_format(asset)?.bytes_per_tile())
         }
-        Some("u16-width-height") if asset.kind == Kind::Tilemap => {
+        Some("u16-word-count") => Ok(2),
+        Some("u16-byte-length") => Ok(1),
+        Some("u16-width-height" | "u8-width-height") if asset.kind == Kind::Tilemap => {
             Ok(if asset.format.entry.as_deref() == Some("byte") {
                 1
             } else {
@@ -1010,24 +1014,89 @@ fn header_unit(asset: &Asset) -> Result<usize> {
     }
 }
 
-/// Strip a fixed-size trailing footer declared via `format.trailer_bytes`.
-fn strip_trailer(asset: &Asset, mut bytes: Vec<u8>) -> Result<(Vec<u8>, Vec<u8>)> {
-    let Some(trailer) = asset.format.trailer_bytes else {
-        return Ok((bytes, Vec::new()));
+/// Strip fixed-size leading header (`format.header_bytes`) and trailing footer
+/// (`format.trailer_bytes`) from the decoded stream.
+fn strip_framing(asset: &Asset, mut bytes: Vec<u8>) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+    let head_len = match asset.format.header_bytes {
+        Some(n) => n.usize()?,
+        None => 0,
     };
-    let n = trailer.usize()?;
+    let tail_len = match asset.format.trailer_bytes {
+        Some(n) => n.usize()?,
+        None => 0,
+    };
+    if head_len == 0 && tail_len == 0 {
+        return Ok((Vec::new(), bytes, Vec::new()));
+    }
+    let total_framing = head_len.checked_add(tail_len).ok_or_else(|| {
+        malformed(format!(
+            "{}: header_bytes ({head_len}) + trailer_bytes ({tail_len}) overflow",
+            asset.id
+        ))
+    })?;
+    if bytes.len() < total_framing {
+        if head_len > 0 && tail_len > 0 {
+            return Err(malformed(format!(
+                "{}: payload ({} bytes) shorter than header_bytes ({head_len}) + trailer_bytes ({tail_len})",
+                asset.id,
+                bytes.len()
+            )));
+        } else if head_len > 0 {
+            return Err(malformed(format!(
+                "{}: payload ({} bytes) shorter than header_bytes ({head_len})",
+                asset.id,
+                bytes.len()
+            )));
+        } else {
+            return Err(malformed(format!(
+                "{}: payload ({} bytes) shorter than trailer_bytes ({tail_len})",
+                asset.id,
+                bytes.len()
+            )));
+        }
+    }
+    let tail = if tail_len > 0 {
+        bytes.split_off(bytes.len() - tail_len)
+    } else {
+        Vec::new()
+    };
+    let head = if head_len > 0 {
+        let payload = bytes.split_off(head_len);
+        std::mem::replace(&mut bytes, payload)
+    } else {
+        Vec::new()
+    };
+    Ok((head, bytes, tail))
+}
+
+/// Prepend a fixed-size leading header declared via `format.header_bytes`.
+fn prepend_header_bytes(
+    asset: &Asset,
+    body: Vec<u8>,
+    header_bytes: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let Some(declared) = asset.format.header_bytes else {
+        return Ok(body);
+    };
+    let n = declared.usize()?;
     if n == 0 {
-        return Ok((bytes, Vec::new()));
+        return Ok(body);
     }
-    if bytes.len() < n {
-        return Err(malformed(format!(
-            "{}: payload ({} bytes) shorter than trailer_bytes ({n})",
-            asset.id,
-            bytes.len()
-        )));
+    let mut out = Vec::with_capacity(n + body.len());
+    if let Some(h) = header_bytes {
+        if h.len() != n {
+            return Err(malformed(format!(
+                "{}: header prefix length {} does not match header_bytes ({n})",
+                asset.id,
+                h.len()
+            )));
+        }
+        out.extend_from_slice(h);
+    } else {
+        out.resize(n, 0);
     }
-    let tail = bytes.split_off(bytes.len() - n);
-    Ok((bytes, tail))
+    out.extend_from_slice(&body);
+    Ok(out)
 }
 
 /// Append a fixed-size trailing footer declared via `format.trailer_bytes`.
@@ -1061,7 +1130,31 @@ fn strip_header(asset: &Asset, mut bytes: Vec<u8>) -> Result<Vec<u8>> {
         return Ok(bytes);
     };
     let (size, counted) = match kind {
-        "u16-count" if bytes.len() >= 2 => (2, u16_at(&bytes, 0)),
+        "u16-count" | "u16-tile-count" | "u16-word-count" | "u16-byte-length"
+            if bytes.len() >= 2 =>
+        {
+            (2, u16_at(&bytes, 0))
+        }
+        "u8-width-height" if bytes.len() >= 2 => {
+            let (w, h) = (usize::from(bytes[0]), usize::from(bytes[1]));
+            let f = &asset.format;
+            let declared = |n: Option<Num>| n.map(|n| n.usize()).transpose();
+            if declared(f.width)?.is_some_and(|d| d != w)
+                || declared(f.height)?.is_some_and(|d| d != h)
+            {
+                return Err(malformed(format!(
+                    "{}: header says {w}x{h}, the map declares {:?}x{:?}",
+                    asset.id, f.width, f.height
+                )));
+            }
+            let total = w.checked_mul(h).ok_or_else(|| {
+                malformed(format!(
+                    "{}: header dimensions {w}x{h} overflow",
+                    asset.id
+                ))
+            })?;
+            (2, total)
+        }
         "u16-width-height" if bytes.len() >= 4 => {
             let (w, h) = (u16_at(&bytes, 0), u16_at(&bytes, 2));
             let f = &asset.format;
@@ -1111,7 +1204,7 @@ fn add_header(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
     let unit = header_unit(asset)?;
     let header: Vec<u8> = match asset.format.header.as_deref() {
         None => return Ok(decoded.to_vec()),
-        Some("u16-count") => {
+        Some("u16-count" | "u16-tile-count") => {
             if !decoded.len().is_multiple_of(unit) {
                 return Err(malformed(format!(
                     "{}: not a whole number of tiles",
@@ -1121,6 +1214,50 @@ fn add_header(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
             let count = u16::try_from(decoded.len() / unit)
                 .map_err(|_| malformed(format!("{}: tile count exceeds 16 bits", asset.id)))?;
             count.to_le_bytes().to_vec()
+        }
+        Some("u16-word-count") => {
+            if !decoded.len().is_multiple_of(unit) {
+                return Err(malformed(format!(
+                    "{}: not a whole number of 16-bit words",
+                    asset.id
+                )));
+            }
+            let count = u16::try_from(decoded.len() / unit)
+                .map_err(|_| malformed(format!("{}: word count exceeds 16 bits", asset.id)))?;
+            count.to_le_bytes().to_vec()
+        }
+        Some("u16-byte-length") => {
+            let count = u16::try_from(decoded.len())
+                .map_err(|_| malformed(format!("{}: byte length exceeds 16 bits", asset.id)))?;
+            count.to_le_bytes().to_vec()
+        }
+        Some("u8-width-height") => {
+            let f = &asset.format;
+            let w = f
+                .width
+                .ok_or_else(|| malformed(format!("{}: tilemap width", asset.id)))?
+                .usize()?;
+            let h = f
+                .height
+                .ok_or_else(|| malformed(format!("{}: tilemap height", asset.id)))?
+                .usize()?;
+            let dim =
+                |n: usize| u8::try_from(n).map_err(|_| malformed("map dimension exceeds 8 bits"));
+            let w8 = dim(w)?;
+            let h8 = dim(h)?;
+            let expected = w
+                .checked_mul(h)
+                .and_then(|n| n.checked_mul(unit))
+                .ok_or_else(|| {
+                    malformed(format!("{}: map dimensions {w}x{h} overflow", asset.id))
+                })?;
+            if decoded.len() != expected {
+                return Err(malformed(format!(
+                    "{}: a {w}x{h} map needs {expected} payload bytes",
+                    asset.id
+                )));
+            }
+            vec![w8, h8]
         }
         Some(_) => {
             let f = &asset.format;
@@ -1261,20 +1398,24 @@ fn audio_rate_code(asset: &Asset) -> Result<u8> {
     }
 }
 
-/// Encode a decoded payload (with its size header and optional trailer, when
-/// declared) with the asset's codec.
+/// Encode a decoded payload (with its optional leading `header_bytes`, typed
+/// size header, and trailing `trailer_bytes`, when declared) with the asset's
+/// codec.
 pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
-    encode_payload_with_trailer(asset, decoded, None)
+    encode_payload_with_framing(asset, decoded, None, None)
 }
 
-/// Encode a decoded payload, re-appending explicit trailer bytes when
+/// Encode a decoded payload, re-prepending explicit leading header bytes when
+/// `format.header_bytes` is set and re-appending explicit trailer bytes when
 /// `format.trailer_bytes` is set.
-pub(crate) fn encode_payload_with_trailer(
+pub(crate) fn encode_payload_with_framing(
     asset: &Asset,
     decoded: &[u8],
+    header_prefix: Option<&[u8]>,
     trailer: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
-    let mut framed = add_header(asset, decoded)?;
+    let framed = add_header(asset, decoded)?;
+    let mut framed = prepend_header_bytes(asset, framed, header_prefix)?;
     add_trailer(asset, &mut framed, trailer)?;
     let decoded = framed.as_slice();
     match asset.codec {
@@ -1667,8 +1808,9 @@ mod tests {
         let charmaps = Charmaps::default();
 
         // Decode strips the 2-byte trailer and captures it for replacement.
-        let (stored, trailer) =
-            decode_asset_with_trailer(&map, &charmaps, &rom, "tiles_with_trailer").unwrap();
+        let (stored, header_prefix, trailer) =
+            decode_asset_with_framing(&map, &charmaps, &rom, "tiles_with_trailer").unwrap();
+        assert!(header_prefix.is_empty());
         assert_eq!(stored.decoded.len(), 32);
         assert_eq!(stored.decoded, tiles_plus_trailer[..32]);
         assert_eq!(trailer, vec![0x34, 0x12]);
@@ -1680,7 +1822,8 @@ mod tests {
         // Encoding with explicit trailer re-appends the original trailing bytes verbatim.
         let asset = map.asset("tiles_with_trailer").unwrap();
         let new_tiles = vec![0xaa; 32];
-        let reencoded = encode_payload_with_trailer(asset, &new_tiles, Some(&trailer)).unwrap();
+        let reencoded =
+            encode_payload_with_framing(asset, &new_tiles, None, Some(&trailer)).unwrap();
         let raw_dec = ws_compress::lz_word16_msb::decode(&reencoded, MAX_DECODED).unwrap();
         assert_eq!(raw_dec.bytes.len(), 34);
         assert_eq!(&raw_dec.bytes[..32], &new_tiles[..]);
@@ -1710,5 +1853,60 @@ mod tests {
         let short_cm = Charmaps::default();
         let err = decode_asset(&short_map, &short_cm, &short_rom, "too_short").unwrap_err();
         assert!(err.to_string().contains("shorter than trailer_bytes"));
+    }
+
+    #[test]
+    fn format_header_bytes_and_trailer_bytes_bounds_and_framing() {
+        let mut rom = vec![0u8; 64];
+        rom[..3].copy_from_slice(&[0x11, 0x22, 0x33]);
+        let sha = sha256_hex(&rom);
+        let cm = Charmaps::default();
+
+        // raw.len() < header_bytes
+        let short_head = serde_json::json!({
+            "schema": crate::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha },
+            "assets": [{
+                "id": "short_head",
+                "kind": "tiles",
+                "offset": 0,
+                "length": 1,
+                "codec": "raw",
+                "format": { "bpp": 2, "layout": "planar", "header_bytes": 2 }
+            }]
+        });
+        let map = AssetMap::from_json(short_head.to_string().as_bytes()).unwrap();
+        let err = decode_asset(&map, &cm, &rom, "short_head").unwrap_err();
+        assert!(
+            err.to_string().contains("shorter than header_bytes"),
+            "unexpected error: {err}"
+        );
+
+        // raw.len() (3) < header_bytes (2) + trailer_bytes (2)
+        let short_both = serde_json::json!({
+            "schema": crate::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha },
+            "assets": [{
+                "id": "short_both",
+                "kind": "tiles",
+                "offset": 0,
+                "length": 3,
+                "codec": "raw",
+                "format": { "bpp": 2, "layout": "planar", "header_bytes": 2, "trailer_bytes": 2 }
+            }]
+        });
+        let map_both = AssetMap::from_json(short_both.to_string().as_bytes()).unwrap();
+        let err_both = decode_asset(&map_both, &cm, &rom, "short_both").unwrap_err();
+        assert!(
+            err_both
+                .to_string()
+                .contains("shorter than header_bytes (2) + trailer_bytes (2)"),
+            "unexpected error: {err_both}"
+        );
+
+        // Standalone encode_payload zero-pads both header_bytes and trailer_bytes.
+        let asset = map_both.asset("short_both").unwrap();
+        let encoded = encode_payload(asset, &[0xAA, 0xBB]).unwrap();
+        assert_eq!(encoded, vec![0x00, 0x00, 0xAA, 0xBB, 0x00, 0x00]);
     }
 }

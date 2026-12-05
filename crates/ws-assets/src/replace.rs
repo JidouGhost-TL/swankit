@@ -3,7 +3,7 @@
 //! when every reference is known. Nothing is written outside the asset's own
 //! range, a declared free range or a declared reference.
 use crate::data::{
-    allocation_capacity, decode_asset, decode_asset_with_trailer, encode_payload_with_trailer,
+    allocation_capacity, decode_asset, decode_asset_with_framing, encode_payload_with_framing,
     validate_reservations,
 };
 use crate::gfx::{unrender_tilemap_with, unrender_tiles, Allocation};
@@ -236,7 +236,7 @@ pub fn replace_with(
     }
     for (id, payload) in &decoded {
         let asset = map.asset(id)?;
-        let (old, trailer) = decode_asset_with_trailer(map, charmaps, rom, id)?;
+        let (old, header_prefix, trailer) = decode_asset_with_framing(map, charmaps, rom, id)?;
         if old.offset + old.length > footer_start {
             return Err(malformed(format!(
                 "{id}: asset range overlaps the ROM footer"
@@ -246,9 +246,14 @@ pub fn replace_with(
             actions.push(format!("{id}: unchanged"));
             continue;
         }
-        let stored = encode_payload_with_trailer(
+        let stored = encode_payload_with_framing(
             asset,
             payload,
+            if header_prefix.is_empty() {
+                None
+            } else {
+                Some(&header_prefix)
+            },
             if trailer.is_empty() {
                 None
             } else {

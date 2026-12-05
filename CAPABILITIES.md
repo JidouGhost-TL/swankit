@@ -2,7 +2,7 @@
 
 Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 
-- **Tool:** `swankit` `0.2.2`
+- **Tool:** `swankit` `0.2.3`
 - **FormatKit:** `0.2.0`
 - **Save engines:** `swankit-save-def/1`, `swankit-save-def/2`
 - **Patch formats:** `ips`

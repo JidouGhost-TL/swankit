@@ -790,7 +790,10 @@ pub fn unrender_tiles(
     let sheet = tile_sheet(map, charmaps, rom, asset)?;
     let rows = sheet.tiles.len().div_ceil(sheet.columns);
     // A counted tile set may change size: any whole number of sheet rows.
-    let counted = asset.format.header.as_deref() == Some("u16-count");
+    let counted = matches!(
+        asset.format.header.as_deref(),
+        Some("u16-count" | "u16-tile-count" | "u16-word-count" | "u16-byte-length")
+    );
     let width_ok = image.width as usize == sheet.columns * 8;
     let rows_ok = if counted {
         image.height.is_multiple_of(8)

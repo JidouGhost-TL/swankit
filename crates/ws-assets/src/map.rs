@@ -700,12 +700,21 @@ pub struct Format {
     /// Font: pixels a glyph advances (default `tiles_wide` * 8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advance: Option<u32>,
-    /// Tiles / tilemap: a size header stored before the payload and part of
-    /// the asset: `u16-count` (little-endian tile count) or
-    /// `u16-width-height` (little-endian cells wide, cells high). Decoding
-    /// checks it; replacement rewrites it, so tiles may change count.
+    /// Tiles / tilemap / payload: an inline size header stored before the payload
+    /// and part of the asset: `u16-count` / `u16-tile-count` (little-endian tile
+    /// count), `u16-word-count` (little-endian 16-bit word count),
+    /// `u16-byte-length` (little-endian byte length), `u16-width-height`
+    /// (little-endian u16 cells wide, cells high), or `u8-width-height` (u8 cells
+    /// wide, cells high). Decoding checks and strips it; replacement rewrites it,
+    /// so counted payloads may change size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<String>,
+    /// Optional fixed-size header prefix (in bytes) stored before the decoded
+    /// payload (for example a 2-byte or 6-byte palette or tile header). Decoding
+    /// strips the leading bytes before typed `format.header` and payload length
+    /// validation; replacement preserves and re-prepends them verbatim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_bytes: Option<Num>,
     /// Optional fixed-size trailer (in bytes) appended after the decoded payload
     /// (for example a 2-byte trailing word after tile data). Decoding strips the
     /// trailing bytes before tile/tilemap length validation; replacement preserves
