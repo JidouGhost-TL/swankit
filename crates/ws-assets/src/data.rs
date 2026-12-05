@@ -11,9 +11,9 @@ use ws_compress::{
     lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16, lzss_token_be, lzss_u16_zero,
     lzss_u8_neg12_zero, map_pair24_rle, map_word16_rle, mask16_fill, nibble_eg1_rle,
     nibble_lzss_ring8, okumura, planar_rle, rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd,
-    rle_pcm_00, rle_word_7b, strided_rle, tile_2x2_bits, tile_xor_pack, tilemap_2bit,
-    tilemap_word_rle, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16, BitOrder,
-    MAX_DECODED,
+    rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle, tile_2x2_bits, tile_xor_pack, tiledict_rle,
+    tilemap_2bit, tilemap_word_rle, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16,
+    BitOrder, MAX_DECODED,
 };
 
 /// Upper bound on the decoded bytes of one asset.
@@ -209,6 +209,111 @@ fn huffman_static_params(asset: &Asset) -> Result<(Option<usize>, Option<usize>,
     Ok((tree_offset, tree_length, decoded_length))
 }
 
+fn dict_codec_params(
+    asset: &Asset,
+    codec_name: &str,
+    unit_bytes: usize,
+) -> Result<(Option<usize>, Option<usize>, Option<usize>)> {
+    let p = &asset.codec_params;
+    if p.dict.is_none() && p.dict_offset.is_none() {
+        return Err(malformed(format!(
+            "{}: {codec_name} needs codec_params.dict or codec_params.dict_offset",
+            asset.id
+        )));
+    }
+    if let Some(ref dict) = p.dict {
+        if dict.len() < unit_bytes {
+            return Err(malformed(format!(
+                "{}: {codec_name} dict length must be at least {unit_bytes}",
+                asset.id
+            )));
+        }
+    }
+    let dict_offset = match p.dict_offset {
+        Some(n) => Some(n.usize()?),
+        None => None,
+    };
+    let dict_length = match p.dict_length {
+        Some(n) => {
+            let len = n.usize()?;
+            if len < unit_bytes {
+                return Err(malformed(format!(
+                    "{}: {codec_name} dict_length must be at least {unit_bytes}",
+                    asset.id
+                )));
+            }
+            Some(len)
+        }
+        None => None,
+    };
+    let decoded_length = match p.decoded_length {
+        Some(n) => {
+            let sz = n.usize()?;
+            if !sz.is_multiple_of(unit_bytes) {
+                return Err(malformed(format!(
+                    "{}: {codec_name} decoded_length must be a multiple of {unit_bytes}",
+                    asset.id
+                )));
+            }
+            if sz > MAX_DECODED {
+                return Err(malformed(format!("{}: decoded asset too large", asset.id)));
+            }
+            Some(sz)
+        }
+        None => None,
+    };
+    Ok((dict_offset, dict_length, decoded_length))
+}
+
+fn resolve_dict_slice<'a>(
+    asset: &'a Asset,
+    rom: &'a [u8],
+    codec_name: &str,
+    unit_bytes: usize,
+    dict_offset: Option<usize>,
+    dict_length: Option<usize>,
+) -> Result<&'a [u8]> {
+    if let Some(ref dict) = asset.codec_params.dict {
+        return Ok(dict.as_slice());
+    }
+    let off = dict_offset.ok_or_else(|| {
+        malformed(format!(
+            "{}: {codec_name} requires dict or dict_offset",
+            asset.id
+        ))
+    })?;
+    if let Some(len) = dict_length {
+        let end = off.checked_add(len).ok_or_else(|| {
+            malformed(format!(
+                "{}: {codec_name} dict_offset out of ROM bounds",
+                asset.id
+            ))
+        })?;
+        rom.get(off..end).ok_or_else(|| {
+            malformed(format!(
+                "{}: {codec_name} dict_offset/dict_length out of ROM bounds",
+                asset.id
+            ))
+        })
+    } else {
+        if off
+            .checked_add(unit_bytes)
+            .is_none_or(|min_end| min_end > rom.len())
+        {
+            return Err(malformed(format!(
+                "{}: {codec_name} dict_offset out of ROM bounds",
+                asset.id
+            )));
+        }
+        rom.get(off..).ok_or_else(|| {
+            malformed(format!(
+                "{}: {codec_name} dict_offset out of ROM bounds",
+                asset.id
+            ))
+        })
+    }
+}
+
 fn word_rle_00_params(asset: &Asset) -> Result<Option<usize>> {
     match asset.codec_params.decoded_length {
         Some(n) => {
@@ -278,6 +383,9 @@ fn check_allowed_params(asset: &Asset, allowed: &[&str]) -> Result<()> {
         ("tree", p.tree.is_some()),
         ("tree_offset", p.tree_offset.is_some()),
         ("tree_length", p.tree_length.is_some()),
+        ("dict", p.dict.is_some()),
+        ("dict_offset", p.dict_offset.is_some()),
+        ("dict_length", p.dict_length.is_some()),
     ];
     for &(name, is_set) in present {
         if is_set && !allowed.contains(&name) {
@@ -327,6 +435,14 @@ pub(crate) fn validate_codec_params(asset: &Asset) -> Result<()> {
         Codec::HuffmanStatic => {
             check_allowed_params(asset, &["tree", "tree_offset", "tree_length", "decoded_length"])?;
             huffman_static_params(asset)?;
+        }
+        Codec::RowdictRle => {
+            check_allowed_params(asset, &["dict", "dict_offset", "dict_length", "decoded_length"])?;
+            dict_codec_params(asset, "ws-rowdict-rle", 4)?;
+        }
+        Codec::TiledictRle => {
+            check_allowed_params(asset, &["dict", "dict_offset", "dict_length", "decoded_length"])?;
+            dict_codec_params(asset, "ws-tiledict-rle", 32)?;
         }
         Codec::WordRle00 => {
             check_allowed_params(asset, &["decoded_length"])?;
@@ -607,6 +723,42 @@ pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -
             Codec::MapPair24Rle => map_pair24_rle::decode(window, MAX_DECODED)?,
             Codec::MapWord16Rle => map_word16_rle::decode(window, MAX_DECODED)?,
             Codec::TilemapWordRle => tilemap_word_rle::decode(window, MAX_DECODED)?,
+            Codec::RowdictRle => {
+                let (dict_offset, dict_length, decoded_length) =
+                    dict_codec_params(asset, "ws-rowdict-rle", 4)?;
+                if decoded_length.is_none() && declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-rowdict-rle asset needs a length or decoded_length"
+                    )));
+                }
+                let dict_slice = resolve_dict_slice(
+                    asset,
+                    rom,
+                    "ws-rowdict-rle",
+                    4,
+                    dict_offset,
+                    dict_length,
+                )?;
+                rowdict_rle::decode_with_dict(window, dict_slice, decoded_length, MAX_DECODED)?
+            }
+            Codec::TiledictRle => {
+                let (dict_offset, dict_length, decoded_length) =
+                    dict_codec_params(asset, "ws-tiledict-rle", 32)?;
+                if decoded_length.is_none() && declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-tiledict-rle asset needs a length or decoded_length"
+                    )));
+                }
+                let dict_slice = resolve_dict_slice(
+                    asset,
+                    rom,
+                    "ws-tiledict-rle",
+                    32,
+                    dict_offset,
+                    dict_length,
+                )?;
+                tiledict_rle::decode_with_dict(window, dict_slice, decoded_length, MAX_DECODED)?
+            }
             Codec::LzssRing16 => {
                 let decoded_length = lz44_params(asset)?;
                 if decoded_length.is_none() && declared.is_none() {
@@ -1188,6 +1340,42 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
         Codec::MapPair24Rle => map_pair24_rle::encode(decoded),
         Codec::MapWord16Rle => map_word16_rle::encode(decoded),
         Codec::TilemapWordRle => tilemap_word_rle::encode(decoded),
+        Codec::RowdictRle => {
+            let (_, _, decoded_length) = dict_codec_params(asset, "ws-rowdict-rle", 4)?;
+            if let Some(size) = decoded_length {
+                if decoded.len() != size {
+                    return Err(malformed(format!(
+                        "{}: ws-rowdict-rle payload must stay {size} bytes",
+                        asset.id
+                    )));
+                }
+            }
+            let dict = asset.codec_params.dict.as_deref().ok_or_else(|| {
+                malformed(format!(
+                    "{}: ws-rowdict-rle encode requires inline codec_params.dict",
+                    asset.id
+                ))
+            })?;
+            rowdict_rle::encode_with_dict(decoded, dict)
+        }
+        Codec::TiledictRle => {
+            let (_, _, decoded_length) = dict_codec_params(asset, "ws-tiledict-rle", 32)?;
+            if let Some(size) = decoded_length {
+                if decoded.len() != size {
+                    return Err(malformed(format!(
+                        "{}: ws-tiledict-rle payload must stay {size} bytes",
+                        asset.id
+                    )));
+                }
+            }
+            let dict = asset.codec_params.dict.as_deref().ok_or_else(|| {
+                malformed(format!(
+                    "{}: ws-tiledict-rle encode requires inline codec_params.dict",
+                    asset.id
+                ))
+            })?;
+            tiledict_rle::encode_with_dict(decoded, dict)
+        }
         Codec::LzssRing16 => {
             if let Some(size) = lz44_params(asset)? {
                 if decoded.len() != size {
@@ -1227,6 +1415,31 @@ mod tests {
             let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
             let err = decode_asset(&map, &Charmaps::default(), &rom, "huff").unwrap_err();
             assert!(matches!(err, formatkit_core::Error::Malformed(_)));
+        }
+    }
+
+    #[test]
+    fn dict_codecs_reject_overflowing_dict_offset() {
+        let rom = vec![0u8; 64];
+        let sha = sha256_hex(&rom);
+        for codec in ["ws-rowdict-rle", "ws-tiledict-rle"] {
+            for bad_offset in [u64::MAX, 0xFFFF_FFFFu64] {
+                let doc = serde_json::json!({
+                    "schema": crate::SCHEMA,
+                    "rom": { "size": rom.len(), "sha256": sha },
+                    "assets": [{
+                        "id": "d",
+                        "kind": "other",
+                        "offset": 0,
+                        "length": 4,
+                        "codec": codec,
+                        "codec_params": { "dict_offset": bad_offset }
+                    }]
+                });
+                let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+                let err = decode_asset(&map, &Charmaps::default(), &rom, "d").unwrap_err();
+                assert!(matches!(err, formatkit_core::Error::Malformed(_)));
+            }
         }
     }
 

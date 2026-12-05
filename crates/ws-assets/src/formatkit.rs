@@ -808,6 +808,8 @@ pub fn format_id_for(asset: &Asset) -> String {
         Codec::MapPair24Rle => "ws.codec.map-pair24-rle".into(),
         Codec::MapWord16Rle => "ws.codec.map-word16-rle".into(),
         Codec::TilemapWordRle => "ws.codec.tilemap-word-rle".into(),
+        Codec::RowdictRle => "ws.codec.rowdict-rle".into(),
+        Codec::TiledictRle => "ws.codec.tiledict-rle".into(),
     }
 }
 
@@ -1464,6 +1466,8 @@ fn infer_codec(entry: &FormatkitEntry) -> Codec {
         "ws.codec.map-pair24-rle" => Codec::MapPair24Rle,
         "ws.codec.map-word16-rle" => Codec::MapWord16Rle,
         "ws.codec.tilemap-word-rle" => Codec::TilemapWordRle,
+        "ws.codec.rowdict-rle" => Codec::RowdictRle,
+        "ws.codec.tiledict-rle" => Codec::TiledictRle,
         _ => Codec::Raw,
     }
 }

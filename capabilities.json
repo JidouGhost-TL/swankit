@@ -674,6 +674,30 @@
         "parse",
         "decode",
         "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-rowdict-rle",
+      "notes": "Banked 4-byte 4bpp tile-row dictionary RLE codec with repeat/increment runs and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-tiledict-rle",
+      "notes": "32-byte 4bpp tile dictionary RLE codec with repeat/increment/literal 14-bit index commands and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
         "edit"
       ],
       "category": "gfx",

@@ -1979,6 +1979,30 @@ fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
         (make_asset("mp24", "ws-map-pair24-rle", serde_json::json!({}), serde_json::json!({})), (0u16..256).flat_map(|i| ((i * 3) & 0x03ff).to_le_bytes()).collect()),
         (make_asset("mw16", "ws-map-word16-rle", serde_json::json!({}), serde_json::json!({})), (0u16..256).flat_map(|i| ((i / 4) & 0x03ff).to_le_bytes()).collect()),
         (make_asset("tmwrle", "ws-tilemap-word-rle", serde_json::json!({}), serde_json::json!({})), vec![0x63, 0xc0, 0x05, 0x00, 0x05, 0x00, 0x05, 0x00, 0x0a, 0x00, 0x0b, 0x00, 0x0c, 0x00, 0x0d, 0x00, 0x34, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00]),
+        (
+            make_asset(
+                "rowdict",
+                "ws-rowdict-rle",
+                serde_json::json!({}),
+                serde_json::json!({
+                    "dict": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+                    "decoded_length": 20
+                }),
+            ),
+            vec![1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        ),
+        (
+            make_asset(
+                "tiledict",
+                "ws-tiledict-rle",
+                serde_json::json!({}),
+                serde_json::json!({
+                    "dict": (0u8..128).collect::<Vec<u8>>(),
+                    "decoded_length": 128
+                }),
+            ),
+            (0u8..128).collect::<Vec<u8>>(),
+        ),
     ];
 
     for (asset_json, payload) in lossless_cases {
@@ -2716,4 +2740,103 @@ fn verify_enforces_p0_palette_and_free_space_gates() {
         "expected P0-F non-uniform free_space error, got: {:?}",
         p0f_dirty.errors
     );
+}
+
+#[test]
+fn formatkit_v1_dict_codecs_decode_from_rom_dict_offset_and_length() {
+    let mut rom = vec![0u8; 0x2000];
+    let dict_off = 0x1000usize;
+    let dict_len = 0x200usize;
+    for (i, b) in rom[dict_off..dict_off + dict_len].iter_mut().enumerate() {
+        *b = ((i * 13 + 7) & 0xff) as u8;
+    }
+
+    let row_raw = [
+        &rom[dict_off..dict_off + 4],
+        &rom[dict_off..dict_off + 4],
+        &rom[dict_off + 4..dict_off + 8],
+        &rom[dict_off + 8..dict_off + 12],
+    ]
+    .concat();
+    let row_enc =
+        ws_compress::rowdict_rle::encode_with_dict(&row_raw, &rom[dict_off..dict_off + dict_len])
+            .unwrap();
+    rom[0x100..0x100 + row_enc.len()].copy_from_slice(&row_enc);
+
+    let tile_raw = [
+        &rom[dict_off..dict_off + 32],
+        &rom[dict_off..dict_off + 32],
+        &rom[dict_off + 32..dict_off + 64],
+    ]
+    .concat();
+    let tile_enc = ws_compress::tiledict_rle::encode_with_dict(
+        &tile_raw,
+        &rom[dict_off..dict_off + dict_len],
+    )
+    .unwrap();
+    rom[0x200..0x200 + tile_enc.len()].copy_from_slice(&tile_enc);
+
+    let doc = serde_json::json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": 1,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "rowdict_rom",
+                "offset": 0x100,
+                "size": row_enc.len(),
+                "sha256": sha256_hex(&row_enc),
+                "status": "mapped",
+                "format_id": "ws.codec.rowdict-rle",
+                "mapping": {
+                    "kind": "compressed",
+                    "params": {
+                        "codec_params": {
+                            "dict_offset": dict_off,
+                            "dict_length": dict_len,
+                            "decoded_length": row_raw.len()
+                        }
+                    },
+                    "inner_format": "other"
+                },
+                "verified": true
+            },
+            {
+                "id": "tiledict_rom",
+                "offset": 0x200,
+                "size": tile_enc.len(),
+                "sha256": sha256_hex(&tile_enc),
+                "status": "mapped",
+                "format_id": "ws.codec.tiledict-rle",
+                "mapping": {
+                    "kind": "compressed",
+                    "params": {
+                        "codec_params": {
+                            "dict_offset": dict_off,
+                            "dict_length": dict_len,
+                            "decoded_length": tile_raw.len()
+                        }
+                    },
+                    "inner_format": "other"
+                },
+                "verified": true
+            }
+        ]
+    });
+
+    let fk_bytes = serde_json::to_vec(&doc).unwrap();
+    let loaded = LoadedAssetMap::from_json(&fk_bytes).unwrap();
+    let map = loaded.to_asset_map().unwrap();
+    let report = loaded.verify(&Charmaps::default(), &rom).unwrap();
+    assert!(report.ok(), "{:?}", report.errors);
+    let dec_row = ws_assets::decode_asset(&map, &Charmaps::default(), &rom, "rowdict_rom").unwrap();
+    assert_eq!(dec_row.decoded, row_raw);
+    let dec_tile =
+        ws_assets::decode_asset(&map, &Charmaps::default(), &rom, "tiledict_rom").unwrap();
+    assert_eq!(dec_tile.decoded, tile_raw);
 }

@@ -68,6 +68,8 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 | `ws-map-pair24-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 24-bit pair-RLE 16x16 10-bit tile index grid codec with solid-fill mode and deterministic encoder |
 | `ws-map-word16-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-bit word-RLE 16x16 10-bit tile index grid codec with solid-fill mode and deterministic encoder |
 | `ws-tilemap-word-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-bit repeat/increment/literal word-RLE tilemap codec with packed (w,h,flags) header and deterministic encoder |
+| `ws-rowdict-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Banked 4-byte 4bpp tile-row dictionary RLE codec with repeat/increment runs and deterministic encoder |
+| `ws-tiledict-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 32-byte 4bpp tile dictionary RLE codec with repeat/increment/literal 14-bit index commands and deterministic encoder |
 | `ws-tile-2bpp` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 2bpp planar 8x8 tiles (monochrome and 4-color palettes) |
 | `ws-tile-4bpp-planar` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp planar 8x8 WonderSwan Color tiles |
 | `ws-tile-4bpp-packed` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp packed 8x8 WonderSwan Color tiles |

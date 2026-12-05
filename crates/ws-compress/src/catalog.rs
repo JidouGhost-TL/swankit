@@ -57,6 +57,8 @@ pub const TILE_2X2_BITS_ID: FormatId = FormatId::new("ws-tile-2x2-bits");
 pub const MAP_PAIR24_RLE_ID: FormatId = FormatId::new("ws-map-pair24-rle");
 pub const MAP_WORD16_RLE_ID: FormatId = FormatId::new("ws-map-word16-rle");
 pub const TILEMAP_WORD_RLE_ID: FormatId = FormatId::new("ws-tilemap-word-rle");
+pub const ROWDICT_RLE_ID: FormatId = FormatId::new("ws-rowdict-rle");
+pub const TILEDICT_RLE_ID: FormatId = FormatId::new("ws-tiledict-rle");
 
 /// Explicit decode-only LZS2 container; no automatic probe or encoder.
 pub const LZS2_FORMAT: FormatDescriptor = {
@@ -317,6 +319,16 @@ pub const FORMATS: &[FormatDescriptor] = &[
     descriptor(
         TILEMAP_WORD_RLE_ID,
         "ws-tilemap-word-rle",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        ROWDICT_RLE_ID,
+        "ws-rowdict-rle",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        TILEDICT_RLE_ID,
+        "ws-tiledict-rle",
         Confidence::CorpusBacked,
     ),
 ];
@@ -1604,6 +1616,54 @@ pub const EMBEDDED: &[EmbeddedFormatSupport] = &[
         },
         corpus_evidence: Some(CorpusEvidence {
             handler: "ws-compress-tilemap-word-rle",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: ROWDICT_RLE_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "rowdict-rle",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-rowdict-rle",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: TILEDICT_RLE_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "tiledict-rle",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-tiledict-rle",
             sample_floor: 1,
         }),
     },

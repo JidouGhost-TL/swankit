@@ -1,6 +1,6 @@
-//! Exhaustive 56-codec round-trip and adversarial edge-case test suite.
+//! Exhaustive 58-codec round-trip and adversarial edge-case test suite.
 //!
-//! Covers every codec in `ws_compress::catalog::FORMATS` (56/56):
+//! Covers every codec in `ws_compress::catalog::FORMATS` (58/58):
 //! - Empty (`&[]`), 1-byte, 2-byte, and odd-length inputs
 //! - All-`0x00` (512 B) and all-`0xFF` (512 B)
 //! - Alternating pattern (512 B) and deterministic PRNG (4 KiB)
@@ -16,9 +16,9 @@ use ws_compress::{
     lzss_12_ext, lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16, lzss_token_be,
     lzss_u16_zero, lzss_u8_neg12_zero, map_pair24_rle, map_word16_rle, mask16_fill,
     nibble_eg1_rle, nibble_lzss_ring8, okumura, planar_rle, rle16_bit15, rle2_double_byte,
-    rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b, strided_rle, tile_2x2_bits, tile_xor_pack,
-    tilemap_2bit, tilemap_word_rle, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16,
-    BitOrder, DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
+    rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle, tile_2x2_bits,
+    tile_xor_pack, tiledict_rle, tilemap_2bit, tilemap_word_rle, wave_4bit_packed, word_rle_00,
+    word_rle_flag, zero_rle16, BitOrder, DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
 };
 
 fn prng_bytes(len: usize, mut state: u64) -> Vec<u8> {
@@ -897,7 +897,117 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         tested.push(name);
     }
 
-    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (56/56).
+    // 57. ws-rowdict-rle (external banked 4-byte row dictionary)
+    {
+        let name = "ws-rowdict-rle";
+        let mut dict = vec![0u8; 0x20000];
+        for slot in 0..(dict.len() / 4) {
+            let v = (slot as u32).wrapping_mul(0x9e37_79b1) ^ 0x1357_2468;
+            dict[slot * 4..slot * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let make_from_refs = |refs: &[(u8, u16)]| -> Vec<u8> {
+            let mut raw = Vec::with_capacity(refs.len() * 4);
+            for &(bk, idx) in refs {
+                let off = (usize::from(bk) << 16) + usize::from(idx) * 4;
+                raw.extend_from_slice(&dict[off..off + 4]);
+            }
+            raw
+        };
+        let row_cases = [
+            ("empty", Vec::new()),
+            ("1-row", make_from_refs(&[(0, 0)])),
+            ("repeats", make_from_refs(&[(0, 5); 128])),
+            (
+                "inc-and-bank-switch",
+                make_from_refs(
+                    &(0..128u16)
+                        .map(|i| ((i / 64) as u8, i % 64))
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+            (
+                "mixed-4k",
+                make_from_refs(
+                    &(0..1024u16)
+                        .map(|i| (((i * 7) & 1) as u8, (i * 13) & 0x3fff))
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+        ];
+        let mut enc_512 = None;
+        for (label, payload) in row_cases {
+            let enc = rowdict_rle::encode_with_dict(&payload, &dict).unwrap();
+            let dec = rowdict_rle::decode_with_dict(&enc, &dict, Some(payload.len()), MAX_DECODED)
+                .unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} [{label}]");
+            let dec_unsized = rowdict_rle::decode(&enc, &dict, None, MAX_DECODED).unwrap();
+            assert_eq!(dec_unsized.bytes, payload, "{name} unsized [{label}]");
+            check_truncation_no_panic(name, &enc, |s, m| {
+                rowdict_rle::decode(s, &dict, Some(payload.len()), m)
+            });
+            if label == "inc-and-bank-switch" {
+                enc_512 = Some(enc);
+            }
+        }
+        assert!(rowdict_rle::encode(&[1, 2, 3], &dict).is_err());
+        check_max_output_cap(name, &enc_512.unwrap(), |s, m| {
+            rowdict_rle::decode(s, &dict, Some(512), m)
+        });
+        tested.push(name);
+    }
+
+    // 58. ws-tiledict-rle (external 32-byte tile dictionary)
+    {
+        let name = "ws-tiledict-rle";
+        let mut dict = vec![0u8; 256 * 32];
+        for t in 0..256usize {
+            for b in 0..32usize {
+                dict[t * 32 + b] = ((t * 29 + b * 11 + 5) & 0xff) as u8;
+            }
+        }
+        let make_from_tiles = |indices: &[u16]| -> Vec<u8> {
+            let mut raw = Vec::with_capacity(indices.len() * 32);
+            for &idx in indices {
+                let off = usize::from(idx) * 32;
+                raw.extend_from_slice(&dict[off..off + 32]);
+            }
+            raw
+        };
+        let tile_cases = [
+            ("empty", Vec::new()),
+            ("1-tile", make_from_tiles(&[0])),
+            ("repeats-512b", make_from_tiles(&[7; 16])),
+            ("inc-512b", make_from_tiles(&(10..26u16).collect::<Vec<_>>())),
+            (
+                "mixed-4k",
+                make_from_tiles(&(0..128u16).map(|i| (i * 17) & 0xff).collect::<Vec<_>>()),
+            ),
+        ];
+        let mut enc_512 = None;
+        for (label, payload) in tile_cases {
+            let enc = tiledict_rle::encode_with_dict(&payload, &dict).unwrap();
+            let dec = tiledict_rle::decode_with_dict(&enc, &dict, Some(payload.len()), MAX_DECODED)
+                .unwrap();
+            assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} [{label}]");
+            let dec_unsized = tiledict_rle::decode(&enc, &dict, None, MAX_DECODED).unwrap();
+            assert_eq!(dec_unsized.bytes, payload, "{name} unsized [{label}]");
+            check_truncation_no_panic(name, &enc, |s, m| {
+                tiledict_rle::decode(s, &dict, Some(payload.len()), m)
+            });
+            if label == "inc-512b" {
+                enc_512 = Some(enc);
+            }
+        }
+        assert!(tiledict_rle::encode(&[0u8; 31], &dict).is_err());
+        check_max_output_cap(name, &enc_512.unwrap(), |s, m| {
+            tiledict_rle::decode(s, &dict, Some(512), m)
+        });
+        tested.push(name);
+    }
+
+    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (58/58).
     let mut catalog_ids: Vec<&str> = catalog::FORMATS.iter().map(|f| f.id.as_str()).collect();
     catalog_ids.sort_unstable();
     let mut tested_sorted: Vec<&str> = tested.clone();
@@ -905,14 +1015,16 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
     tested_sorted.dedup();
     assert_eq!(
         tested_sorted, catalog_ids,
-        "tested codec set must exactly match catalog::FORMATS (56/56)"
+        "tested codec set must exactly match catalog::FORMATS (58/58)"
     );
-    assert_eq!(tested_sorted.len(), 56);
+    assert_eq!(tested_sorted.len(), 58);
 }
 
 #[test]
-fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_56_codecs() {
+fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_58_codecs() {
     let tree = build_huffman_16_tree();
+    let row_dict = prng_bytes(0x20000, 0x1122_3344_5566_7788);
+    let tile_dict = prng_bytes(256 * 32, 0x8877_6655_4433_2211);
     let lengths = [0usize, 1, 2, 3, 4, 7, 8, 15, 16, 17, 32, 64, 256];
     let mut corpora: Vec<Vec<u8>> = Vec::new();
     for &len in &lengths {
@@ -1000,6 +1112,10 @@ fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_56_cod
             check("ws-map-pair24-rle", src, limit, map_pair24_rle::decode(src, limit));
             check("ws-map-word16-rle", src, limit, map_word16_rle::decode(src, limit));
             check("ws-tilemap-word-rle", src, limit, tilemap_word_rle::decode(src, limit));
+            check("ws-rowdict-rle", src, limit, rowdict_rle::decode(src, &row_dict, None, limit));
+            check("ws-rowdict-rle-sized", src, limit, rowdict_rle::decode(src, &row_dict, Some((limit.min(32) / 4) * 4), limit));
+            check("ws-tiledict-rle", src, limit, tiledict_rle::decode(src, &tile_dict, None, limit));
+            check("ws-tiledict-rle-sized", src, limit, tiledict_rle::decode(src, &tile_dict, Some((limit.min(64) / 32) * 32), limit));
         }
     }
 }

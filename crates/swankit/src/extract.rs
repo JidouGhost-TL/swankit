@@ -126,6 +126,10 @@ pub enum Codec {
     MapWord16Rle,
     #[serde(rename = "tilemap-word-rle")]
     TilemapWordRle,
+    #[serde(rename = "rowdict-rle")]
+    RowdictRle,
+    #[serde(rename = "tiledict-rle")]
+    TiledictRle,
     #[serde(skip_deserializing)]
     LzssBeUnits(TokenParameters),
 }
@@ -171,6 +175,9 @@ pub struct CodecDefinition {
     pub tree: Vec<u8>,
     pub tree_offset: Option<usize>,
     pub tree_length: Option<usize>,
+    pub dict: Vec<u8>,
+    pub dict_offset: Option<usize>,
+    pub dict_length: Option<usize>,
     pub planes: Option<u8>,
     pub header_bytes: Option<usize>,
 }
@@ -223,6 +230,12 @@ struct CodecWire {
     tree_offset: Option<usize>,
     #[serde(default)]
     tree_length: Option<usize>,
+    #[serde(default)]
+    dict: Vec<u8>,
+    #[serde(default)]
+    dict_offset: Option<usize>,
+    #[serde(default)]
+    dict_length: Option<usize>,
     #[serde(default)]
     planes: Option<u8>,
     #[serde(default)]
@@ -300,6 +313,9 @@ impl<'de> Deserialize<'de> for CodecDefinition {
             tree: w.tree,
             tree_offset: w.tree_offset,
             tree_length: w.tree_length,
+            dict: w.dict,
+            dict_offset: w.dict_offset,
+            dict_length: w.dict_length,
             planes: w.planes,
             header_bytes: w.header_bytes,
         })
@@ -781,6 +797,72 @@ impl CodecDefinition {
                 &self.history,
                 self.max_output,
             ),
+            Codec::RowdictRle => {
+                if !self.history.is_empty() {
+                    return Err(bad("rowdict-rle has no history input"));
+                }
+                let dict_slice: &[u8] = if !self.dict.is_empty() {
+                    &self.dict
+                } else if let Some(off) = self.dict_offset {
+                    if let Some(len) = self.dict_length {
+                        let end = off
+                            .checked_add(len)
+                            .ok_or_else(|| bad("rowdict-rle dict_offset out of bounds"))?;
+                        bytes
+                            .get(off..end)
+                            .ok_or_else(|| bad("rowdict-rle dict_offset/dict_length out of bounds"))?
+                    } else {
+                        if off.checked_add(4).is_none_or(|min_end| min_end > bytes.len()) {
+                            return Err(bad("rowdict-rle dict_offset out of bounds"));
+                        }
+                        bytes
+                            .get(off..)
+                            .ok_or_else(|| bad("rowdict-rle dict_offset out of bounds"))?
+                    }
+                } else {
+                    return Err(bad("rowdict-rle requires dict or dict_offset"));
+                };
+                compress::rowdict_rle::decode_with_dict(
+                    source,
+                    dict_slice,
+                    self.decoded_size,
+                    self.max_output,
+                )
+            }
+            Codec::TiledictRle => {
+                if !self.history.is_empty() {
+                    return Err(bad("tiledict-rle has no history input"));
+                }
+                let dict_slice: &[u8] = if !self.dict.is_empty() {
+                    &self.dict
+                } else if let Some(off) = self.dict_offset {
+                    if let Some(len) = self.dict_length {
+                        let end = off
+                            .checked_add(len)
+                            .ok_or_else(|| bad("tiledict-rle dict_offset out of bounds"))?;
+                        bytes
+                            .get(off..end)
+                            .ok_or_else(|| {
+                                bad("tiledict-rle dict_offset/dict_length out of bounds")
+                            })?
+                    } else {
+                        if off.checked_add(32).is_none_or(|min_end| min_end > bytes.len()) {
+                            return Err(bad("tiledict-rle dict_offset out of bounds"));
+                        }
+                        bytes
+                            .get(off..)
+                            .ok_or_else(|| bad("tiledict-rle dict_offset out of bounds"))?
+                    }
+                } else {
+                    return Err(bad("tiledict-rle requires dict or dict_offset"));
+                };
+                compress::tiledict_rle::decode_with_dict(
+                    source,
+                    dict_slice,
+                    self.decoded_size,
+                    self.max_output,
+                )
+            }
         }
     }
 }
@@ -1125,5 +1207,69 @@ mod tests {
         .unwrap();
         let out = def.decode(&rom).unwrap();
         assert_eq!(out.bytes, b"AAAAA");
+    }
+
+    #[test]
+    fn dict_codecs_decode_with_rom_dict_offset_and_reject_overflow() {
+        let mut rom = vec![0u8; 0x200];
+        for (i, b) in rom[0x40..0xc0].iter_mut().enumerate() {
+            *b = ((i * 7 + 1) & 0xff) as u8;
+        }
+        let row_raw = [
+            &rom[0x40..0x44],
+            &rom[0x40..0x44],
+            &rom[0x44..0x48],
+            &rom[0x48..0x4c],
+        ]
+        .concat();
+        let row_enc = compress::rowdict_rle::encode_with_dict(&row_raw, &rom[0x40..0xc0]).unwrap();
+        rom[0x100..0x100 + row_enc.len()].copy_from_slice(&row_enc);
+
+        let def: CodecDefinition = serde_json::from_value(json!({
+            "schema": "swankit-codec-def/1",
+            "codec": "rowdict-rle",
+            "offset": 0x100,
+            "length": row_enc.len(),
+            "max_output": 64,
+            "decoded_size": row_raw.len(),
+            "dict_offset": 0x40,
+            "dict_length": 0x80
+        }))
+        .unwrap();
+        assert_eq!(def.decode(&rom).unwrap().bytes, row_raw);
+
+        let tile_raw = [&rom[0x40..0x60], &rom[0x40..0x60], &rom[0x60..0x80]].concat();
+        let tile_enc =
+            compress::tiledict_rle::encode_with_dict(&tile_raw, &rom[0x40..0xc0]).unwrap();
+        rom[0x140..0x140 + tile_enc.len()].copy_from_slice(&tile_enc);
+
+        let def_tile: CodecDefinition = serde_json::from_value(json!({
+            "schema": "swankit-codec-def/1",
+            "codec": "tiledict-rle",
+            "offset": 0x140,
+            "length": tile_enc.len(),
+            "max_output": 256,
+            "decoded_size": tile_raw.len(),
+            "dict_offset": 0x40,
+            "dict_length": 0x80
+        }))
+        .unwrap();
+        assert_eq!(def_tile.decode(&rom).unwrap().bytes, tile_raw);
+
+        for codec in ["rowdict-rle", "tiledict-rle"] {
+            for bad_offset in [usize::MAX, 0xFFFF_FFFFusize] {
+                let bad_def: CodecDefinition = serde_json::from_value(json!({
+                    "schema": "swankit-codec-def/1",
+                    "codec": codec,
+                    "offset": 0,
+                    "length": 4,
+                    "max_output": 64,
+                    "dict_offset": bad_offset
+                }))
+                .unwrap();
+                let err = bad_def.decode(&rom).unwrap_err();
+                assert!(matches!(err, Error::Malformed(_)));
+            }
+        }
     }
 }

@@ -278,6 +278,10 @@ pub enum Codec {
     MapWord16Rle,
     #[serde(rename = "ws-tilemap-word-rle")]
     TilemapWordRle,
+    #[serde(rename = "ws-rowdict-rle")]
+    RowdictRle,
+    #[serde(rename = "ws-tiledict-rle")]
+    TiledictRle,
 }
 
 impl Codec {
@@ -373,6 +377,15 @@ pub struct CodecParams {
     /// Optional byte length of the static Huffman tree at `tree_offset` (default `1024`, max `4096`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree_length: Option<Num>,
+    /// Inline external dictionary bytes for dictionary-backed codecs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dict: Option<Vec<u8>>,
+    /// ROM byte offset of an external dictionary table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dict_offset: Option<Num>,
+    /// Optional byte length of the external dictionary at `dict_offset` (defaults to end of ROM).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dict_length: Option<Num>,
 }
 
 /// CPU view of the asset when loaded: purely descriptive.
@@ -1164,6 +1177,8 @@ mod tests {
             Codec::MapPair24Rle,
             Codec::MapWord16Rle,
             Codec::TilemapWordRle,
+            Codec::RowdictRle,
+            Codec::TiledictRle,
         ];
         // Exhaustiveness guard: adding a new Codec variant forces updating ALL_CODECS.
         let mut codec_ids = BTreeSet::new();
@@ -1225,7 +1240,9 @@ mod tests {
                 | Codec::Tile2x2Bits
                 | Codec::MapPair24Rle
                 | Codec::MapWord16Rle
-                | Codec::TilemapWordRle => {
+                | Codec::TilemapWordRle
+                | Codec::RowdictRle
+                | Codec::TiledictRle => {
                     let s = serde_json::to_value(c).unwrap();
                     assert!(codec_ids.insert(s.as_str().unwrap().to_owned()));
                 }

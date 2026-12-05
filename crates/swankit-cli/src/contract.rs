@@ -458,6 +458,20 @@ static FORMATS: &[FormatCapability] = &[
         tier: 2,
         notes: "16-bit repeat/increment/literal word-RLE tilemap codec with packed (w,h,flags) header and deterministic encoder",
     },
+    FormatCapability {
+        id: "ws-rowdict-rle",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "Banked 4-byte 4bpp tile-row dictionary RLE codec with repeat/increment runs and deterministic encoder",
+    },
+    FormatCapability {
+        id: "ws-tiledict-rle",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "32-byte 4bpp tile dictionary RLE codec with repeat/increment/literal 14-bit index commands and deterministic encoder",
+    },
     // Graphics (ws-gfx)
     FormatCapability {
         id: "ws-tile-2bpp",
