@@ -801,6 +801,7 @@ pub fn format_id_for(asset: &Asset) -> String {
         Codec::Lz77Var8Msb => "ws.codec.lz77-var8-msb".into(),
         Codec::LzBit8Msb => "ws.codec.lz-bit8-msb".into(),
         Codec::Lz16CmdNeg16 => "ws.codec.lz16-cmd-neg16".into(),
+        Codec::LzssRing16 => "ws.codec.lzss-ring16".into(),
     }
 }
 
@@ -1450,6 +1451,7 @@ fn infer_codec(entry: &FormatkitEntry) -> Codec {
         "ws.codec.lz77-var8-msb" => Codec::Lz77Var8Msb,
         "ws.codec.lz-bit8-msb" => Codec::LzBit8Msb,
         "ws.codec.lz16-cmd-neg16" => Codec::Lz16CmdNeg16,
+        "ws.codec.lzss-ring16" => Codec::LzssRing16,
         _ => Codec::Raw,
     }
 }

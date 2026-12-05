@@ -112,6 +112,8 @@ pub enum Codec {
     LzBit8Msb,
     #[serde(rename = "lz16-cmd-neg16")]
     Lz16CmdNeg16,
+    #[serde(rename = "lzss-ring16")]
+    LzssRing16,
     #[serde(skip_deserializing)]
     LzssBeUnits(TokenParameters),
 }
@@ -731,6 +733,12 @@ impl CodecDefinition {
                     self.max_output,
                 )
             }
+            Codec::LzssRing16 => compress::lzss_ring16::decode_with_history(
+                source,
+                &self.history,
+                self.decoded_size,
+                self.max_output,
+            ),
         }
     }
 }

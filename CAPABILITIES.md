@@ -3,7 +3,7 @@
 Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 
 - **Tool:** `swankit` `0.1.3`
-- **FormatKit:** `0.1.14`
+- **FormatKit:** `0.1.19`
 - **Save engines:** `swankit-save-def/1`, `swankit-save-def/2`
 - **Patch formats:** `ips`
 
@@ -61,6 +61,7 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 | `ws-lz77-var8-msb` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Variable bit-split 8-bit token LZ77 with MSB-first flag groups and 16-bit header |
 | `ws-lz-bit8-msb` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | MSB-first bitstream 8-bit distance and 8-bit length LZ77 with 0-distance EOF |
 | `ws-lz16-cmd-neg16` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-bit word-command LZ77 with u16 compressed length, signed 16-bit relative offset, and 0x0000 EOF |
+| `ws-lzss-ring16` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-byte ring-buffer 4-bit ring-index and 4-bit length LSB-flag LZSS decoder and deterministic encoder |
 | `ws-tile-2bpp` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 2bpp planar 8x8 tiles (monochrome and 4-color palettes) |
 | `ws-tile-4bpp-planar` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp planar 8x8 WonderSwan Color tiles |
 | `ws-tile-4bpp-packed` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp packed 8x8 WonderSwan Color tiles |

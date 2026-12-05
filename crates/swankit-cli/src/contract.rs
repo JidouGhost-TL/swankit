@@ -409,6 +409,13 @@ static FORMATS: &[FormatCapability] = &[
         tier: 2,
         notes: "16-bit word-command LZ77 with u16 compressed length, signed 16-bit relative offset, and 0x0000 EOF",
     },
+    FormatCapability {
+        id: "ws-lzss-ring16",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "16-byte ring-buffer 4-bit ring-index and 4-bit length LSB-flag LZSS decoder and deterministic encoder",
+    },
     // Graphics (ws-gfx)
     FormatCapability {
         id: "ws-tile-2bpp",

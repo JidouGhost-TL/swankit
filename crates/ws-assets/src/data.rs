@@ -8,7 +8,7 @@ use ws_compress::{
     flag16_distance11, huffman_static, lz16_cmd_neg16, lz44, lz77_var8_msb, lz_bit8_msb, lz_bits_16,
     lz_command16_lsb, lz_rle_7f, lz_rle_pat, lz_tile_7b, lz_u8_zero, lz_word16_msb,
     lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext,
-    lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_token_be, lzss_u16_zero,
+    lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16, lzss_token_be, lzss_u16_zero,
     lzss_u8_neg12_zero, mask16_fill, nibble_lzss_ring8, okumura, planar_rle,
     rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b, strided_rle,
     tile_xor_pack, tilemap_2bit, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16,
@@ -335,7 +335,7 @@ pub(crate) fn validate_codec_params(asset: &Asset) -> Result<()> {
             check_allowed_params(asset, &["planes"])?;
             strided_rle_params(asset)?;
         }
-        Codec::Lz44 => {
+        Codec::Lz44 | Codec::LzssRing16 => {
             check_allowed_params(asset, &["decoded_length"])?;
             lz44_params(asset)?;
         }
@@ -600,6 +600,15 @@ pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -
             Codec::Lz77Var8Msb => lz77_var8_msb::decode(window, MAX_DECODED)?,
             Codec::LzBit8Msb => lz_bit8_msb::decode(window, MAX_DECODED)?,
             Codec::Lz16CmdNeg16 => lz16_cmd_neg16::decode(window, MAX_DECODED)?,
+            Codec::LzssRing16 => {
+                let decoded_length = lz44_params(asset)?;
+                if decoded_length.is_none() && declared.is_none() {
+                    return Err(malformed(format!(
+                        "{id}: ws-lzss-ring16 asset needs a length or decoded_length"
+                    )));
+                }
+                lzss_ring16::decode(window, decoded_length, MAX_DECODED)?
+            }
         };
         if let Some(n) = declared {
             if outcome.consumed != n {
@@ -1166,6 +1175,17 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
         Codec::Lz77Var8Msb => lz77_var8_msb::encode(decoded),
         Codec::LzBit8Msb => lz_bit8_msb::encode(decoded),
         Codec::Lz16CmdNeg16 => lz16_cmd_neg16::encode(decoded),
+        Codec::LzssRing16 => {
+            if let Some(size) = lz44_params(asset)? {
+                if decoded.len() != size {
+                    return Err(malformed(format!(
+                        "{}: ws-lzss-ring16 payload must stay {size} bytes",
+                        asset.id
+                    )));
+                }
+            }
+            lzss_ring16::encode(decoded)
+        }
     }
 }
 

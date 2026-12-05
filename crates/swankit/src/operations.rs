@@ -115,6 +115,7 @@ impl Toolkit {
             extract::Codec::Lz77Var8Msb => compress::catalog::LZ77_VAR8_MSB_ID,
             extract::Codec::LzBit8Msb => compress::catalog::LZ_BIT8_MSB_ID,
             extract::Codec::Lz16CmdNeg16 => compress::catalog::LZ16_CMD_NEG16_ID,
+            extract::Codec::LzssRing16 => compress::catalog::LZSS_RING16_ID,
         })?;
         definition.decode(bytes)
     }

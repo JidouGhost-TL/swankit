@@ -1,5 +1,5 @@
 {
-  "formatkit_version": "0.1.14",
+  "formatkit_version": "0.1.19",
   "formats": [
     {
       "capabilities": [
@@ -583,6 +583,18 @@
       "category": "compression",
       "id": "ws-lz16-cmd-neg16",
       "notes": "16-bit word-command LZ77 with u16 compressed length, signed 16-bit relative offset, and 0x0000 EOF",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-lzss-ring16",
+      "notes": "16-byte ring-buffer 4-bit ring-index and 4-bit length LSB-flag LZSS decoder and deterministic encoder",
       "tier": 2
     },
     {

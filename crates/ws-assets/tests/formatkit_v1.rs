@@ -1972,6 +1972,7 @@ fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
         (make_asset("var8", "ws-lz77-var8-msb", serde_json::json!({}), serde_json::json!({})), b"0123456701234567ABCDEFGHABCDEFGH".to_vec()),
         (make_asset("bit8", "ws-lz-bit8-msb", serde_json::json!({}), serde_json::json!({})), b"BIT8_BIT8_BIT8_0123456789".to_vec()),
         (make_asset("cmd16", "ws-lz16-cmd-neg16", serde_json::json!({}), serde_json::json!({})), b"CMD16_CMD16_CMD16_0123456789".to_vec()),
+        (make_asset("ring16", "ws-lzss-ring16", serde_json::json!({}), serde_json::json!({ "decoded_length": 24 })), b"\x00\x00\x00\x00ABCDABCD01230123ABCD".to_vec()),
     ];
 
     for (asset_json, payload) in lossless_cases {
@@ -2004,6 +2005,7 @@ fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
         ("ws-huffman-static", serde_json::json!({ "tree": huff_tree, "decoded_length": 10 })),
         ("ws-word-rle-00", serde_json::json!({ "decoded_length": 10 })),
         ("ws-lz44", serde_json::json!({ "decoded_length": 10 })),
+        ("ws-lzss-ring16", serde_json::json!({ "decoded_length": 10 })),
     ] {
         let rom = vec![0u8; 64];
         let doc = serde_json::json!({

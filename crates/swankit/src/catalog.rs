@@ -221,6 +221,7 @@ pub static MODULES: &[FormatModule] = &[
     compress_row(ws_compress::catalog::LZ77_VAR8_MSB_ID),
     compress_row(ws_compress::catalog::LZ_BIT8_MSB_ID),
     compress_row(ws_compress::catalog::LZ16_CMD_NEG16_ID),
+    compress_row(ws_compress::catalog::LZSS_RING16_ID),
 ];
 
 pub fn compose() -> std::result::Result<ModuleCatalog, ModuleCatalogError> {

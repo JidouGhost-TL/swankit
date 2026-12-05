@@ -50,6 +50,7 @@ pub const LZSS_U8_NEG12_ZERO_ID: FormatId = FormatId::new("ws-lzss-u8-neg12-zero
 pub const LZ77_VAR8_MSB_ID: FormatId = FormatId::new("ws-lz77-var8-msb");
 pub const LZ_BIT8_MSB_ID: FormatId = FormatId::new("ws-lz-bit8-msb");
 pub const LZ16_CMD_NEG16_ID: FormatId = FormatId::new("ws-lz16-cmd-neg16");
+pub const LZSS_RING16_ID: FormatId = FormatId::new("ws-lzss-ring16");
 
 /// Explicit decode-only LZS2 container; no automatic probe or encoder.
 pub const LZS2_FORMAT: FormatDescriptor = {
@@ -275,6 +276,11 @@ pub const FORMATS: &[FormatDescriptor] = &[
     descriptor(
         LZ16_CMD_NEG16_ID,
         "ws-lz16-cmd-neg16",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        LZSS_RING16_ID,
+        "ws-lzss-ring16",
         Confidence::CorpusBacked,
     ),
 ];
@@ -1394,6 +1400,30 @@ pub const EMBEDDED: &[EmbeddedFormatSupport] = &[
         },
         corpus_evidence: Some(CorpusEvidence {
             handler: "ws-compress-lz16-cmd-neg16",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: LZSS_RING16_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "lzss-ring16",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-lzss-ring16",
             sample_floor: 1,
         }),
     },

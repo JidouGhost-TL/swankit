@@ -32,6 +32,7 @@ pub mod lzss_12_ext;
 pub mod lzss_bandai_g;
 pub mod lzss_be_units;
 pub mod lzss_msb_distance12;
+pub mod lzss_ring16;
 pub mod lzss_token_be;
 pub mod lzss_u16_zero;
 pub mod lzss_u8_neg12_zero;

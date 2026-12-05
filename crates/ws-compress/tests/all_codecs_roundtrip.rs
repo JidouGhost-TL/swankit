@@ -1,6 +1,6 @@
-//! Exhaustive 49-codec round-trip and adversarial edge-case test suite.
+//! Exhaustive 50-codec round-trip and adversarial edge-case test suite.
 //!
-//! Covers every codec in `ws_compress::catalog::FORMATS` (49/49):
+//! Covers every codec in `ws_compress::catalog::FORMATS` (50/50):
 //! - Empty (`&[]`), 1-byte, 2-byte, and odd-length inputs
 //! - All-`0x00` (512 B) and all-`0xFF` (512 B)
 //! - Alternating pattern (512 B) and deterministic PRNG (4 KiB)
@@ -14,7 +14,7 @@ use ws_compress::{
     lz_bits_16,
     lz_command16_lsb, lz_rle_7f, lz_rle_pat, lz_tile_7b, lz_u8_zero, lz_word16_msb,
     lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext,
-    lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_token_be, lzss_u16_zero,
+    lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16, lzss_token_be, lzss_u16_zero,
     lzss_u8_neg12_zero, mask16_fill, nibble_lzss_ring8, okumura,
     planar_rle, rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b,
     strided_rle, tile_xor_pack, tilemap_2bit, wave_4bit_packed, word_rle_00, word_rle_flag,
@@ -297,6 +297,24 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
             |s, m| lz44::decode(s, None, m),
             MAX_DECODED,
         );
+        tested.push(name);
+    }
+
+    // 25b. ws-lzss-ring16 (decode takes Option<usize>)
+    {
+        let name = "ws-lzss-ring16";
+        run_standard_codec(
+            name,
+            lzss_ring16::encode,
+            |s, m| lzss_ring16::decode(s, None, m),
+            MAX_DECODED,
+        );
+        for (case_name, data) in adversarial_payloads() {
+            let enc = lzss_ring16::encode(&data).unwrap();
+            let dec = lzss_ring16::decode(&enc, Some(data.len()), MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, data, "{name} sized roundtrip: {case_name}");
+            assert_eq!(dec.consumed, enc.len(), "{name} sized consumed: {case_name}");
+        }
         tested.push(name);
     }
 
@@ -772,7 +790,7 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         tested.push(name);
     }
 
-    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (49/49).
+    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (50/50).
     let mut catalog_ids: Vec<&str> = catalog::FORMATS.iter().map(|f| f.id.as_str()).collect();
     catalog_ids.sort_unstable();
     let mut tested_sorted: Vec<&str> = tested.clone();
@@ -780,13 +798,13 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
     tested_sorted.dedup();
     assert_eq!(
         tested_sorted, catalog_ids,
-        "tested codec set must exactly match catalog::FORMATS (49/49)"
+        "tested codec set must exactly match catalog::FORMATS (50/50)"
     );
-    assert_eq!(tested_sorted.len(), 49);
+    assert_eq!(tested_sorted.len(), 50);
 }
 
 #[test]
-fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_49_codecs() {
+fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_50_codecs() {
     let tree = build_huffman_16_tree();
     let lengths = [0usize, 1, 2, 3, 4, 7, 8, 15, 16, 17, 32, 64, 256];
     let mut corpora: Vec<Vec<u8>> = Vec::new();
@@ -867,6 +885,8 @@ fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_49_cod
             check("ws-lz77-var8-msb", src, limit, lz77_var8_msb::decode(src, limit));
             check("ws-lz-bit8-msb", src, limit, lz_bit8_msb::decode(src, limit));
             check("ws-lz16-cmd-neg16", src, limit, lz16_cmd_neg16::decode(src, limit));
+            check("ws-lzss-ring16", src, limit, lzss_ring16::decode(src, None, limit));
+            check("ws-lzss-ring16-sized", src, limit, lzss_ring16::decode(src, Some(limit.min(32)), limit));
         }
     }
 }
