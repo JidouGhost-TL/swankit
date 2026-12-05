@@ -282,6 +282,10 @@ pub enum Codec {
     RowdictRle,
     #[serde(rename = "ws-tiledict-rle")]
     TiledictRle,
+    #[serde(rename = "ws-unary16-lz-rle-inc")]
+    Unary16LzRleInc,
+    #[serde(rename = "ws-nibble-word-rle")]
+    NibbleWordRle,
 }
 
 impl Codec {
@@ -327,6 +331,8 @@ impl Codec {
                 | Codec::MapPair24Rle
                 | Codec::MapWord16Rle
                 | Codec::TilemapWordRle
+                | Codec::Unary16LzRleInc
+                | Codec::NibbleWordRle
         )
     }
 }
@@ -1179,6 +1185,8 @@ mod tests {
             Codec::TilemapWordRle,
             Codec::RowdictRle,
             Codec::TiledictRle,
+            Codec::Unary16LzRleInc,
+            Codec::NibbleWordRle,
         ];
         // Exhaustiveness guard: adding a new Codec variant forces updating ALL_CODECS.
         let mut codec_ids = BTreeSet::new();
@@ -1242,7 +1250,9 @@ mod tests {
                 | Codec::MapWord16Rle
                 | Codec::TilemapWordRle
                 | Codec::RowdictRle
-                | Codec::TiledictRle => {
+                | Codec::TiledictRle
+                | Codec::Unary16LzRleInc
+                | Codec::NibbleWordRle => {
                     let s = serde_json::to_value(c).unwrap();
                     assert!(codec_ids.insert(s.as_str().unwrap().to_owned()));
                 }

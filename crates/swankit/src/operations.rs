@@ -124,6 +124,8 @@ impl Toolkit {
             extract::Codec::TilemapWordRle => compress::catalog::TILEMAP_WORD_RLE_ID,
             extract::Codec::RowdictRle => compress::catalog::ROWDICT_RLE_ID,
             extract::Codec::TiledictRle => compress::catalog::TILEDICT_RLE_ID,
+            extract::Codec::Unary16LzRleInc => compress::catalog::UNARY16_LZ_RLE_INC_ID,
+            extract::Codec::NibbleWordRle => compress::catalog::NIBBLE_WORD_RLE_ID,
         })?;
         definition.decode(bytes)
     }

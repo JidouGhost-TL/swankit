@@ -10,10 +10,10 @@ use ws_compress::{
     lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext,
     lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16, lzss_token_be, lzss_u16_zero,
     lzss_u8_neg12_zero, map_pair24_rle, map_word16_rle, mask16_fill, nibble_eg1_rle,
-    nibble_lzss_ring8, okumura, planar_rle, rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd,
-    rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle, tile_2x2_bits, tile_xor_pack, tiledict_rle,
-    tilemap_2bit, tilemap_word_rle, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16,
-    BitOrder, MAX_DECODED,
+    nibble_lzss_ring8, nibble_word_rle, okumura, planar_rle, rle16_bit15, rle2_double_byte,
+    rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle, tile_2x2_bits,
+    tile_xor_pack, tiledict_rle, tilemap_2bit, tilemap_word_rle, unary16_lz_rle_inc,
+    wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16, BitOrder, MAX_DECODED,
 };
 
 /// Upper bound on the decoded bytes of one asset.
@@ -723,6 +723,8 @@ pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -
             Codec::MapPair24Rle => map_pair24_rle::decode(window, MAX_DECODED)?,
             Codec::MapWord16Rle => map_word16_rle::decode(window, MAX_DECODED)?,
             Codec::TilemapWordRle => tilemap_word_rle::decode(window, MAX_DECODED)?,
+            Codec::Unary16LzRleInc => unary16_lz_rle_inc::decode(window, MAX_DECODED)?,
+            Codec::NibbleWordRle => nibble_word_rle::decode(window, MAX_DECODED)?,
             Codec::RowdictRle => {
                 let (dict_offset, dict_length, decoded_length) =
                     dict_codec_params(asset, "ws-rowdict-rle", 4)?;
@@ -1340,6 +1342,8 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
         Codec::MapPair24Rle => map_pair24_rle::encode(decoded),
         Codec::MapWord16Rle => map_word16_rle::encode(decoded),
         Codec::TilemapWordRle => tilemap_word_rle::encode(decoded),
+        Codec::Unary16LzRleInc => unary16_lz_rle_inc::encode(decoded),
+        Codec::NibbleWordRle => nibble_word_rle::encode(decoded),
         Codec::RowdictRle => {
             let (_, _, decoded_length) = dict_codec_params(asset, "ws-rowdict-rle", 4)?;
             if let Some(size) = decoded_length {

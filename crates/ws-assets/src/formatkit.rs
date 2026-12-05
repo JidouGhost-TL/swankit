@@ -810,6 +810,8 @@ pub fn format_id_for(asset: &Asset) -> String {
         Codec::TilemapWordRle => "ws.codec.tilemap-word-rle".into(),
         Codec::RowdictRle => "ws.codec.rowdict-rle".into(),
         Codec::TiledictRle => "ws.codec.tiledict-rle".into(),
+        Codec::Unary16LzRleInc => "ws.codec.unary16-lz-rle-inc".into(),
+        Codec::NibbleWordRle => "ws.codec.nibble-word-rle".into(),
     }
 }
 
@@ -1468,6 +1470,8 @@ fn infer_codec(entry: &FormatkitEntry) -> Codec {
         "ws.codec.tilemap-word-rle" => Codec::TilemapWordRle,
         "ws.codec.rowdict-rle" => Codec::RowdictRle,
         "ws.codec.tiledict-rle" => Codec::TiledictRle,
+        "ws.codec.unary16-lz-rle-inc" => Codec::Unary16LzRleInc,
+        "ws.codec.nibble-word-rle" => Codec::NibbleWordRle,
         _ => Codec::Raw,
     }
 }

@@ -1,6 +1,6 @@
-//! Exhaustive 58-codec round-trip and adversarial edge-case test suite.
+//! Exhaustive 60-codec round-trip and adversarial edge-case test suite.
 //!
-//! Covers every codec in `ws_compress::catalog::FORMATS` (58/58):
+//! Covers every codec in `ws_compress::catalog::FORMATS` (60/60):
 //! - Empty (`&[]`), 1-byte, 2-byte, and odd-length inputs
 //! - All-`0x00` (512 B) and all-`0xFF` (512 B)
 //! - Alternating pattern (512 B) and deterministic PRNG (4 KiB)
@@ -15,10 +15,11 @@ use ws_compress::{
     lz_word16_msb, lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12, lzss_12_4_msb,
     lzss_12_ext, lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16, lzss_token_be,
     lzss_u16_zero, lzss_u8_neg12_zero, map_pair24_rle, map_word16_rle, mask16_fill,
-    nibble_eg1_rle, nibble_lzss_ring8, okumura, planar_rle, rle16_bit15, rle2_double_byte,
-    rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle, tile_2x2_bits,
-    tile_xor_pack, tiledict_rle, tilemap_2bit, tilemap_word_rle, wave_4bit_packed, word_rle_00,
-    word_rle_flag, zero_rle16, BitOrder, DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
+    nibble_eg1_rle, nibble_lzss_ring8, nibble_word_rle, okumura, planar_rle, rle16_bit15,
+    rle2_double_byte, rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle,
+    tile_2x2_bits, tile_xor_pack, tiledict_rle, tilemap_2bit, tilemap_word_rle,
+    unary16_lz_rle_inc, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16, BitOrder,
+    DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
 };
 
 fn prng_bytes(len: usize, mut state: u64) -> Vec<u8> {
@@ -1007,7 +1008,31 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         tested.push(name);
     }
 
-    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (58/58).
+    // 59. ws-unary16-lz-rle-inc
+    {
+        let name = "ws-unary16-lz-rle-inc";
+        run_standard_codec(
+            name,
+            unary16_lz_rle_inc::encode,
+            unary16_lz_rle_inc::decode,
+            MAX_DECODED,
+        );
+        tested.push(name);
+    }
+
+    // 60. ws-nibble-word-rle
+    {
+        let name = "ws-nibble-word-rle";
+        run_standard_codec(
+            name,
+            nibble_word_rle::encode,
+            nibble_word_rle::decode,
+            MAX_DECODED,
+        );
+        tested.push(name);
+    }
+
+    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (60/60).
     let mut catalog_ids: Vec<&str> = catalog::FORMATS.iter().map(|f| f.id.as_str()).collect();
     catalog_ids.sort_unstable();
     let mut tested_sorted: Vec<&str> = tested.clone();
@@ -1015,13 +1040,13 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
     tested_sorted.dedup();
     assert_eq!(
         tested_sorted, catalog_ids,
-        "tested codec set must exactly match catalog::FORMATS (58/58)"
+        "tested codec set must exactly match catalog::FORMATS (60/60)"
     );
-    assert_eq!(tested_sorted.len(), 58);
+    assert_eq!(tested_sorted.len(), 60);
 }
 
 #[test]
-fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_58_codecs() {
+fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_60_codecs() {
     let tree = build_huffman_16_tree();
     let row_dict = prng_bytes(0x20000, 0x1122_3344_5566_7788);
     let tile_dict = prng_bytes(256 * 32, 0x8877_6655_4433_2211);
@@ -1116,6 +1141,8 @@ fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_58_cod
             check("ws-rowdict-rle-sized", src, limit, rowdict_rle::decode(src, &row_dict, Some((limit.min(32) / 4) * 4), limit));
             check("ws-tiledict-rle", src, limit, tiledict_rle::decode(src, &tile_dict, None, limit));
             check("ws-tiledict-rle-sized", src, limit, tiledict_rle::decode(src, &tile_dict, Some((limit.min(64) / 32) * 32), limit));
+            check("ws-unary16-lz-rle-inc", src, limit, unary16_lz_rle_inc::decode(src, limit));
+            check("ws-nibble-word-rle", src, limit, nibble_word_rle::decode(src, limit));
         }
     }
 }

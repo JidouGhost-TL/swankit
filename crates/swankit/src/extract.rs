@@ -130,6 +130,10 @@ pub enum Codec {
     RowdictRle,
     #[serde(rename = "tiledict-rle")]
     TiledictRle,
+    #[serde(rename = "unary16-lz-rle-inc")]
+    Unary16LzRleInc,
+    #[serde(rename = "nibble-word-rle")]
+    NibbleWordRle,
     #[serde(skip_deserializing)]
     LzssBeUnits(TokenParameters),
 }
@@ -793,6 +797,16 @@ impl CodecDefinition {
                 self.max_output,
             ),
             Codec::TilemapWordRle => compress::tilemap_word_rle::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
+            Codec::Unary16LzRleInc => compress::unary16_lz_rle_inc::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
+            Codec::NibbleWordRle => compress::nibble_word_rle::decode_with_history(
                 source,
                 &self.history,
                 self.max_output,

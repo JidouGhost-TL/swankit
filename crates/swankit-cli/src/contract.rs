@@ -472,6 +472,20 @@ static FORMATS: &[FormatCapability] = &[
         tier: 2,
         notes: "32-byte 4bpp tile dictionary RLE codec with repeat/increment/literal 14-bit index commands and deterministic encoder",
     },
+    FormatCapability {
+        id: "ws-unary16-lz-rle-inc",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "16-bit LSB flag-word unary-prefix LZ77, RLE fill, and incrementing-run codec with deterministic encoder",
+    },
+    FormatCapability {
+        id: "ws-nibble-word-rle",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "8-mode MSB-first nibble-stream 16-bit word RLE/packing codec with 9-byte header and deterministic encoder",
+    },
     // Graphics (ws-gfx)
     FormatCapability {
         id: "ws-tile-2bpp",

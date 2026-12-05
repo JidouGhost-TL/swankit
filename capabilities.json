@@ -698,6 +698,30 @@
         "parse",
         "decode",
         "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-unary16-lz-rle-inc",
+      "notes": "16-bit LSB flag-word unary-prefix LZ77, RLE fill, and incrementing-run codec with deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-nibble-word-rle",
+      "notes": "8-mode MSB-first nibble-stream 16-bit word RLE/packing codec with 9-byte header and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
         "edit"
       ],
       "category": "gfx",

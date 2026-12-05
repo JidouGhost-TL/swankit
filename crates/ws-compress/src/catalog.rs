@@ -59,6 +59,8 @@ pub const MAP_WORD16_RLE_ID: FormatId = FormatId::new("ws-map-word16-rle");
 pub const TILEMAP_WORD_RLE_ID: FormatId = FormatId::new("ws-tilemap-word-rle");
 pub const ROWDICT_RLE_ID: FormatId = FormatId::new("ws-rowdict-rle");
 pub const TILEDICT_RLE_ID: FormatId = FormatId::new("ws-tiledict-rle");
+pub const UNARY16_LZ_RLE_INC_ID: FormatId = FormatId::new("ws-unary16-lz-rle-inc");
+pub const NIBBLE_WORD_RLE_ID: FormatId = FormatId::new("ws-nibble-word-rle");
 
 /// Explicit decode-only LZS2 container; no automatic probe or encoder.
 pub const LZS2_FORMAT: FormatDescriptor = {
@@ -329,6 +331,16 @@ pub const FORMATS: &[FormatDescriptor] = &[
     descriptor(
         TILEDICT_RLE_ID,
         "ws-tiledict-rle",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        UNARY16_LZ_RLE_INC_ID,
+        "ws-unary16-lz-rle-inc",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        NIBBLE_WORD_RLE_ID,
+        "ws-nibble-word-rle",
         Confidence::CorpusBacked,
     ),
 ];
@@ -1664,6 +1676,54 @@ pub const EMBEDDED: &[EmbeddedFormatSupport] = &[
         },
         corpus_evidence: Some(CorpusEvidence {
             handler: "ws-compress-tiledict-rle",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: UNARY16_LZ_RLE_INC_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "unary16-lz-rle-inc",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-unary16-lz-rle-inc",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: NIBBLE_WORD_RLE_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "nibble-word-rle",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-nibble-word-rle",
             sample_floor: 1,
         }),
     },
