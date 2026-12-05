@@ -7,8 +7,9 @@ use crate::map::{parse_rgb, Asset, AssetMap, Kind, Layer, SpriteLayer, Window};
 use crate::text::Charmaps;
 use formatkit_core::{Image, Result};
 use formatkit_pixel::{
-    grayscale_palette, nearest_palette_index, render_palette_swatch as fk_render_palette_swatch,
-    rgb444_le_words_to_rgba, PaletteDistanceMetric, PaletteSwatchLayout,
+    grayscale_palette, nearest_palette_index,
+    render_palette_swatch_into as fk_render_palette_swatch_into, rgb444_le_words_to_rgba,
+    PaletteDistanceMetric, PaletteSwatchLayout,
 };
 use std::collections::BTreeMap;
 use ws_gfx::{
@@ -292,15 +293,15 @@ pub fn render_palette_swatch_cols(set: &[Option<[Rgba; 16]>], cols: usize) -> Re
         .ok_or_else(|| malformed("swatch height overflow"))?;
     let w_u32 = u32::try_from(w).map_err(|_| malformed("swatch width overflow"))?;
     let h_u32 = u32::try_from(h).map_err(|_| malformed("swatch height overflow"))?;
-    let _ = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "swatch")?;
+    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "swatch")?;
     let mut flat_palette = Vec::with_capacity(rows.len() * cols);
     for row in &rows {
         flat_palette.extend_from_slice(&row[..cols]);
     }
     let layout = PaletteSwatchLayout::new(cols as u32, 8);
-    let (rw, rh, rgba) =
-        fk_render_palette_swatch(&flat_palette, layout).map_err(|e| malformed(e.to_string()))?;
-    Image::try_new(rw, rh, rgba)
+    fk_render_palette_swatch_into(&flat_palette, layout, &mut rgba)
+        .map_err(|e| malformed(e.to_string()))?;
+    Image::try_new(w_u32, h_u32, rgba)
 }
 
 /// Render a palette asset's swatch image using its format's colour count (4 for `rgb444-4color`, 16 otherwise).
