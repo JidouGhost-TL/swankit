@@ -73,17 +73,20 @@ fn palette_from_swatch(image: &Image, old: &[u8], cols: usize) -> Result<Vec<u8>
             rows * 8
         )));
     }
+    let layout = formatkit_pixel::palette::PaletteSwatchLayout::new(cols as u32, 8);
+    let sampled = formatkit_pixel::palette::sample_palette_swatch(
+        &image.rgba,
+        image.width,
+        image.height,
+        layout,
+        rows * cols,
+    )
+    .map_err(|e| malformed(e.to_string()))?;
     let mut out = Vec::with_capacity(old.len());
-    for r in 0..rows {
-        for c in 0..cols {
-            let at = ((r * 8 + 4) * expected_w as usize + c * 8 + 4) * 4;
-            let px = &image.rgba[at..at + 3];
-            let q = |v: u8| ((u16::from(v) + 8) / 17).min(15);
-            let word = (q(px[0]) << 8) | (q(px[1]) << 4) | q(px[2]);
-            let old_word =
-                u16::from_le_bytes([old[(r * cols + c) * 2], old[(r * cols + c) * 2 + 1]]);
-            out.extend_from_slice(&((old_word & 0xf000) | word).to_le_bytes());
-        }
+    for (idx, rgba) in sampled.into_iter().enumerate() {
+        let word = formatkit_pixel::rgba8_to_rgb444(rgba);
+        let old_word = u16::from_le_bytes([old[idx * 2], old[idx * 2 + 1]]);
+        out.extend_from_slice(&((old_word & 0xf000) | word).to_le_bytes());
     }
     Ok(out)
 }

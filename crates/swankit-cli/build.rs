@@ -9,7 +9,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", workspace_toml.display());
 
     let formatkit_version =
-        extract_formatkit_version(&workspace_toml).unwrap_or_else(|| "0.1.19".to_string());
+        extract_formatkit_version(&workspace_toml).unwrap_or_else(|| "0.1.20".to_string());
     println!("cargo:rustc-env=SWANKIT_FORMATKIT_VERSION={formatkit_version}");
 
     let target = env::var("TARGET").unwrap_or_else(|_| "unknown".to_string());

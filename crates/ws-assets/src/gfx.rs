@@ -7,7 +7,8 @@ use crate::map::{parse_rgb, Asset, AssetMap, Kind, Layer, SpriteLayer, Window};
 use crate::text::Charmaps;
 use formatkit_core::{Image, Result};
 use formatkit_pixel::{
-    grayscale_palette, nearest_palette_index, rgb444_to_rgba, PaletteDistanceMetric,
+    grayscale_palette, nearest_palette_index, render_palette_swatch as fk_render_palette_swatch,
+    rgb444_le_words_to_rgba, PaletteDistanceMetric, PaletteSwatchLayout,
 };
 use std::collections::BTreeMap;
 use ws_gfx::{
@@ -109,8 +110,16 @@ pub fn palette_colors(
                 }
                 for (i, chunk) in bytes.chunks_exact(8).enumerate() {
                     let mut p = [[0, 0, 0, 255]; 16];
-                    for (c, word) in chunk.chunks_exact(2).enumerate() {
-                        p[c] = rgb444_to_rgba(u16::from_le_bytes([word[0], word[1]]));
+                    let mut flat = [0u8; 16];
+                    rgb444_le_words_to_rgba(chunk, &mut flat)
+                        .map_err(|e| malformed(e.to_string()))?;
+                    for c in 0..4 {
+                        p[c] = [
+                            flat[c * 4],
+                            flat[c * 4 + 1],
+                            flat[c * 4 + 2],
+                            flat[c * 4 + 3],
+                        ];
                     }
                     set[first + i] = Some(p);
                 }
@@ -224,8 +233,15 @@ pub fn parse_palette_override(bytes: &[u8]) -> Result<[Rgba; 16]> {
     match bytes.len() {
         8 => {
             let mut out = [[0, 0, 0, 255]; 16];
-            for (c, word) in bytes.chunks_exact(2).enumerate() {
-                out[c] = rgb444_to_rgba(u16::from_le_bytes([word[0], word[1]]));
+            let mut flat = [0u8; 16];
+            rgb444_le_words_to_rgba(bytes, &mut flat).map_err(|e| malformed(e.to_string()))?;
+            for c in 0..4 {
+                out[c] = [
+                    flat[c * 4],
+                    flat[c * 4 + 1],
+                    flat[c * 4 + 2],
+                    flat[c * 4 + 3],
+                ];
             }
             Ok(out)
         }
@@ -276,13 +292,15 @@ pub fn render_palette_swatch_cols(set: &[Option<[Rgba; 16]>], cols: usize) -> Re
         .ok_or_else(|| malformed("swatch height overflow"))?;
     let w_u32 = u32::try_from(w).map_err(|_| malformed("swatch width overflow"))?;
     let h_u32 = u32::try_from(h).map_err(|_| malformed("swatch height overflow"))?;
-    let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "swatch")?;
-    for y in 0..h {
-        for x in 0..w {
-            rgba.extend_from_slice(&rows[y / 8][x / 8]);
-        }
+    let _ = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "swatch")?;
+    let mut flat_palette = Vec::with_capacity(rows.len() * cols);
+    for row in &rows {
+        flat_palette.extend_from_slice(&row[..cols]);
     }
-    Image::try_new(w_u32, h_u32, rgba)
+    let layout = PaletteSwatchLayout::new(cols as u32, 8);
+    let (rw, rh, rgba) =
+        fk_render_palette_swatch(&flat_palette, layout).map_err(|e| malformed(e.to_string()))?;
+    Image::try_new(rw, rh, rgba)
 }
 
 /// Render a palette asset's swatch image using its format's colour count (4 for `rgb444-4color`, 16 otherwise).

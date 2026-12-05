@@ -8,12 +8,11 @@
 //!     - `distance = 4096 - (token & 0x0FFF)` (`1..=4096`).
 //!     - `length = (token >> 12) + 3` (`3..=18`).
 //!     - Copy `length` bytes byte-by-byte from `out.len() - distance` (overlap allowed).
-use crate::match_finder::HashChain;
 use crate::{input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
     decode_flag_lzss_actions, FlagAction, FlagBitOrder, FlagLzssConfig, FlagPolarity, FlagWidth,
-    OvershootPolicy,
 };
+use formatkit_codec::sliding_window::HashMatcher;
 use formatkit_core::{u16_at, Error, Result, Writer};
 
 /// Decode through the `0x0000` match token, leaving trailing carrier bytes unconsumed.
@@ -25,12 +24,11 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let history = &history[history.len().saturating_sub(4096)..];
     let limit = max_output.min(MAX_DECODED);
-    let config = FlagLzssConfig {
-        flag_width: FlagWidth::U8,
-        bit_order: FlagBitOrder::LsbFirst,
-        polarity: FlagPolarity::LiteralIsOne,
-        overshoot: OvershootPolicy::Reject,
-    };
+    let config = FlagLzssConfig::new(
+        FlagWidth::U8,
+        FlagBitOrder::LsbFirst,
+        FlagPolarity::LiteralIsOne,
+    );
     let mut saw_eof = false;
     let outcome = decode_flag_lzss_actions(src, history, None, limit, config, |buf, pos| {
         let token = u16_at(buf, pos)?;
@@ -59,7 +57,7 @@ pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Res
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     input_size(src)?;
     let mut w = Writer::new();
-    let mut chain = HashChain::new(4096);
+    let mut matcher = HashMatcher::new(4096);
     let mut flags: u8 = 0;
     let mut bit: u8 = 0;
     let mut group = Vec::with_capacity(16);
@@ -76,23 +74,18 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
 
     let mut i = 0usize;
     while i < src.len() {
-        let max_dist = i.min(4096);
-        let mut matched = chain.find_best(src, i, 3, 18, max_dist);
         // `len == 3 && dist == 4096` would encode as `0x0000` (the EOF terminator).
-        if let Some((4096, 3)) = matched {
-            matched = chain.find_best(src, i, 3, 18, i.min(4095));
-        }
+        let matched =
+            matcher.find_longest_match_filtered(src, i, 1, 3, 18, |dist, len| !(dist == 4096 && len == 3));
 
         if let Some((dist, len)) = matched {
             let token = (((len - 3) as u16) << 12) | ((4096 - dist) as u16);
             debug_assert_ne!(token, 0);
             group.extend_from_slice(&token.to_le_bytes());
-            chain.insert_range3(src, i, len);
             i += len;
         } else {
             flags |= 1u8 << bit;
             group.push(src[i]);
-            chain.insert3(src, i);
             i += 1;
         }
 

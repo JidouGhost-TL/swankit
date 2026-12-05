@@ -4,16 +4,14 @@ use crate::{input_size, map_flag_lzss_err, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::find_longest_match;
 use formatkit_codec::flag_lzss::{
     decode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
-    OvershootPolicy,
 };
 use formatkit_core::{u16_at, Result};
 
-const CONFIG: FlagLzssConfig = FlagLzssConfig {
-    flag_width: FlagWidth::U8,
-    bit_order: FlagBitOrder::LsbFirst,
-    polarity: FlagPolarity::LiteralIsOne,
-    overshoot: OvershootPolicy::Reject,
-};
+const CONFIG: FlagLzssConfig = FlagLzssConfig::new(
+    FlagWidth::U8,
+    FlagBitOrder::LsbFirst,
+    FlagPolarity::LiteralIsOne,
+);
 
 pub fn decode(src: &[u8], decoded_size: usize, max_output: usize) -> Result<DecodeOutcome> {
     decode_with_history(src, &[], decoded_size, max_output)

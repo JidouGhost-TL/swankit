@@ -9,12 +9,12 @@ use formatkit_codec::flag_lzss::{
 };
 use formatkit_core::{u16_at, u8_at, Result};
 
-const CONFIG: FlagLzssConfig = FlagLzssConfig {
-    flag_width: FlagWidth::U8,
-    bit_order: FlagBitOrder::LsbFirst,
-    polarity: FlagPolarity::LiteralIsZero,
-    overshoot: OvershootPolicy::ClampToDecodedSize,
-};
+const CONFIG: FlagLzssConfig = FlagLzssConfig::new(
+    FlagWidth::U8,
+    FlagBitOrder::LsbFirst,
+    FlagPolarity::LiteralIsZero,
+)
+.with_overshoot(OvershootPolicy::ClampToDecodedSize);
 
 /// Decode an explicitly sized stream without assuming initial history.
 ///

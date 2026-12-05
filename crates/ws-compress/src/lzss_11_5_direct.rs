@@ -8,11 +8,10 @@
 //!   - `0`: `u16_le` back-reference word `w` with
 //!     `length = ((w >> 8) & 0x1f) + 3` (`3..=34`) and
 //!     direct negative distance `dist = ((w >> 13) << 8) | (w & 0xff)` (`1..=2047`).
-use crate::match_finder::HashChain;
 use crate::{input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
-    decode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
-    OvershootPolicy,
+    decode_flag_lzss, encode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssEncodeConfig,
+    FlagLzssMatch, FlagPolarity, FlagWidth,
 };
 use formatkit_core::{u16_at, Error, Reader, Result, Writer};
 
@@ -27,12 +26,11 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let declared = usize::from(r.u16_le()?);
     let _tag = r.u16_le()?;
     let header_len = r.pos();
-    let config = FlagLzssConfig {
-        flag_width: FlagWidth::U8,
-        bit_order: FlagBitOrder::LsbFirst,
-        polarity: FlagPolarity::LiteralIsOne,
-        overshoot: OvershootPolicy::Reject,
-    };
+    let config = FlagLzssConfig::new(
+        FlagWidth::U8,
+        FlagBitOrder::LsbFirst,
+        FlagPolarity::LiteralIsOne,
+    );
     let outcome = decode_flag_lzss(&src[header_len..], &[], declared, limit, config, |buf, pos| {
         let w = u16_at(buf, pos)?;
         let length = usize::from((w >> 8) & 0x1f) + MIN_MATCH;
@@ -66,39 +64,20 @@ pub fn encode_with_tag(src: &[u8], tag: u16) -> Result<Vec<u8>> {
         return Ok(w.into_vec());
     }
 
-    let mut chain = HashChain::new(MAX_DIST);
-    let mut pos = 0usize;
-    while pos < src.len() {
-        let mut flags = 0u8;
-        let mut group = [0u8; 16];
-        let mut group_len = 0usize;
-        for bit in 0..8 {
-            if pos >= src.len() {
-                break;
-            }
-            if let Some((best_dist, best_len)) =
-                chain.find_best(src, pos, MIN_MATCH, MAX_MATCH, pos.min(MAX_DIST))
-            {
-                let word = (((best_dist >> 8) as u16) << 13)
-                    | ((((best_len - MIN_MATCH) & 0x1f) as u16) << 8)
-                    | ((best_dist & 0xff) as u16);
-                let bytes = word.to_le_bytes();
-                group[group_len] = bytes[0];
-                group[group_len + 1] = bytes[1];
-                group_len += 2;
-                chain.insert_range3(src, pos, best_len);
-                pos += best_len;
-            } else {
-                flags |= 1 << bit;
-                group[group_len] = src[pos];
-                group_len += 1;
-                chain.insert3(src, pos);
-                pos += 1;
-            }
-        }
-        w.u8(flags);
-        w.bytes(&group[..group_len]);
-    }
+    let config = FlagLzssConfig::new(
+        FlagWidth::U8,
+        FlagBitOrder::LsbFirst,
+        FlagPolarity::LiteralIsOne,
+    );
+    let enc_cfg = FlagLzssEncodeConfig::new(config, MAX_DIST, MIN_MATCH, MAX_MATCH);
+    let body = encode_flag_lzss(src, enc_cfg, |best_dist, best_len, group| {
+        let word = (((best_dist >> 8) as u16) << 13)
+            | ((((best_len - MIN_MATCH) & 0x1f) as u16) << 8)
+            | ((best_dist & 0xff) as u16);
+        group.extend_from_slice(&word.to_le_bytes());
+        Ok(())
+    })?;
+    w.bytes(&body);
 
     Ok(w.into_vec())
 }

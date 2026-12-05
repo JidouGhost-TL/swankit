@@ -38,7 +38,6 @@ pub mod lzss_token_be;
 pub mod lzss_u16_zero;
 pub mod lzss_u8_neg12_zero;
 pub mod mask16_fill;
-mod match_finder;
 pub mod nibble_eg1_rle;
 pub mod nibble_lzss_ring8;
 pub mod okumura;

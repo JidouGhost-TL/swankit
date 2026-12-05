@@ -8,8 +8,8 @@
 //!   `((cmd >> 10) & 0x0f) * 2` literal bytes, then copy
 //!   `(((cmd >> 8) & 0x03) + 2) * 2` bytes from `dist = (cmd & 0x00ff) * 2`.
 //! - Otherwise: literal run of `cmd * 2` bytes.
-use crate::match_finder::HashChain;
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::sliding_window::{HashIndexMode, HashMatcher};
 use formatkit_core::{Error, Reader, Result, Writer};
 
 /// Decode a self-delimiting counted-command word-aligned LZ stream.
@@ -80,7 +80,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     }
     let mut cmds: Vec<u16> = Vec::with_capacity(src.len() / 8 + 1);
     let mut lits: Vec<u8> = Vec::with_capacity(src.len());
-    let mut chain = HashChain::new(0x03ff);
+    let mut matcher = HashMatcher::with_mode(0x03ff * 2, HashIndexMode::Word16Pair);
     let mut pending_start = 0usize;
     let mut pending_words = 0usize;
     let mut pos = 0usize;
@@ -98,8 +98,9 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         };
 
     while pos < src.len() {
-        let wpos = pos / 2;
-        if let Some((dist_w, len_w)) = chain.find_best_word(src, wpos, 33, wpos.min(0x03ff)) {
+        if let Some((dist_b, len_b)) = matcher.find_longest_match(src, pos, 2, 4, 33 * 2) {
+            let dist_w = dist_b / 2;
+            let len_w = len_b / 2;
             if pending_words <= 0x0f && dist_w <= 0xff && len_w <= 5 {
                 let cmd = 0x4000u16
                     | ((pending_words as u16) << 10)
@@ -108,7 +109,6 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 cmds.push(cmd);
                 lits.extend_from_slice(&src[pending_start..pending_start + pending_words * 2]);
                 pending_words = 0;
-                chain.insert_word_range2(src, wpos, len_w);
                 pos += len_w * 2;
                 pending_start = pos;
                 continue;
@@ -119,7 +119,6 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             }
             let cmd = 0x8000u16 | (((len_w - 2) as u16) << 10) | (dist_w as u16);
             cmds.push(cmd);
-            chain.insert_word_range2(src, wpos, len_w);
             pos += len_w * 2;
             pending_start = pos;
         } else {
@@ -127,7 +126,6 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 pending_start = pos;
             }
             pending_words += 1;
-            chain.insert_word2(src, wpos);
             pos += 2;
         }
     }

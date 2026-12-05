@@ -110,7 +110,7 @@ mod tests {
         assert!(decode(&[0, 0], 32).is_err());
         assert!(decode(&[1, 0, 0, 0x80], 32).is_err());
         assert!(decode(&[1, 0, 1, 0x80], 32).is_err());
-        assert_eq!(decode(&[1, 0, 0, 0], 0).unwrap().bytes, []);
+        assert_eq!(decode(&[1, 0, 0, 0], 0).unwrap().bytes, [0u8; 0]);
         let src = [1, 0, 1, 0, 7, 9];
         assert_eq!(decode_at(&src, 2, 0xfffa).unwrap().bytes, [7, 9]);
         assert!(decode_at(&src, 2, 0xfffb).is_err());

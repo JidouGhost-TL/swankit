@@ -12,12 +12,12 @@
 //! reads `u16_le plane_len`, and either copies `2 * (plane_len & 0x7fff)` raw
 //! bytes (`bit 15 == 1`) or runs two sequential single-plane LZSS passes
 //! interleaved into even (`2 * i`) and odd (`2 * i + 1`) output bytes.
-use crate::match_finder::HashChain;
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
-    decode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
-    OvershootPolicy,
+    decode_flag_lzss, encode_flag_lzss, FlagBitOrder, FlagLzssConfig, FlagLzssEncodeConfig,
+    FlagLzssMatch, FlagPolarity, FlagWidth,
 };
+use formatkit_codec::sliding_window::HashIndexMode;
 use formatkit_core::{u8_at, Error, Reader, Result};
 
 fn decode_plane_into(
@@ -97,12 +97,11 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 
     let out_len = usize::from(header);
     let header_len = reader.pos();
-    let config = FlagLzssConfig {
-        flag_width: FlagWidth::U8,
-        bit_order: FlagBitOrder::LsbFirst,
-        polarity: FlagPolarity::LiteralIsOne,
-        overshoot: OvershootPolicy::Reject,
-    };
+    let config = FlagLzssConfig::new(
+        FlagWidth::U8,
+        FlagBitOrder::LsbFirst,
+        FlagPolarity::LiteralIsOne,
+    );
     let outcome = decode_flag_lzss(&src[header_len..], &[], out_len, limit, config, |buf, pos| {
         let b0 = u8_at(buf, pos)?;
         let b1 = u8_at(buf, pos + 1)?;
@@ -160,35 +159,22 @@ pub fn decode_2plane(src: &[u8], header_skip: usize, max_output: usize) -> Resul
 }
 
 fn encode_plane(data: &[u8], out: &mut Vec<u8>) {
-    let n = data.len();
-    let mut chain = HashChain::new(2047);
-    let mut pos = 0usize;
-    while pos < n {
-        let flag_pos = out.len();
-        out.push(0);
-        let mut flags = 0u8;
-        for bit in 0..8 {
-            if pos >= n {
-                break;
-            }
-            if let Some((best_dist, best_len)) =
-                chain.find_best(data, pos, 2, 33, pos.min(2047))
-            {
-                let b0 = (((best_len - 2) as u8) << 3) | (((best_dist >> 8) & 0x07) as u8);
-                let b1 = (best_dist & 0xff) as u8;
-                out.push(b0);
-                out.push(b1);
-                chain.insert_range2(data, pos, best_len);
-                pos += best_len;
-            } else {
-                flags |= 1 << bit;
-                out.push(data[pos]);
-                chain.insert2(data, pos);
-                pos += 1;
-            }
-        }
-        out[flag_pos] = flags;
-    }
+    let config = FlagLzssConfig::new(
+        FlagWidth::U8,
+        FlagBitOrder::LsbFirst,
+        FlagPolarity::LiteralIsOne,
+    );
+    let enc_cfg =
+        FlagLzssEncodeConfig::new(config, 2047, 2, 33).with_index_mode(HashIndexMode::Byte2);
+    let body = encode_flag_lzss(data, enc_cfg, |best_dist, best_len, group| {
+        let b0 = (((best_len - 2) as u8) << 3) | (((best_dist >> 8) & 0x07) as u8);
+        let b1 = (best_dist & 0xff) as u8;
+        group.push(b0);
+        group.push(b1);
+        Ok(())
+    })
+    .expect("valid FlagLzssEncodeConfig");
+    out.extend_from_slice(&body);
 }
 
 /// Deterministic single-plane encoder (supports `1..=32767` bytes).

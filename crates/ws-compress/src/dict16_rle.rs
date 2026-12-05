@@ -17,15 +17,6 @@
 use crate::{grow, DecodeOutcome, MAX_DECODED};
 use formatkit_core::{Error, MsbBitCursor, MsbBitWriter, Reader, Result};
 
-#[inline]
-fn read_bits(br: &mut MsbBitCursor<'_>, n: u32) -> Result<u8> {
-    br.read(n).map(|v| v as u8).ok_or_else(|| Error::Truncated {
-        offset: 19 + br.byte_extent(),
-        needed: 1,
-        available: 0,
-    })
-}
-
 /// Decode a self-terminated 16-byte FIFO dictionary + repeat-last-byte stream.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     if src.len() < 20 {
@@ -56,14 +47,14 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     out.push(last_byte);
 
     while out.len() < out_len {
-        if read_bits(&mut br, 1)? == 1 {
+        if br.read_checked(1)? == 1 {
             out.push(last_byte);
-        } else if read_bits(&mut br, 1)? == 1 {
-            let idx = usize::from(read_bits(&mut br, 4)?);
+        } else if br.read_checked(1)? == 1 {
+            let idx = br.read_checked(4)? as usize;
             last_byte = dict[idx];
             out.push(last_byte);
         } else {
-            let val = read_bits(&mut br, 8)?;
+            let val = br.read_checked(8)? as u8;
             last_byte = val;
             dict[dict_idx] = val;
             dict_idx = (dict_idx + 1) & 0x0f;

@@ -79,7 +79,7 @@ mod tests {
         let got = decode(&[0, 3, 0, 9, 8, 7, 0xaa], 3).unwrap();
         assert_eq!(got.bytes, [9, 8, 7]);
         assert_eq!(got.consumed, 6);
-        assert_eq!(decode(&[0, 0, 0], 0).unwrap().bytes, []);
+        assert_eq!(decode(&[0, 0, 0], 0).unwrap().bytes, [0u8; 0]);
         let mut stream = vec![7, 0xff, 0xff];
         stream.extend(0..16);
         stream.extend([0, 0, 0, 0, 0xaa]);

@@ -7,9 +7,9 @@
 //!   - `1, 0`: literal run of `next_byte + 11` bytes.
 //!   - `1, 1`: `u16_le w` with `dist = (w & 0x0fff) + 1`, `len = (w >> 12) & 0x0f`;
 //!     if `len == 0`, `len = next_byte + 16`; copy `len + 2` bytes from `out[-dist]`.
-use crate::match_finder::HashChain;
 use crate::{input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::counted_lsb;
+use formatkit_codec::sliding_window::HashMatcher;
 use formatkit_core::{Error, Reader, Result, WorkBudget, WorkLimits, Writer};
 
 /// Decode a big-endian token-counted bit-flag LZSS stream.
@@ -76,7 +76,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     }
 
     let mut enc = BitEncoder::with_capacity(src.len());
-    let mut chain = HashChain::new(4096);
+    let mut matcher = HashMatcher::new(4096);
     let mut pos = 0usize;
     let mut pending_lits = 0usize;
     let mut pending_start = 0usize;
@@ -114,7 +114,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         };
 
     while pos < src.len() {
-        if let Some((dist, len)) = chain.find_best(src, pos, 3, 273, pos.min(4096)) {
+        if let Some((dist, len)) = matcher.find_longest_match(src, pos, 1, 3, 273) {
             if pending_lits > 0 {
                 flush_lits(&mut enc, &mut tokens, pending_start, pending_lits)?;
                 pending_lits = 0;
@@ -131,7 +131,6 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 enc.push_byte((adj - 16) as u8);
             }
             inc_tokens(&mut tokens)?;
-            chain.insert_range3(src, pos, len);
             pos += len;
             pending_start = pos;
         } else {
@@ -139,7 +138,6 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 pending_start = pos;
             }
             pending_lits += 1;
-            chain.insert3(src, pos);
             pos += 1;
         }
     }

@@ -59,15 +59,25 @@ impl ColorPalettes {
     /// Parse exactly the 512-byte little-endian RGB444 palette region.
     /// Reserved high bits are ignored; each channel expands by nibble replication.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let mut reader = Reader::new(bytes);
-        let mut palettes = [[[0; 4]; 16]; 16];
-        for palette in &mut palettes {
-            for color in palette {
-                *color = formatkit_pixel::rgb444_to_rgba(reader.u16_le()?);
-            }
+        if bytes.len() < 512 {
+            return Err(formatkit_core::Error::Truncated {
+                offset: bytes.len(),
+                needed: 512 - bytes.len(),
+                available: 0,
+            });
         }
-        if reader.remaining() != 0 {
-            return Err(formatkit_core::Error::Trailing(reader.remaining()));
+        if bytes.len() > 512 {
+            return Err(formatkit_core::Error::Trailing(bytes.len() - 512));
+        }
+        let mut flat = [0u8; 256 * 4];
+        formatkit_pixel::rgb444_le_words_to_rgba(bytes, &mut flat)
+            .map_err(|e| formatkit_core::Error::Malformed(e.to_string().into()))?;
+        let mut palettes = [[[0; 4]; 16]; 16];
+        for (p, palette) in palettes.iter_mut().enumerate() {
+            for (c, color) in palette.iter_mut().enumerate() {
+                let off = (p * 16 + c) * 4;
+                *color = [flat[off], flat[off + 1], flat[off + 2], flat[off + 3]];
+            }
         }
         Ok(Self { palettes })
     }

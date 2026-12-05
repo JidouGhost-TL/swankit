@@ -6,9 +6,8 @@
 //!   with `length = (hi & 0x1f) + 3` (`3..=34`) and `pos = ((hi >> 5) << 8) | lo`
 //!   (`0..=2047`).
 //! - 2048-byte zero-initialized ring buffer starting at cursor `0x7de` (`2014`).
-use crate::match_finder::HashChain;
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
-use formatkit_codec::sliding_window::RingBuffer;
+use formatkit_codec::sliding_window::{HashMatcher, RingBuffer};
 use formatkit_core::{Error, Reader, Result, Writer};
 
 const RING_SIZE: usize = 2048;
@@ -72,7 +71,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         return Ok(w.into_vec());
     }
 
-    let mut chain = HashChain::new(RING_SIZE - 34);
+    let mut matcher = HashMatcher::new(RING_SIZE - 34);
     let mut cursor = RING_INIT;
     let mut pos = 0usize;
 
@@ -99,9 +98,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                     best_pos = (cursor + 34) & RING_MASK;
                 }
                 if best_len < max_len {
-                    if let Some((dist, len)) =
-                        chain.find_best(src, pos, 3, max_len, pos.min(RING_SIZE - 34))
-                    {
+                    if let Some((dist, len)) = matcher.find_longest_match(src, pos, 1, 3, max_len) {
                         if len > best_len {
                             best_len = len;
                             best_pos = cursor.wrapping_sub(dist) & RING_MASK;
@@ -115,14 +112,12 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 group[group_len] = lo;
                 group[group_len + 1] = hi;
                 group_len += 2;
-                chain.insert_range3(src, pos, best_len);
                 cursor = (cursor + best_len) & RING_MASK;
                 pos += best_len;
             } else {
                 flags |= 1 << bit;
                 group[group_len] = src[pos];
                 group_len += 1;
-                chain.insert3(src, pos);
                 cursor = (cursor + 1) & RING_MASK;
                 pos += 1;
             }

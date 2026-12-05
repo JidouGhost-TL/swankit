@@ -10,15 +10,6 @@ use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::sliding_window::RingBuffer;
 use formatkit_core::{Error, MsbBitCursor, MsbBitWriter, Reader, Result};
 
-#[inline]
-fn read_bits(br: &mut MsbBitCursor<'_>, n: u32) -> Result<u32> {
-    br.read(n).ok_or_else(|| Error::Truncated {
-        offset: br.byte_extent(),
-        needed: 1,
-        available: 0,
-    })
-}
-
 /// Decode one byte-LZSS stream prefixed by its little-endian `u16` byte length.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let mut r = Reader::new(src);
@@ -37,13 +28,13 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let mut out = Vec::with_capacity(out_len);
 
     while out.len() < out_len {
-        if read_bits(&mut br, 1)? == 1 {
-            let b = read_bits(&mut br, 8)? as u8;
+        if br.read_checked(1)? == 1 {
+            let b = br.read_checked(8)? as u8;
             ring.push(b);
             out.push(b);
         } else {
-            let pos = read_bits(&mut br, 8)? as usize;
-            let count = ((read_bits(&mut br, 3)? as usize) + 3).min(out_len - out.len());
+            let pos = br.read_checked(8)? as usize;
+            let count = ((br.read_checked(3)? as usize) + 3).min(out_len - out.len());
             let _ = ring.copy_match(pos, count, &mut out, out_len);
         }
     }

@@ -6,18 +6,9 @@
 //!   - `dist == 0`: end of stream (stop immediately).
 //!   - `dist != 0`: read 8-bit `raw_len`; `len = if raw_len == 0 { 256 } else { raw_len }`;
 //!     copy `len` bytes byte-by-byte from `out.len() - dist` (overlap allowed).
-use crate::match_finder::HashChain;
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Error, MsbBitCursor, MsbBitWriter, Result};
-
-#[inline]
-fn read_bits(br: &mut MsbBitCursor<'_>, n: u32) -> Result<u32> {
-    br.read(n).ok_or_else(|| Error::Truncated {
-        offset: br.byte_extent(),
-        needed: 1,
-        available: 0,
-    })
-}
+use formatkit_codec::sliding_window::{HashIndexMode, HashMatcher};
+use formatkit_core::{MsbBitCursor, MsbBitWriter, Result};
 
 /// Decode through the `dist == 0` EOF marker, leaving trailing carrier bytes unconsumed.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
@@ -32,16 +23,16 @@ pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Res
     let mut out = Vec::with_capacity(src.len().min(limit));
 
     loop {
-        if read_bits(&mut br, 1)? == 0 {
-            let b = read_bits(&mut br, 8)? as u8;
+        if br.read_checked(1)? == 0 {
+            let b = br.read_checked(8)? as u8;
             grow(&out, 1, limit)?;
             out.push(b);
         } else {
-            let dist = read_bits(&mut br, 8)? as usize;
+            let dist = br.read_checked(8)? as usize;
             if dist == 0 {
                 break;
             }
-            let raw_len = read_bits(&mut br, 8)? as usize;
+            let raw_len = br.read_checked(8)? as usize;
             let len = if raw_len == 0 { 256 } else { raw_len };
             copy_match(&mut out, history, dist, len, limit)?;
         }
@@ -57,22 +48,20 @@ pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Res
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     input_size(src)?;
     let mut bw = MsbBitWriter::with_capacity(src.len());
-    let mut chain = HashChain::new(255);
+    let mut matcher = HashMatcher::with_mode(255, HashIndexMode::Byte2);
     let mut i = 0usize;
 
     while i < src.len() {
         // Literal costs 9 bits; match costs 17 bits, so any match >= 2 bytes saves bits.
-        if let Some((dist, len)) = chain.find_best(src, i, 2, 256, i.min(255)) {
+        if let Some((dist, len)) = matcher.find_longest_match(src, i, 1, 2, 256) {
             bw.write_bit(true);
             bw.write_bits(dist as u32, 8)?;
             let raw_len = if len == 256 { 0u32 } else { len as u32 };
             bw.write_bits(raw_len, 8)?;
-            chain.insert_range2(src, i, len);
             i += len;
         } else {
             bw.write_bit(false);
             bw.write_bits(u32::from(src[i]), 8)?;
-            chain.insert2(src, i);
             i += 1;
         }
     }

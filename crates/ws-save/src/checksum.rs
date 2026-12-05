@@ -39,12 +39,12 @@ impl Rule {
         if matches!(self.unit, Unit::Word(_)) && !bytes.len().is_multiple_of(2) {
             return Err(Error::Malformed("odd word checksum extent".into()));
         }
-        FoldChecksum {
-            unit: match self.unit {
+        FoldChecksum::new(
+            match self.unit {
                 Unit::Byte => FoldUnit::Byte,
                 Unit::Word(endian) => FoldUnit::U16(endian),
             },
-            op: match self.fold {
+            match self.fold {
                 Fold::Sum => FoldOp::Sum,
                 Fold::Xor => FoldOp::Xor,
                 Fold::RotateThenSum(n) => FoldOp::RotateLeftThenSum(n),
@@ -53,10 +53,10 @@ impl Rule {
                     base: self.offset_base,
                 },
             },
-            bits: self.bits as u8,
-            seed: self.seed,
-            xor_out: self.xor_out,
-        }
+            self.bits as u8,
+        )
+        .with_seed(self.seed)
+        .with_xor_out(self.xor_out)
         .compute(bytes)
     }
 }

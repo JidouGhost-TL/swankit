@@ -7,12 +7,12 @@ use formatkit_codec::flag_lzss::{
 };
 use formatkit_core::{u16_at, Result};
 
-const CONFIG: FlagLzssConfig = FlagLzssConfig {
-    flag_width: FlagWidth::U8,
-    bit_order: FlagBitOrder::MsbFirst,
-    polarity: FlagPolarity::LiteralIsZero,
-    overshoot: OvershootPolicy::ClampToDecodedSize,
-};
+const CONFIG: FlagLzssConfig = FlagLzssConfig::new(
+    FlagWidth::U8,
+    FlagBitOrder::MsbFirst,
+    FlagPolarity::LiteralIsZero,
+)
+.with_overshoot(OvershootPolicy::ClampToDecodedSize);
 
 pub fn decode(src: &[u8], decoded_size: usize, max_output: usize) -> Result<DecodeOutcome> {
     decode_with_history(src, &[], decoded_size, max_output)

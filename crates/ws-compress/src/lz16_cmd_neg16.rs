@@ -12,8 +12,8 @@
 //!     - `(cmd & 0x8000) != 0`: backreference of `length = cmd & 0x7FFF` (`1..=32767`)
 //!       followed by `rel: i16_le` (`-32768..=-1`). Copy `length` bytes byte-by-byte
 //!       from `out.len() - (-rel as usize)` (overlapping copy allowed).
-use crate::match_finder::HashChain;
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::sliding_window::HashMatcher;
 use formatkit_core::{Error, Reader, Result, Writer};
 
 const MAX_RUN_LEN: usize = 0x7fff;
@@ -106,25 +106,21 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     // Placeholder for u16_le comp_size header.
     w.u16_le(0);
 
-    let mut chain = HashChain::new(MAX_DIST);
+    let mut matcher = HashMatcher::new(MAX_DIST);
     let mut i = 0usize;
     let mut lit_start = 0usize;
 
     while i < src.len() {
         let min_len = if lit_start < i { 6 } else { 4 };
-        if let Some((dist, len)) =
-            chain.find_best(src, i, min_len, MAX_RUN_LEN, i.min(MAX_DIST))
-        {
+        if let Some((dist, len)) = matcher.find_longest_match(src, i, 1, min_len, MAX_RUN_LEN) {
             flush_literals(&mut w, src, lit_start, i);
             let cmd = 0x8000u16 | (len as u16);
             let rel = (-(dist as i32)) as i16;
             w.u16_le(cmd);
             w.u16_le(rel as u16);
-            chain.insert_range3(src, i, len);
             i += len;
             lit_start = i;
         } else {
-            chain.insert3(src, i);
             i += 1;
         }
     }

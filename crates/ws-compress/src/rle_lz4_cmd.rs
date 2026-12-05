@@ -8,8 +8,8 @@
 //! - `0xc1..=0xff`: LZ back-reference of `count` bytes with 2-byte LE distance `u16_le + 1` (`1..=65536`).
 //!
 //! Stream extent is supplied by the enclosing carrier.
-use crate::match_finder::HashChain;
 use crate::{copy_match, grow, DecodeOutcome, MAX_STREAM_DECODED};
+use formatkit_codec::sliding_window::HashMatcher;
 use formatkit_core::{Error, Reader, Result};
 
 const MAX_CMD_COUNT: usize = 63;
@@ -62,7 +62,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     grow(&[], src.len(), MAX_STREAM_DECODED)?;
     let mut out = Vec::with_capacity(src.len());
-    let mut chain = HashChain::new(4096);
+    let mut matcher = HashMatcher::new(4096);
     let mut pos = 0usize;
     let mut lit_start = 0usize;
 
@@ -85,36 +85,16 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
 
         // 2. Check LZ back-reference (prefer 1-byte dist if tied; far must beat near by >= 2)
         let max_len = (src.len() - pos).min(MAX_CMD_COUNT);
-        let max_dist = pos.min(4096);
-        let mut best_near_len = 0usize;
-        let mut best_near_dist = 0usize;
-        let mut best_far_len = 0usize;
-        let mut best_far_dist = 0usize;
-
-        if max_len >= 3 && max_dist >= 1 {
-            chain.for_each_candidate3(src, pos, max_dist, |cand| {
-                if src[cand] == src[pos] && src[cand + 1] == src[pos + 1] && src[cand + 2] == src[pos + 2] {
-                    let mut l = 3usize;
-                    while l < max_len && src[cand + l] == src[pos + l] {
-                        l += 1;
-                    }
-                    let dist = pos - cand;
-                    if dist <= 256 {
-                        if l > best_near_len {
-                            best_near_len = l;
-                            best_near_dist = dist;
-                            if best_near_len == max_len {
-                                return false;
-                            }
-                        }
-                    } else if l >= 4 && l > best_far_len {
-                        best_far_len = l;
-                        best_far_dist = dist;
-                    }
-                }
-                true
-            });
-        }
+        let (best_near_dist, best_near_len) = matcher
+            .find_longest_match_filtered(src, pos, 1, 3, max_len, |dist, _| dist <= 256)
+            .unwrap_or((0, 0));
+        let (best_far_dist, best_far_len) = if best_near_len < max_len {
+            matcher
+                .find_longest_match(src, pos, 257, 4, max_len)
+                .unwrap_or((0, 0))
+        } else {
+            (0, 0)
+        };
 
         let (best_len, best_dist) = if best_far_len >= 4 && best_far_len > best_near_len + 1 {
             (best_far_len, best_far_dist)
@@ -126,7 +106,6 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             flush_literals(&mut out, src, lit_start, pos);
             out.push(0x40 | (rle as u8));
             out.push(src[pos]);
-            chain.insert_range3(src, pos, rle);
             pos += rle;
             lit_start = pos;
         } else if best_len >= 3 && (best_dist <= 256 || best_len >= 4) {
@@ -138,11 +117,9 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 out.push(0xc0 | (best_len as u8));
                 out.extend_from_slice(&((best_dist - 1) as u16).to_le_bytes());
             }
-            chain.insert_range3(src, pos, best_len);
             pos += best_len;
             lit_start = pos;
         } else {
-            chain.insert3(src, pos);
             pos += 1;
         }
     }

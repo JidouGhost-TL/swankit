@@ -13,8 +13,8 @@
 //! Matches copy byte-by-byte from `out.len() - dist`, permitting overlapping
 //! runs when `dist < len`. `dist == 0` or `dist > out.len() + history.len()`
 //! is rejected.
-use crate::match_finder::HashChain;
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::sliding_window::HashMatcher;
 use formatkit_core::{Error, Reader, Result, Writer};
 
 const MAX_LIT_RUN: usize = 127;
@@ -81,14 +81,14 @@ fn flush_literals(w: &mut Writer, src: &[u8], mut start: usize, end: usize) {
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     input_size(src)?;
     let mut w = Writer::new();
-    let mut chain = HashChain::new(MAX_DIST);
+    let mut matcher = HashMatcher::new(MAX_DIST);
     let mut i = 0usize;
     let mut lit_start = 0usize;
 
     while i < src.len() {
         let max_len = (src.len() - i).min(MAX_MATCH);
-        let (mut best_dist, mut best_len) = chain
-            .find_best(src, i, MIN_MATCH, MAX_MATCH, i.min(MAX_DIST))
+        let (mut best_dist, mut best_len) = matcher
+            .find_longest_match(src, i, 1, MIN_MATCH, MAX_MATCH)
             .unwrap_or((0, 0));
 
         // Explicitly check short-period RLE distances (1 and 2) in case hash chains are crowded.
@@ -125,11 +125,9 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
                 w.u8(dist_lo);
                 w.u8(b2);
             }
-            chain.insert_range3(src, i, best_len);
             i += best_len;
             lit_start = i;
         } else {
-            chain.insert3(src, i);
             i += 1;
         }
     }
