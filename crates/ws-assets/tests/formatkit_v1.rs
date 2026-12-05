@@ -2354,3 +2354,357 @@ fn formatkit_v1_rgb444_4color_palette_verify_extract_tiles_and_replace() {
     let bad_report = bad_loaded.verify(&bad_cm, &rom).unwrap();
     assert!(!bad_report.ok(), "12-byte rgb444-4color palette must fail verify");
 }
+
+#[test]
+fn verify_enforces_p0_palette_and_free_space_gates() {
+    let mut rom = vec![0xffu8; 65536];
+    // 0x0200..0x0220: valid 32B rgb444 palette (1 sub-palette)
+    for i in 0..16u16 {
+        let w = (i << 8) | (i << 4) | i;
+        rom[0x200 + usize::from(i) * 2..0x200 + usize::from(i) * 2 + 2]
+            .copy_from_slice(&w.to_le_bytes());
+    }
+    // 0x0240..0x0280: valid 64B rgb444 palette (32 words) with 1 bad word (3.125% <= 5%)
+    for i in 0..32u16 {
+        let w: u16 = if i == 0 { 0x1000 } else { 0x0123 };
+        rom[0x240 + usize::from(i) * 2..0x240 + usize::from(i) * 2 + 2]
+            .copy_from_slice(&w.to_le_bytes());
+    }
+    // 0x0280..0x02a0: corrupted 32B rgb444 palette (1/16 = 6.25% > 5% bad)
+    for i in 0..16u16 {
+        let w: u16 = if i == 3 { 0x2000 } else { 0x0456 };
+        rom[0x280 + usize::from(i) * 2..0x280 + usize::from(i) * 2 + 2]
+            .copy_from_slice(&w.to_le_bytes());
+    }
+    // 0x02c0..0x02d0: valid 16B rgb444-4color palette (2 sub-palettes)
+    for i in 0..8u16 {
+        let w = 0x0123u16;
+        rom[0x2c0 + usize::from(i) * 2..0x2c0 + usize::from(i) * 2 + 2]
+            .copy_from_slice(&w.to_le_bytes());
+    }
+    // 0x02e0..0x02e2: valid 2B mono-lut palette (nibbles <= 7)
+    rom[0x2e0..0x2e2].copy_from_slice(&[0x70, 0x35]);
+    // 0x02f0..0x02f2: invalid 2B mono-lut palette (nibble 8 > 7)
+    rom[0x2f0..0x2f2].copy_from_slice(&[0x80, 0x35]);
+    // 0x0300..0x0320: 1 4bpp tile (32B)
+    rom[0x300..0x320].fill(0x55);
+    // 0x0340..0x0350: 1 2bpp tile (16B)
+    rom[0x340..0x350].fill(0xaa);
+    // 0x0400..0x0410: data table (non-palette)
+    rom[0x400..0x410].fill(0x22);
+    // 0x1000..0x1100: uniform 0x11 free_space
+    rom[0x1000..0x1100].fill(0x11);
+    // 0x1200..0x1300: non-uniform free_space (one dirty byte)
+    rom[0x1200..0x1300].fill(0xff);
+    rom[0x1234] = 0x00;
+
+    let _ = ws_assets::fix_checksum(&mut rom).unwrap();
+    let rom_sha = sha256_hex(&rom);
+
+    let run_verify = |entries: serde_json::Value, free_space: serde_json::Value| {
+        let doc = serde_json::json!({
+            "schema": FORMATKIT_SCHEMA,
+            "schema_version": 1,
+            "kit": "swankit",
+            "media": {
+                "kind": "flat-rom",
+                "fingerprint": { "rom_sha256": rom_sha },
+                "total_bytes": rom.len()
+            },
+            "free_space": free_space,
+            "entries": entries
+        });
+        let loaded = LoadedAssetMap::from_json(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let map = loaded.to_asset_map().unwrap();
+        let cm = Charmaps::load(&map, |_| unreachable!()).unwrap();
+        loaded.verify(&cm, &rom).unwrap()
+    };
+
+    // Baseline valid map passes all P0 rules (including 3.125% hi_nibble <= 5% and uniform 0x11 free_space).
+    let ok_report = run_verify(
+        serde_json::json!([
+            {
+                "id": "pal.rgb32",
+                "offset": 0x200,
+                "size": 32,
+                "status": "mapped",
+                "format_id": "ws.palette.rgb444",
+                "mapping": { "kind": "raw-image" }
+            },
+            {
+                "id": "pal.rgb64",
+                "offset": 0x240,
+                "size": 64,
+                "status": "mapped",
+                "format_id": "ws.palette.rgb444",
+                "mapping": { "kind": "raw-image" }
+            },
+            {
+                "id": "pal.4c",
+                "offset": 0x2c0,
+                "size": 16,
+                "status": "mapped",
+                "format_id": "ws.palette.rgb444-4color",
+                "mapping": { "kind": "raw-image" }
+            },
+            {
+                "id": "pal.mono",
+                "offset": 0x2e0,
+                "size": 2,
+                "status": "mapped",
+                "format_id": "ws.palette.mono-lut",
+                "mapping": { "kind": "raw-image" }
+            },
+            {
+                "id": "tiles.4bpp",
+                "offset": 0x300,
+                "size": 32,
+                "status": "mapped",
+                "format_id": "ws.tiles.4bpp-planar",
+                "mapping": {
+                    "kind": "raw-image",
+                    "relations": { "palette": "pal.rgb32" },
+                    "params": { "palette_index": 0 }
+                }
+            },
+            {
+                "id": "tiles.2bpp",
+                "offset": 0x340,
+                "size": 16,
+                "status": "mapped",
+                "format_id": "ws.tiles.2bpp-planar",
+                "mapping": {
+                    "kind": "raw-image",
+                    "relations": { "palette": "pal.4c" },
+                    "params": { "palette_index": 1 }
+                }
+            }
+        ]),
+        serde_json::json!([{ "offset": 0x1000, "size": 0x100 }]),
+    );
+    assert!(ok_report.ok(), "valid baseline failed: {:?}", ok_report.errors);
+
+    // P0-A1: dangling relations.palette pointing to inline_palettes only (not in entries).
+    let p0a_inline = run_verify(
+        serde_json::json!([
+            {
+                "id": "tiles.dangling",
+                "offset": 0x300,
+                "size": 32,
+                "status": "mapped",
+                "format_id": "ws.tiles.4bpp-planar",
+                "mapping": {
+                    "kind": "raw-image",
+                    "params": {
+                        "inline_palettes": {
+                            "preview": { "colors": ["#000000", "#ffffff"] }
+                        },
+                        "relations": { "palette": "preview" }
+                    }
+                }
+            }
+        ]),
+        serde_json::json!([]),
+    );
+    assert!(
+        p0a_inline
+            .errors
+            .iter()
+            .any(|e| e.id == "tiles.dangling" && e.message.contains("dangling relations.palette")),
+        "expected P0-A dangling inline palette error, got: {:?}",
+        p0a_inline.errors
+    );
+
+    // P0-A2: relations.palette pointing to a non-palette entry.
+    let p0a_non_pal = run_verify(
+        serde_json::json!([
+            {
+                "id": "tbl.not_a_pal",
+                "offset": 0x400,
+                "size": 16,
+                "status": "mapped",
+                "format_id": "ws.data.table",
+                "mapping": { "kind": "opaque" }
+            },
+            {
+                "id": "tiles.wrong_target",
+                "offset": 0x300,
+                "size": 32,
+                "status": "mapped",
+                "format_id": "ws.tiles.4bpp-planar",
+                "mapping": {
+                    "kind": "raw-image",
+                    "relations": { "palette": "tbl.not_a_pal" }
+                }
+            }
+        ]),
+        serde_json::json!([]),
+    );
+    assert!(
+        p0a_non_pal
+            .errors
+            .iter()
+            .any(|e| e.id == "tiles.wrong_target" && e.message.contains("expected palette")),
+        "expected P0-A non-palette target error, got: {:?}",
+        p0a_non_pal.errors
+    );
+
+    // P0-B: palette_index >= n_sub (even when palette declares hardware palette_index = 1).
+    let p0b_oob = run_verify(
+        serde_json::json!([
+            {
+                "id": "pal.single",
+                "offset": 0x200,
+                "size": 32,
+                "status": "mapped",
+                "format_id": "ws.palette.rgb444",
+                "mapping": {
+                    "kind": "raw-image",
+                    "params": { "format": { "palette_format": "rgb444", "palette_index": 1 } }
+                }
+            },
+            {
+                "id": "tiles.oob",
+                "offset": 0x300,
+                "size": 32,
+                "status": "mapped",
+                "format_id": "ws.tiles.4bpp-planar",
+                "mapping": {
+                    "kind": "raw-image",
+                    "relations": { "palette": "pal.single" },
+                    "params": { "palette_index": 1 }
+                }
+            }
+        ]),
+        serde_json::json!([]),
+    );
+    assert!(
+        p0b_oob
+            .errors
+            .iter()
+            .any(|e| e.id == "tiles.oob" && e.message.contains("out of bounds")),
+        "expected P0-B OOB palette_index error, got: {:?}",
+        p0b_oob.errors
+    );
+
+    // P0-C: corrupted rgb444 palette (> 5% non-zero high nibble).
+    let p0c_corrupt = run_verify(
+        serde_json::json!([
+            {
+                "id": "pal.bad_hi",
+                "offset": 0x280,
+                "size": 32,
+                "status": "mapped",
+                "format_id": "ws.palette.rgb444",
+                "mapping": { "kind": "raw-image" }
+            }
+        ]),
+        serde_json::json!([]),
+    );
+    assert!(
+        p0c_corrupt
+            .errors
+            .iter()
+            .any(|e| e.id == "pal.bad_hi" && e.message.contains("corrupted rgb444")),
+        "expected P0-C corrupted rgb444 error, got: {:?}",
+        p0c_corrupt.errors
+    );
+
+    // P0-D: invalid mono-lut palette (nibble > 7).
+    let p0d_mono = run_verify(
+        serde_json::json!([
+            {
+                "id": "pal.bad_mono",
+                "offset": 0x2f0,
+                "size": 2,
+                "status": "mapped",
+                "format_id": "ws.palette.mono-lut",
+                "mapping": { "kind": "raw-image" }
+            }
+        ]),
+        serde_json::json!([]),
+    );
+    assert!(
+        p0d_mono
+            .errors
+            .iter()
+            .any(|e| e.id == "pal.bad_mono" && e.message.contains("invalid mono-lut")),
+        "expected P0-D invalid mono-lut error, got: {:?}",
+        p0d_mono.errors
+    );
+
+    // P0-E: 4bpp tileset referencing mono-lut or rgb444-4color palette.
+    let p0e_bpp = run_verify(
+        serde_json::json!([
+            {
+                "id": "pal.mono",
+                "offset": 0x2e0,
+                "size": 2,
+                "status": "mapped",
+                "format_id": "ws.palette.mono-lut",
+                "mapping": { "kind": "raw-image" }
+            },
+            {
+                "id": "pal.4c",
+                "offset": 0x2c0,
+                "size": 16,
+                "status": "mapped",
+                "format_id": "ws.palette.rgb444-4color",
+                "mapping": { "kind": "raw-image" }
+            },
+            {
+                "id": "tiles.4bpp_mono",
+                "offset": 0x300,
+                "size": 32,
+                "status": "mapped",
+                "format_id": "ws.tiles.4bpp-planar",
+                "mapping": {
+                    "kind": "raw-image",
+                    "relations": { "palette": "pal.mono" }
+                }
+            },
+            {
+                "id": "tiles.4bpp_4c",
+                "offset": 0x340,
+                "size": 32,
+                "status": "mapped",
+                "format_id": "ws.tiles.4bpp-packed",
+                "mapping": {
+                    "kind": "raw-image",
+                    "relations": { "palette": "pal.4c" }
+                }
+            }
+        ]),
+        serde_json::json!([]),
+    );
+    assert!(
+        p0e_bpp
+            .errors
+            .iter()
+            .any(|e| e.id == "tiles.4bpp_mono" && e.message.contains("4bpp tileset cannot reference")),
+        "expected P0-E 4bpp+mono-lut error, got: {:?}",
+        p0e_bpp.errors
+    );
+    assert!(
+        p0e_bpp
+            .errors
+            .iter()
+            .any(|e| e.id == "tiles.4bpp_4c" && e.message.contains("4bpp tileset cannot reference")),
+        "expected P0-E 4bpp+rgb444-4color error, got: {:?}",
+        p0e_bpp.errors
+    );
+
+    // P0-F: non-uniform free_space without explicit fill.
+    let p0f_dirty = run_verify(
+        serde_json::json!([]),
+        serde_json::json!([{ "offset": 0x1200, "size": 0x100 }]),
+    );
+    assert!(
+        p0f_dirty
+            .errors
+            .iter()
+            .any(|e| e.id == "free_space" && e.message.contains("not uniform fill")),
+        "expected P0-F non-uniform free_space error, got: {:?}",
+        p0f_dirty.errors
+    );
+}

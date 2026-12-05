@@ -360,7 +360,9 @@ fn map_convert_round_trips_between_v1_and_formatkit_v1() {
     std::fs::create_dir_all(&dir).unwrap();
 
     let mut rom = vec![0xFFu8; 64 * 1024];
-    rom[0x1000..0x1020].copy_from_slice(&[0x55u8; 32]);
+    for i in 0..16usize {
+        rom[0x1000 + i * 2..0x1000 + i * 2 + 2].copy_from_slice(&0x0555u16.to_le_bytes());
+    }
     swankit::assets::fix_checksum(&mut rom).unwrap();
     let rom_path = dir.join("test.wsc");
     std::fs::write(&rom_path, &rom).unwrap();

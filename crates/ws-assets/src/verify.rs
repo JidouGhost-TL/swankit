@@ -66,10 +66,11 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
             message,
         })
     };
-    let asset_index: HashMap<&str, &Asset> = map
+    let asset_index: HashMap<&str, (&Asset, usize)> = map
         .assets
         .iter()
-        .map(|a| (a.id.as_str(), a))
+        .enumerate()
+        .map(|(idx, a)| (a.id.as_str(), (a, idx)))
         .collect();
     let decoded_all: Vec<_> = map
         .assets
@@ -105,6 +106,107 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
                 format!("{} does not render or parse: {e}", asset.kind.name()),
             );
         }
+        // Palette byte-level integrity checks (P0-C, P0-D).
+        if asset.kind == Kind::Palette {
+            match asset.format.palette_format.as_deref().unwrap_or("rgb444") {
+                "rgb444" | "rgb444-4color" => {
+                    let (chunks, _) = stored.decoded.as_chunks::<2>();
+                    let total_words = chunks.len();
+                    let bad_words = chunks
+                        .iter()
+                        .filter(|&&c| (u16::from_le_bytes(c) & 0xF000) != 0)
+                        .count();
+                    if total_words > 0 && bad_words * 100 > total_words * 5 {
+                        err(
+                            &asset.id,
+                            format!(
+                                "corrupted rgb444 palette: {bad_words}/{total_words} words ({:.1}%) have non-zero high nibble",
+                                bad_words as f64 * 100.0 / total_words as f64
+                            ),
+                        );
+                    }
+                }
+                "mono-lut" => {
+                    if let Some((idx, &b)) = stored
+                        .decoded
+                        .iter()
+                        .enumerate()
+                        .find(|(_, &b)| (b & 0x88) != 0)
+                    {
+                        err(
+                            &asset.id,
+                            format!(
+                                "invalid mono-lut palette: byte {idx} ({b:#04x}) has nibble > 7"
+                            ),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Palette relation checks (P0-A, P0-B, P0-E).
+        if let Some(pal_id) = asset.relations.palette.as_deref() {
+            match asset_index.get(pal_id) {
+                None => err(
+                    &asset.id,
+                    format!(
+                        "dangling relations.palette {pal_id:?}: target id does not exist in entries"
+                    ),
+                ),
+                Some((target, _)) if target.kind != Kind::Palette => err(
+                    &asset.id,
+                    format!(
+                        "relations.palette {pal_id:?} targets {} entry, expected palette",
+                        target.kind.name()
+                    ),
+                ),
+                Some((target, target_idx)) => {
+                    let pal_fmt = target.format.palette_format.as_deref().unwrap_or("rgb444");
+                    if asset.kind == Kind::Tiles
+                        && asset.format.bpp == Some(4)
+                        && matches!(pal_fmt, "mono-lut" | "rgb444-4color")
+                    {
+                        err(
+                            &asset.id,
+                            format!(
+                                "4bpp tileset cannot reference {pal_fmt} palette {:?}",
+                                target.id
+                            ),
+                        );
+                    }
+                    if let Ok(target_stored) = &decoded_all[*target_idx] {
+                        let stride = match pal_fmt {
+                            "rgb444" => Some(32usize),
+                            "rgb444-4color" => Some(8usize),
+                            "mono-lut" => Some(2usize),
+                            _ => None,
+                        };
+                        if let Some(stride) = stride {
+                            let n_sub = target_stored.decoded.len() / stride;
+                            if let Some(pal_idx_num) = asset.format.palette_index {
+                                match pal_idx_num.usize() {
+                                    Ok(pal_idx) if pal_idx >= n_sub => err(
+                                        &asset.id,
+                                        format!(
+                                            "palette_index {pal_idx} out of bounds for palette {:?} ({n_sub} sub-palette(s))",
+                                            target.id
+                                        ),
+                                    ),
+                                    Err(_) => err(
+                                        &asset.id,
+                                        format!(
+                                            "palette_index exceeds address width for palette {:?}",
+                                            target.id
+                                        ),
+                                    ),
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         match references_for(map, &asset.id) {
             Ok(refs) => {
                 for r in refs {
@@ -136,7 +238,7 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
             let declared = |x: &str, y: &str| {
                 asset_index
                     .get(x)
-                    .map(|asset| asset.overlaps.iter().any(|o| o == y))
+                    .map(|(asset, _)| asset.overlaps.iter().any(|o| o == y))
                     .unwrap_or(false)
             };
             if !declared(a.2, b.2) && !declared(b.2, a.2) {
@@ -175,6 +277,22 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
                 err(
                     "free_space",
                     format!("{:#x} is not the declared fill {:#x}", start + p, fill.0),
+                );
+            }
+        } else if !f
+            .note
+            .as_deref()
+            .is_some_and(|n| n.starts_with("released by relocating "))
+        {
+            let expected = rom[start];
+            if let Some(p) = rom[start..end].iter().position(|&b| b != expected) {
+                err(
+                    "free_space",
+                    format!(
+                        "{start:#x}..{end:#x} is not uniform fill (byte at {:#x} is {:#04x}, expected {expected:#04x})",
+                        start + p,
+                        rom[start + p]
+                    ),
                 );
             }
         }

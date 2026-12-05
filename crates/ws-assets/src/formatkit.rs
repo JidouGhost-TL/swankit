@@ -503,7 +503,57 @@ impl LoadedAssetMap {
                 doc.check_structure()?;
                 let asset_map = doc.to_asset_map()?;
                 let mut report = verify(&asset_map, charmaps, rom)?;
+                let entry_by_id: BTreeMap<&str, &FormatkitEntry> = doc
+                    .entries
+                    .iter()
+                    .map(|e| (e.id.as_str(), e))
+                    .collect();
                 for entry in &doc.entries {
+                    if let Some(mapping) = &entry.mapping {
+                        let param_pal = mapping
+                            .params
+                            .as_ref()
+                            .and_then(|p| p.get("relations"))
+                            .and_then(|r| r.get("palette"))
+                            .and_then(Value::as_str);
+                        let top_pal = mapping.relations.get("palette").and_then(StringOrVec::first);
+                        let extra_pals: Vec<&str> = if entry.status != FormatkitStatus::Mapped {
+                            [param_pal, top_pal].into_iter().flatten().collect()
+                        } else if let (Some(pp), Some(tp)) = (param_pal, top_pal) {
+                            if pp != tp {
+                                vec![tp]
+                            } else {
+                                Vec::new()
+                            }
+                        } else {
+                            Vec::new()
+                        };
+                        for pal_id in extra_pals {
+                            match entry_by_id.get(pal_id) {
+                                None => report.errors.push(Finding {
+                                    id: entry.id.clone(),
+                                    message: format!(
+                                        "dangling relations.palette {pal_id:?}: target id does not exist in entries"
+                                    ),
+                                }),
+                                Some(target)
+                                    if !target
+                                        .format_id
+                                        .as_deref()
+                                        .is_some_and(|f| f.starts_with("ws.palette.")) =>
+                                {
+                                    report.errors.push(Finding {
+                                        id: entry.id.clone(),
+                                        message: format!(
+                                            "relations.palette {pal_id:?} targets non-palette entry ({:?})",
+                                            target.format_id
+                                        ),
+                                    });
+                                }
+                                Some(_) => {}
+                            }
+                        }
+                    }
                     let Some(offset) = entry.offset else {
                         continue;
                     };
@@ -1574,13 +1624,13 @@ fn entry_to_asset(
     }
     let mut relations =
         parse_param::<Relations>(params, "relations", &entry.id)?.unwrap_or_default();
-    if relations == Relations::default() {
-        if let Some(mrel) = entry
-            .mapping
-            .as_ref()
-            .map(|m| &m.relations)
-            .filter(|r| !r.is_empty())
-        {
+    if let Some(mrel) = entry
+        .mapping
+        .as_ref()
+        .map(|m| &m.relations)
+        .filter(|r| !r.is_empty())
+    {
+        if relations.tiles.is_empty() {
             if let Some(tiles) = mrel.get("tiles") {
                 for id in tiles.as_vec() {
                     relations.tiles.push(TileRef {
@@ -1590,21 +1640,33 @@ fn entry_to_asset(
                     });
                 }
             }
+        }
+        if relations.palette.is_none() {
             if let Some(p) = mrel.get("palette").and_then(StringOrVec::first) {
                 relations.palette = Some(p.to_owned());
             }
+        }
+        if relations.palettes.is_empty() {
             if let Some(pals) = mrel.get("palettes") {
                 relations.palettes = pals.as_vec().into_iter().map(str::to_owned).collect();
             }
+        }
+        if relations.charmap.is_none() {
             if let Some(cm) = mrel.get("charmap").and_then(StringOrVec::first) {
                 relations.charmap = Some(cm.to_owned());
             }
+        }
+        if relations.pointer_table.is_none() {
             if let Some(pt) = mrel.get("pointer_table").and_then(StringOrVec::first) {
                 relations.pointer_table = Some(pt.to_owned());
             }
+        }
+        if relations.font.is_none() {
             if let Some(f) = mrel.get("font").and_then(StringOrVec::first) {
                 relations.font = Some(f.to_owned());
             }
+        }
+        if relations.targets.is_empty() {
             if let Some(tgts) = mrel.get("targets") {
                 relations.targets = tgts
                     .as_vec()
@@ -1612,7 +1674,9 @@ fn entry_to_asset(
                     .map(|s| Some(s.to_owned()))
                     .collect();
             }
-        } else if let Some(paired) = entry.mapping.as_ref().and_then(|m| m.paired_with.as_ref()) {
+        }
+    } else if relations == Relations::default() {
+        if let Some(paired) = entry.mapping.as_ref().and_then(|m| m.paired_with.as_ref()) {
             match kind {
                 Kind::Tiles | Kind::Font => {
                     relations.palette = paired.first().map(str::to_owned);
