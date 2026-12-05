@@ -114,6 +114,10 @@ pub enum Codec {
     Lz16CmdNeg16,
     #[serde(rename = "lzss-ring16")]
     LzssRing16,
+    #[serde(rename = "lz-cmd8-d12-zero")]
+    LzCmd8D12Zero,
+    #[serde(rename = "nibble-eg1-rle")]
+    NibbleEg1Rle,
     #[serde(skip_deserializing)]
     LzssBeUnits(TokenParameters),
 }
@@ -737,6 +741,16 @@ impl CodecDefinition {
                 source,
                 &self.history,
                 self.decoded_size,
+                self.max_output,
+            ),
+            Codec::LzCmd8D12Zero => compress::lz_cmd8_d12_zero::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
+            Codec::NibbleEg1Rle => compress::nibble_eg1_rle::decode_with_history(
+                source,
+                &self.history,
                 self.max_output,
             ),
         }

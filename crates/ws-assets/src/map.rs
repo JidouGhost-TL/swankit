@@ -266,6 +266,10 @@ pub enum Codec {
     Lz16CmdNeg16,
     #[serde(rename = "ws-lzss-ring16")]
     LzssRing16,
+    #[serde(rename = "ws-lz-cmd8-d12-zero")]
+    LzCmd8D12Zero,
+    #[serde(rename = "ws-nibble-eg1-rle")]
+    NibbleEg1Rle,
 }
 
 impl Codec {
@@ -305,6 +309,8 @@ impl Codec {
                 | Codec::Lz77Var8Msb
                 | Codec::LzBit8Msb
                 | Codec::Lz16CmdNeg16
+                | Codec::LzCmd8D12Zero
+                | Codec::NibbleEg1Rle
         )
     }
 }
@@ -1140,6 +1146,8 @@ mod tests {
             Codec::LzBit8Msb,
             Codec::Lz16CmdNeg16,
             Codec::LzssRing16,
+            Codec::LzCmd8D12Zero,
+            Codec::NibbleEg1Rle,
         ];
         // Exhaustiveness guard: adding a new Codec variant forces updating ALL_CODECS.
         let mut codec_ids = BTreeSet::new();
@@ -1195,7 +1203,9 @@ mod tests {
                 | Codec::Lz77Var8Msb
                 | Codec::LzBit8Msb
                 | Codec::Lz16CmdNeg16
-                | Codec::LzssRing16 => {
+                | Codec::LzssRing16
+                | Codec::LzCmd8D12Zero
+                | Codec::NibbleEg1Rle => {
                     let s = serde_json::to_value(c).unwrap();
                     assert!(codec_ids.insert(s.as_str().unwrap().to_owned()));
                 }

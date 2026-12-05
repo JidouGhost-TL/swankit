@@ -116,6 +116,8 @@ impl Toolkit {
             extract::Codec::LzBit8Msb => compress::catalog::LZ_BIT8_MSB_ID,
             extract::Codec::Lz16CmdNeg16 => compress::catalog::LZ16_CMD_NEG16_ID,
             extract::Codec::LzssRing16 => compress::catalog::LZSS_RING16_ID,
+            extract::Codec::LzCmd8D12Zero => compress::catalog::LZ_CMD8_D12_ZERO_ID,
+            extract::Codec::NibbleEg1Rle => compress::catalog::NIBBLE_EG1_RLE_ID,
         })?;
         definition.decode(bytes)
     }

@@ -602,6 +602,30 @@
         "parse",
         "decode",
         "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-lz-cmd8-d12-zero",
+      "notes": "Headerless zero-terminated byte-command LZ77 with 12-bit distance, short/long matches, and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-nibble-eg1-rle",
+      "notes": "4-bit nibble Exp-Golomb(1) RLE with u16_le length header, MSB-first bitstream, and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
         "edit"
       ],
       "category": "gfx",

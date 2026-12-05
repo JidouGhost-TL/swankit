@@ -416,6 +416,20 @@ static FORMATS: &[FormatCapability] = &[
         tier: 2,
         notes: "16-byte ring-buffer 4-bit ring-index and 4-bit length LSB-flag LZSS decoder and deterministic encoder",
     },
+    FormatCapability {
+        id: "ws-lz-cmd8-d12-zero",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "Headerless zero-terminated byte-command LZ77 with 12-bit distance, short/long matches, and deterministic encoder",
+    },
+    FormatCapability {
+        id: "ws-nibble-eg1-rle",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "4-bit nibble Exp-Golomb(1) RLE with u16_le length header, MSB-first bitstream, and deterministic encoder",
+    },
     // Graphics (ws-gfx)
     FormatCapability {
         id: "ws-tile-2bpp",

@@ -51,6 +51,8 @@ pub const LZ77_VAR8_MSB_ID: FormatId = FormatId::new("ws-lz77-var8-msb");
 pub const LZ_BIT8_MSB_ID: FormatId = FormatId::new("ws-lz-bit8-msb");
 pub const LZ16_CMD_NEG16_ID: FormatId = FormatId::new("ws-lz16-cmd-neg16");
 pub const LZSS_RING16_ID: FormatId = FormatId::new("ws-lzss-ring16");
+pub const LZ_CMD8_D12_ZERO_ID: FormatId = FormatId::new("ws-lz-cmd8-d12-zero");
+pub const NIBBLE_EG1_RLE_ID: FormatId = FormatId::new("ws-nibble-eg1-rle");
 
 /// Explicit decode-only LZS2 container; no automatic probe or encoder.
 pub const LZS2_FORMAT: FormatDescriptor = {
@@ -281,6 +283,16 @@ pub const FORMATS: &[FormatDescriptor] = &[
     descriptor(
         LZSS_RING16_ID,
         "ws-lzss-ring16",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        LZ_CMD8_D12_ZERO_ID,
+        "ws-lz-cmd8-d12-zero",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(
+        NIBBLE_EG1_RLE_ID,
+        "ws-nibble-eg1-rle",
         Confidence::CorpusBacked,
     ),
 ];
@@ -1424,6 +1436,54 @@ pub const EMBEDDED: &[EmbeddedFormatSupport] = &[
         },
         corpus_evidence: Some(CorpusEvidence {
             handler: "ws-compress-lzss-ring16",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: LZ_CMD8_D12_ZERO_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "lz-cmd8-d12-zero",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-lz-cmd8-d12-zero",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: NIBBLE_EG1_RLE_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "nibble-eg1-rle",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-nibble-eg1-rle",
             sample_floor: 1,
         }),
     },
