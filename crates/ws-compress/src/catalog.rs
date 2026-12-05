@@ -61,6 +61,8 @@ pub const ROWDICT_RLE_ID: FormatId = FormatId::new("ws-rowdict-rle");
 pub const TILEDICT_RLE_ID: FormatId = FormatId::new("ws-tiledict-rle");
 pub const UNARY16_LZ_RLE_INC_ID: FormatId = FormatId::new("ws-unary16-lz-rle-inc");
 pub const NIBBLE_WORD_RLE_ID: FormatId = FormatId::new("ws-nibble-word-rle");
+pub const HUFFMAN_LSB_TABLE256_ID: FormatId = FormatId::new("ws-huffman-lsb-table256");
+pub const MAP_ROW_RLE_ID: FormatId = FormatId::new("ws-map-row-rle");
 
 /// Explicit decode-only LZS2 container; no automatic probe or encoder.
 pub const LZS2_FORMAT: FormatDescriptor = {
@@ -343,6 +345,12 @@ pub const FORMATS: &[FormatDescriptor] = &[
         "ws-nibble-word-rle",
         Confidence::CorpusBacked,
     ),
+    descriptor(
+        HUFFMAN_LSB_TABLE256_ID,
+        "ws-huffman-lsb-table256",
+        Confidence::CorpusBacked,
+    ),
+    descriptor(MAP_ROW_RLE_ID, "ws-map-row-rle", Confidence::CorpusBacked),
 ];
 
 /// Decode-only external-length support, with separately scoped corpus evidence.
@@ -1724,6 +1732,54 @@ pub const EMBEDDED: &[EmbeddedFormatSupport] = &[
         },
         corpus_evidence: Some(CorpusEvidence {
             handler: "ws-compress-nibble-word-rle",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: HUFFMAN_LSB_TABLE256_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "huffman-lsb-table256",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-huffman-lsb-table256",
+            sample_floor: 1,
+        }),
+    },
+    EmbeddedFormatSupport {
+        id: MAP_ROW_RLE_ID,
+        detectable_carrier: None,
+        family: formatkit_catalog::FormatFamilyId::new("ws-compress"),
+        decoder: "ws-compress",
+        context: ContextRequirement::ExplicitSelection,
+        local_discriminator: "map-row-rle",
+        dialect_group: None,
+        typed_context: true,
+        capabilities: FormatCapabilities {
+            parse: true,
+            decode: true,
+            edit: false,
+            write: true,
+            round_trip: false,
+            corpus: true,
+            bindings: false,
+            confidence: Confidence::CorpusBacked,
+        },
+        corpus_evidence: Some(CorpusEvidence {
+            handler: "ws-compress-map-row-rle",
             sample_floor: 1,
         }),
     },

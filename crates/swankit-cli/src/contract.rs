@@ -486,6 +486,20 @@ static FORMATS: &[FormatCapability] = &[
         tier: 2,
         notes: "8-mode MSB-first nibble-stream 16-bit word RLE/packing codec with 9-byte header and deterministic encoder",
     },
+    FormatCapability {
+        id: "ws-huffman-lsb-table256",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "Static 256-symbol LSB-first Huffman codec backed by an external 256x3B code table with deterministic encoder",
+    },
+    FormatCapability {
+        id: "ws-map-row-rle",
+        category: "compression",
+        capabilities: &["parse", "decode", "reproduce", "author"],
+        tier: 2,
+        notes: "Row-deduplicated PackBits-RLE 2D tilemap codec with 16-bit row pointer table and deterministic encoder",
+    },
     // Graphics (ws-gfx)
     FormatCapability {
         id: "ws-tile-2bpp",

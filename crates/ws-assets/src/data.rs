@@ -5,15 +5,16 @@ use crate::{malformed, AssetMap};
 use formatkit_core::{bytes_at, Result};
 use ws_compress::{
     byte_lzss_ring8, counted_word_lz, dict16_rle, dpcm_4bit_nibble, dpcm_4bit_sm, dpcm_6bit,
-    flag16_distance11, huffman_static, lz16_cmd_neg16, lz44, lz77_var8_msb, lz_bit8_msb, lz_bits_16,
-    lz_cmd8_d12_zero, lz_command16_lsb, lz_rle_7f, lz_rle_pat, lz_tile_7b, lz_u8_zero, lz_word16_msb,
-    lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext,
-    lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16, lzss_token_be, lzss_u16_zero,
-    lzss_u8_neg12_zero, map_pair24_rle, map_word16_rle, mask16_fill, nibble_eg1_rle,
-    nibble_lzss_ring8, nibble_word_rle, okumura, planar_rle, rle16_bit15, rle2_double_byte,
-    rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle, tile_2x2_bits,
-    tile_xor_pack, tiledict_rle, tilemap_2bit, tilemap_word_rle, unary16_lz_rle_inc,
-    wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16, BitOrder, MAX_DECODED,
+    flag16_distance11, huffman_lsb_table256, huffman_static, lz16_cmd_neg16, lz44, lz77_var8_msb,
+    lz_bit8_msb, lz_bits_16, lz_cmd8_d12_zero, lz_command16_lsb, lz_rle_7f, lz_rle_pat,
+    lz_tile_7b, lz_u8_zero, lz_word16_msb, lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct,
+    lzss_12, lzss_12_4_msb, lzss_12_ext, lzss_bandai_g, lzss_be_units, lzss_msb_distance12,
+    lzss_ring16, lzss_token_be, lzss_u16_zero, lzss_u8_neg12_zero, map_pair24_rle, map_row_rle,
+    map_word16_rle, mask16_fill, nibble_eg1_rle, nibble_lzss_ring8, nibble_word_rle, okumura,
+    planar_rle, rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b,
+    rowdict_rle, strided_rle, tile_2x2_bits, tile_xor_pack, tiledict_rle, tilemap_2bit,
+    tilemap_word_rle, unary16_lz_rle_inc, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16,
+    BitOrder, MAX_DECODED,
 };
 
 /// Upper bound on the decoded bytes of one asset.
@@ -314,6 +315,44 @@ fn resolve_dict_slice<'a>(
     }
 }
 
+fn huffman_lsb_table256_params(asset: &Asset) -> Result<(Option<usize>, usize)> {
+    let p = &asset.codec_params;
+    if p.dict.is_none() && p.dict_offset.is_none() {
+        return Err(malformed(format!(
+            "{}: ws-huffman-lsb-table256 needs codec_params.dict or codec_params.dict_offset",
+            asset.id
+        )));
+    }
+    if let Some(ref dict) = p.dict {
+        if dict.len() != huffman_lsb_table256::TABLE_BYTES {
+            return Err(malformed(format!(
+                "{}: ws-huffman-lsb-table256 dict length must be {}",
+                asset.id,
+                huffman_lsb_table256::TABLE_BYTES
+            )));
+        }
+    }
+    let dict_offset = match p.dict_offset {
+        Some(n) => Some(n.usize()?),
+        None => None,
+    };
+    let dict_length = match p.dict_length {
+        Some(n) => {
+            let len = n.usize()?;
+            if len != huffman_lsb_table256::TABLE_BYTES {
+                return Err(malformed(format!(
+                    "{}: ws-huffman-lsb-table256 dict_length must be {}",
+                    asset.id,
+                    huffman_lsb_table256::TABLE_BYTES
+                )));
+            }
+            len
+        }
+        None => huffman_lsb_table256::TABLE_BYTES,
+    };
+    Ok((dict_offset, dict_length))
+}
+
 fn word_rle_00_params(asset: &Asset) -> Result<Option<usize>> {
     match asset.codec_params.decoded_length {
         Some(n) => {
@@ -443,6 +482,10 @@ pub(crate) fn validate_codec_params(asset: &Asset) -> Result<()> {
         Codec::TiledictRle => {
             check_allowed_params(asset, &["dict", "dict_offset", "dict_length", "decoded_length"])?;
             dict_codec_params(asset, "ws-tiledict-rle", 32)?;
+        }
+        Codec::HuffmanLsbTable256 => {
+            check_allowed_params(asset, &["dict", "dict_offset", "dict_length"])?;
+            huffman_lsb_table256_params(asset)?;
         }
         Codec::WordRle00 => {
             check_allowed_params(asset, &["decoded_length"])?;
@@ -725,6 +768,19 @@ pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -
             Codec::TilemapWordRle => tilemap_word_rle::decode(window, MAX_DECODED)?,
             Codec::Unary16LzRleInc => unary16_lz_rle_inc::decode(window, MAX_DECODED)?,
             Codec::NibbleWordRle => nibble_word_rle::decode(window, MAX_DECODED)?,
+            Codec::MapRowRle => map_row_rle::decode(window, MAX_DECODED)?,
+            Codec::HuffmanLsbTable256 => {
+                let (dict_offset, dict_length) = huffman_lsb_table256_params(asset)?;
+                let dict_slice = resolve_dict_slice(
+                    asset,
+                    rom,
+                    "ws-huffman-lsb-table256",
+                    huffman_lsb_table256::TABLE_BYTES,
+                    dict_offset,
+                    Some(dict_length),
+                )?;
+                huffman_lsb_table256::decode_with_dict(window, dict_slice, MAX_DECODED)?
+            }
             Codec::RowdictRle => {
                 let (dict_offset, dict_length, decoded_length) =
                     dict_codec_params(asset, "ws-rowdict-rle", 4)?;
@@ -1344,6 +1400,17 @@ pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
         Codec::TilemapWordRle => tilemap_word_rle::encode(decoded),
         Codec::Unary16LzRleInc => unary16_lz_rle_inc::encode(decoded),
         Codec::NibbleWordRle => nibble_word_rle::encode(decoded),
+        Codec::MapRowRle => map_row_rle::encode(decoded),
+        Codec::HuffmanLsbTable256 => {
+            huffman_lsb_table256_params(asset)?;
+            let dict = asset.codec_params.dict.as_deref().ok_or_else(|| {
+                malformed(format!(
+                    "{}: ws-huffman-lsb-table256 encode requires inline codec_params.dict",
+                    asset.id
+                ))
+            })?;
+            huffman_lsb_table256::encode_with_dict(decoded, dict)
+        }
         Codec::RowdictRle => {
             let (_, _, decoded_length) = dict_codec_params(asset, "ws-rowdict-rle", 4)?;
             if let Some(size) = decoded_length {

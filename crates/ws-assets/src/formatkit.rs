@@ -812,6 +812,8 @@ pub fn format_id_for(asset: &Asset) -> String {
         Codec::TiledictRle => "ws.codec.tiledict-rle".into(),
         Codec::Unary16LzRleInc => "ws.codec.unary16-lz-rle-inc".into(),
         Codec::NibbleWordRle => "ws.codec.nibble-word-rle".into(),
+        Codec::HuffmanLsbTable256 => "ws.codec.huffman-lsb-table256".into(),
+        Codec::MapRowRle => "ws.codec.map-row-rle".into(),
     }
 }
 
@@ -1472,6 +1474,8 @@ fn infer_codec(entry: &FormatkitEntry) -> Codec {
         "ws.codec.tiledict-rle" => Codec::TiledictRle,
         "ws.codec.unary16-lz-rle-inc" => Codec::Unary16LzRleInc,
         "ws.codec.nibble-word-rle" => Codec::NibbleWordRle,
+        "ws.codec.huffman-lsb-table256" => Codec::HuffmanLsbTable256,
+        "ws.codec.map-row-rle" => Codec::MapRowRle,
         _ => Codec::Raw,
     }
 }

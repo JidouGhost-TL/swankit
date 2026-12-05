@@ -1,6 +1,6 @@
-//! Exhaustive 60-codec round-trip and adversarial edge-case test suite.
+//! Exhaustive 62-codec round-trip and adversarial edge-case test suite.
 //!
-//! Covers every codec in `ws_compress::catalog::FORMATS` (60/60):
+//! Covers every codec in `ws_compress::catalog::FORMATS` (62/62):
 //! - Empty (`&[]`), 1-byte, 2-byte, and odd-length inputs
 //! - All-`0x00` (512 B) and all-`0xFF` (512 B)
 //! - Alternating pattern (512 B) and deterministic PRNG (4 KiB)
@@ -10,16 +10,16 @@
 use formatkit_core::Result;
 use ws_compress::{
     byte_lzss_ring8, catalog, counted_word_lz, dict16_rle, dpcm_4bit_nibble, dpcm_4bit_sm,
-    dpcm_6bit, flag16_distance11, huffman_static, lz16_cmd_neg16, lz44, lz77_var8_msb, lz_bit8_msb,
-    lz_bits_16, lz_cmd8_d12_zero, lz_command16_lsb, lz_rle_7f, lz_rle_pat, lz_tile_7b, lz_u8_zero,
-    lz_word16_msb, lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12, lzss_12_4_msb,
-    lzss_12_ext, lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16, lzss_token_be,
-    lzss_u16_zero, lzss_u8_neg12_zero, map_pair24_rle, map_word16_rle, mask16_fill,
-    nibble_eg1_rle, nibble_lzss_ring8, nibble_word_rle, okumura, planar_rle, rle16_bit15,
-    rle2_double_byte, rle_77ee, rle_lz4_cmd, rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle,
-    tile_2x2_bits, tile_xor_pack, tiledict_rle, tilemap_2bit, tilemap_word_rle,
-    unary16_lz_rle_inc, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16, BitOrder,
-    DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
+    dpcm_6bit, flag16_distance11, huffman_lsb_table256, huffman_static, lz16_cmd_neg16, lz44,
+    lz77_var8_msb, lz_bit8_msb, lz_bits_16, lz_cmd8_d12_zero, lz_command16_lsb, lz_rle_7f,
+    lz_rle_pat, lz_tile_7b, lz_u8_zero, lz_word16_msb, lz_word_counted, lzs2, lzss_11_5,
+    lzss_11_5_direct, lzss_12, lzss_12_4_msb, lzss_12_ext, lzss_bandai_g, lzss_be_units,
+    lzss_msb_distance12, lzss_ring16, lzss_token_be, lzss_u16_zero, lzss_u8_neg12_zero,
+    map_pair24_rle, map_row_rle, map_word16_rle, mask16_fill, nibble_eg1_rle, nibble_lzss_ring8,
+    nibble_word_rle, okumura, planar_rle, rle16_bit15, rle2_double_byte, rle_77ee, rle_lz4_cmd,
+    rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle, tile_2x2_bits, tile_xor_pack, tiledict_rle,
+    tilemap_2bit, tilemap_word_rle, unary16_lz_rle_inc, wave_4bit_packed, word_rle_00,
+    word_rle_flag, zero_rle16, BitOrder, DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
 };
 
 fn prng_bytes(len: usize, mut state: u64) -> Vec<u8> {
@@ -1032,7 +1032,85 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         tested.push(name);
     }
 
-    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (60/60).
+    // 61. ws-huffman-lsb-table256 (external 256 x 3B flat code table)
+    {
+        let name = "ws-huffman-lsb-table256";
+        let mut dict = Vec::with_capacity(huffman_lsb_table256::TABLE_BYTES);
+        for sym in 0..256u16 {
+            dict.extend_from_slice(&sym.to_le_bytes());
+            dict.push(8);
+        }
+        let mut long_sample = vec![0x10u8; 511];
+        long_sample.push(0xff);
+        let samples: Vec<(&str, Vec<u8>)> = vec![
+            ("term-only", vec![0xff]),
+            ("short", vec![0x01, 0x02, 0x03, 0xff]),
+            ("escaped-ff", vec![0xd0, 0xff, 0xef, 0xff, 0xf6, 0xff, 0xff]),
+            ("512b", long_sample),
+        ];
+        let mut enc_512 = None;
+        for (label, payload) in samples {
+            let enc = huffman_lsb_table256::encode_with_dict(&payload, &dict).unwrap();
+            let mut padded = enc.clone();
+            padded.extend_from_slice(&[0xaa, 0xbb]);
+            let dec = huffman_lsb_table256::decode_with_dict(&padded, &dict, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} round-trip [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} consumed [{label}]");
+            check_truncation_no_panic(name, &enc, |s, m| {
+                huffman_lsb_table256::decode_with_dict(s, &dict, m)
+            });
+            if label == "512b" {
+                enc_512 = Some(enc);
+            }
+        }
+        assert!(huffman_lsb_table256::encode_with_dict(&[], &dict).is_err());
+        assert!(huffman_lsb_table256::encode_with_dict(&[0x01, 0x02], &dict).is_err());
+        check_max_output_cap(name, &enc_512.unwrap(), |s, m| {
+            huffman_lsb_table256::decode_with_dict(s, &dict, m)
+        });
+        tested.push(name);
+    }
+
+    // 62. ws-map-row-rle (row-deduplicated PackBits-RLE 2D tilemap)
+    {
+        let name = "ws-map-row-rle";
+        let make_grid = |w: u16, h: u16, fill: &[u8]| -> Vec<u8> {
+            let mut out = Vec::with_capacity(4 + usize::from(w) * usize::from(h));
+            out.extend_from_slice(&w.to_le_bytes());
+            out.extend_from_slice(&h.to_le_bytes());
+            out.extend_from_slice(fill);
+            out
+        };
+        let samples: Vec<(&str, Vec<u8>)> = vec![
+            ("1x1", make_grid(1, 1, &[0x42])),
+            ("zeros-32x16", make_grid(32, 16, &vec![0x00; 512])),
+            ("ff-32x16", make_grid(32, 16, &vec![0xff; 512])),
+            ("alt-32x16", make_grid(32, 16, &alternating_bytes(512))),
+            (
+                "prng-64x16",
+                make_grid(64, 16, &prng_bytes(1024, 0x1234_5678_9abc_def0)),
+            ),
+        ];
+        let mut enc_512 = None;
+        for (label, payload) in samples {
+            let enc = map_row_rle::encode(&payload).unwrap();
+            let mut padded = enc.clone();
+            padded.extend_from_slice(&[0xaa, 0xbb]);
+            let dec = map_row_rle::decode(&padded, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, payload, "{name} round-trip [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} consumed [{label}]");
+            check_truncation_no_panic(name, &enc, map_row_rle::decode);
+            if label == "alt-32x16" {
+                enc_512 = Some(enc);
+            }
+        }
+        assert!(map_row_rle::encode(&[]).is_err());
+        assert!(map_row_rle::encode(&[0, 0, 1, 0]).is_err());
+        check_max_output_cap(name, &enc_512.unwrap(), map_row_rle::decode);
+        tested.push(name);
+    }
+
+    // Verify 1-to-1 coverage with ws_compress::catalog::FORMATS (62/62).
     let mut catalog_ids: Vec<&str> = catalog::FORMATS.iter().map(|f| f.id.as_str()).collect();
     catalog_ids.sort_unstable();
     let mut tested_sorted: Vec<&str> = tested.clone();
@@ -1040,16 +1118,21 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
     tested_sorted.dedup();
     assert_eq!(
         tested_sorted, catalog_ids,
-        "tested codec set must exactly match catalog::FORMATS (60/60)"
+        "tested codec set must exactly match catalog::FORMATS (62/62)"
     );
-    assert_eq!(tested_sorted.len(), 60);
+    assert_eq!(tested_sorted.len(), 62);
 }
 
 #[test]
-fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_60_codecs() {
+fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_62_codecs() {
     let tree = build_huffman_16_tree();
     let row_dict = prng_bytes(0x20000, 0x1122_3344_5566_7788);
     let tile_dict = prng_bytes(256 * 32, 0x8877_6655_4433_2211);
+    let mut huff256_dict = Vec::with_capacity(huffman_lsb_table256::TABLE_BYTES);
+    for sym in 0..256u16 {
+        huff256_dict.extend_from_slice(&sym.to_le_bytes());
+        huff256_dict.push(8);
+    }
     let lengths = [0usize, 1, 2, 3, 4, 7, 8, 15, 16, 17, 32, 64, 256];
     let mut corpora: Vec<Vec<u8>> = Vec::new();
     for &len in &lengths {
@@ -1143,6 +1226,8 @@ fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_60_cod
             check("ws-tiledict-rle-sized", src, limit, tiledict_rle::decode(src, &tile_dict, Some((limit.min(64) / 32) * 32), limit));
             check("ws-unary16-lz-rle-inc", src, limit, unary16_lz_rle_inc::decode(src, limit));
             check("ws-nibble-word-rle", src, limit, nibble_word_rle::decode(src, limit));
+            check("ws-huffman-lsb-table256", src, limit, huffman_lsb_table256::decode(src, &huff256_dict, limit));
+            check("ws-map-row-rle", src, limit, map_row_rle::decode(src, limit));
         }
     }
 }

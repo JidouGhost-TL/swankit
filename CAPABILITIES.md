@@ -2,7 +2,7 @@
 
 Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 
-- **Tool:** `swankit` `0.2.0`
+- **Tool:** `swankit` `0.2.1`
 - **FormatKit:** `0.1.20`
 - **Save engines:** `swankit-save-def/1`, `swankit-save-def/2`
 - **Patch formats:** `ips`
@@ -72,6 +72,8 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 | `ws-tiledict-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 32-byte 4bpp tile dictionary RLE codec with repeat/increment/literal 14-bit index commands and deterministic encoder |
 | `ws-unary16-lz-rle-inc` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-bit LSB flag-word unary-prefix LZ77, RLE fill, and incrementing-run codec with deterministic encoder |
 | `ws-nibble-word-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 8-mode MSB-first nibble-stream 16-bit word RLE/packing codec with 9-byte header and deterministic encoder |
+| `ws-huffman-lsb-table256` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Static 256-symbol LSB-first Huffman codec backed by an external 256x3B code table with deterministic encoder |
+| `ws-map-row-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Row-deduplicated PackBits-RLE 2D tilemap codec with 16-bit row pointer table and deterministic encoder |
 | `ws-tile-2bpp` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 2bpp planar 8x8 tiles (monochrome and 4-color palettes) |
 | `ws-tile-4bpp-planar` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp planar 8x8 WonderSwan Color tiles |
 | `ws-tile-4bpp-packed` | `gfx` | 2 | `parse`, `decode`, `reproduce`, `edit` | 4bpp packed 8x8 WonderSwan Color tiles |

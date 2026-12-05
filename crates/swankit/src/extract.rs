@@ -134,6 +134,10 @@ pub enum Codec {
     Unary16LzRleInc,
     #[serde(rename = "nibble-word-rle")]
     NibbleWordRle,
+    #[serde(rename = "huffman-lsb-table256")]
+    HuffmanLsbTable256,
+    #[serde(rename = "map-row-rle")]
+    MapRowRle,
     #[serde(skip_deserializing)]
     LzssBeUnits(TokenParameters),
 }
@@ -877,6 +881,35 @@ impl CodecDefinition {
                     self.max_output,
                 )
             }
+            Codec::HuffmanLsbTable256 => {
+                if !self.history.is_empty() {
+                    return Err(bad("huffman-lsb-table256 has no history input"));
+                }
+                let table_bytes = compress::huffman_lsb_table256::TABLE_BYTES;
+                let dict_slice: &[u8] = if !self.dict.is_empty() {
+                    &self.dict
+                } else if let Some(off) = self.dict_offset {
+                    let len = self.dict_length.unwrap_or(table_bytes);
+                    let end = off
+                        .checked_add(len)
+                        .ok_or_else(|| bad("huffman-lsb-table256 dict_offset out of bounds"))?;
+                    bytes.get(off..end).ok_or_else(|| {
+                        bad("huffman-lsb-table256 dict_offset/dict_length out of bounds")
+                    })?
+                } else {
+                    return Err(bad("huffman-lsb-table256 requires dict or dict_offset"));
+                };
+                compress::huffman_lsb_table256::decode_with_dict(
+                    source,
+                    dict_slice,
+                    self.max_output,
+                )
+            }
+            Codec::MapRowRle => compress::map_row_rle::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
         }
     }
 }

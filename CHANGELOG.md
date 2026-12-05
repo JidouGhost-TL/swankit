@@ -2,6 +2,17 @@
 
 All notable changes to `swankit` are documented in this file.
 
+## [0.2.1] - 2026-12-05
+
+### Added
+- **Compression (`ws-compress`, `ws-assets`, `swankit`, `swankit-cli`)**: Expanded codec coverage from `60` to `62` compression codecs:
+  - `ws-huffman-lsb-table256` (`ws.codec.huffman-lsb-table256`): static 256-symbol LSB-first Huffman codec backed by an external flat `256 x 3`-byte `{code: u16_le, bit_len: u8}` code table via `dict` / `dict_offset` / `dict_length`, with `0xFF` stream termination, 2-byte escape prefixes (`0xD0..=0xEF`, `0xF6`), and deterministic `floor(total_bits / 8) + 1` zero-padded encoding.
+  - `ws-map-row-rle` (`ws.codec.map-row-rle`): row-deduplicated PackBits-RLE 2D tilemap codec (`<width: u16_le, height: u16_le> + height x u16_le` row pointers relative to `+4`) with deterministic first-occurrence row deduplication encoder.
+- Expanded 62-codec lockstep round-trip, adversarial malformed-stream, and `formatkit.asset-map.v1` integration tests.
+
+### Changed
+- **`ws-lz77-var8-msb`**: Added backwards-compatible support for truncated final flag groups (`1 <= k <= 7` symbols when all `8 - k` unused low flag bits are zero), preserving exact compatibility on full 8-symbol groups and carrier-padded streams.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

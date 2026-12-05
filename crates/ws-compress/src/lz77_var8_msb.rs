@@ -13,6 +13,9 @@
 //!       - `distance = (tok >> len_bits) + 1` (`1..=(1 << dist_bits)`)
 //!       - `length = (tok & len_mask) + 1` (`1..=(1 << len_bits)`)
 //!       - Copy `length` bytes byte-by-byte from `out.len() - distance` (overlap allowed).
+//!   - On the final flag group, if `1 <= rem < 8` bytes remain in `src` after `flags`
+//!     and all `8 - rem` unused low bits of `flags` are zero, only the top `rem`
+//!     symbols are decoded.
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::sliding_window::find_longest_match;
 use formatkit_core::{Error, Reader, Result, Writer};
@@ -34,9 +37,31 @@ pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Res
     let len_mask = (1u8 << len_bits) - 1;
 
     let mut out = Vec::with_capacity((flag_groups * 8).min(limit));
-    for _ in 0..flag_groups {
+    for g in 0..flag_groups {
         let flags = r.u8()?;
-        for bit in (0..8u8).rev() {
+        let rem = src.len() - r.pos();
+        let sym_count: u8 = if g + 1 == flag_groups && rem < 8 {
+            if rem == 0 {
+                return Err(Error::Truncated {
+                    offset: r.pos(),
+                    needed: 1,
+                    available: 0,
+                });
+            }
+            let unused_mask = (1u8 << (8 - rem)) - 1;
+            if (flags & unused_mask) != 0 {
+                return Err(Error::InvalidField {
+                    what: "ws-lz77-var8-msb truncated final flag group has non-zero unused bits",
+                    value: u64::from(flags),
+                });
+            }
+            rem as u8
+        } else {
+            8
+        };
+
+        for bit_idx in 0..sym_count {
+            let bit = 7 - bit_idx;
             if (flags & (1u8 << bit)) == 0 {
                 let b = r.u8()?;
                 grow(&out, 1, limit)?;
@@ -230,14 +255,42 @@ mod tests {
         // 9 completely distinct bytes cannot fit in 8 or 16 symbols.
         assert!(encode(b"012345678").is_err());
 
-        // Truncated header / payload
+        // Truncated header / non-final group / empty final group
         assert!(decode(&[], 64).is_err());
         assert!(decode(&[0x00], 64).is_err());
-        assert!(decode(&[0x00, 0x00, 0x00, 1, 2, 3], 64).is_err());
+        assert!(decode(&[0x00, 0x00, 0x00], 64).is_err());
+        assert!(decode(&[0x01, 0x00, 0x00, 1, 2, 3], 64).is_err());
         // Match at position 0 (distance > out.len())
         assert!(decode(&[0x00, 0x00, 0x80, 0x00, 1, 2, 3, 4, 5, 6, 7], 64).is_err());
         // Output limit exceeded
         let enc = encode(b"AAAAAAAAAAAAAAAA").unwrap();
         assert!(decode(&enc, 8).is_err());
+    }
+
+    #[test]
+    fn decodes_trimmed_final_flag_groups_and_rejects_nonzero_unused_bits() {
+        for k in 1..=7usize {
+            // 1 flag group, mode 0, all-literal trimmed final group of length k.
+            let mut lit_stream = vec![0x00, 0x00, 0x00];
+            for i in 0..k {
+                lit_stream.push(0x10 + i as u8);
+            }
+            let dec = decode(&lit_stream, MAX_DECODED).unwrap();
+            assert_eq!(dec.consumed, lit_stream.len());
+            assert_eq!(dec.bytes, (0..k).map(|i| 0x10 + i as u8).collect::<Vec<_>>());
+
+            // Non-zero unused low bit in final flag byte must be rejected.
+            let mut bad_stream = lit_stream.clone();
+            bad_stream[2] = 1u8 << (7 - k); // highest unused bit
+            assert!(decode(&bad_stream, MAX_DECODED).is_err());
+            bad_stream[2] = 0x01; // lowest unused bit
+            assert!(decode(&bad_stream, MAX_DECODED).is_err());
+        }
+
+        // Trimmed final group containing a literal followed by a match (k = 2, mode 0: dist=1, len=4).
+        let stream = [0x00, 0x00, 0x40, 0x5a, 0x03];
+        let dec = decode(&stream, MAX_DECODED).unwrap();
+        assert_eq!(dec.consumed, stream.len());
+        assert_eq!(dec.bytes, vec![0x5a; 5]);
     }
 }

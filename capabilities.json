@@ -722,6 +722,30 @@
         "parse",
         "decode",
         "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-huffman-lsb-table256",
+      "notes": "Static 256-symbol LSB-first Huffman codec backed by an external 256x3B code table with deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
+        "author"
+      ],
+      "category": "compression",
+      "id": "ws-map-row-rle",
+      "notes": "Row-deduplicated PackBits-RLE 2D tilemap codec with 16-bit row pointer table and deterministic encoder",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
+        "reproduce",
         "edit"
       ],
       "category": "gfx",
@@ -978,5 +1002,5 @@
   ],
   "schema": "formatkit.capabilities.v1",
   "tool": "swankit",
-  "version": "0.2.0"
+  "version": "0.2.1"
 }
