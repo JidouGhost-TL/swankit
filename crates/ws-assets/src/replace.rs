@@ -236,7 +236,7 @@ pub fn replace_with(
     }
     for (id, payload) in &decoded {
         let asset = map.asset(id)?;
-        let (old, header_prefix, trailer) = decode_asset_with_framing(map, charmaps, rom, id)?;
+        let (old, framing) = decode_asset_with_framing(map, charmaps, rom, id)?;
         if old.offset + old.length > footer_start {
             return Err(malformed(format!(
                 "{id}: asset range overlaps the ROM footer"
@@ -246,20 +246,7 @@ pub fn replace_with(
             actions.push(format!("{id}: unchanged"));
             continue;
         }
-        let stored = encode_payload_with_framing(
-            asset,
-            payload,
-            if header_prefix.is_empty() {
-                None
-            } else {
-                Some(&header_prefix)
-            },
-            if trailer.is_empty() {
-                None
-            } else {
-                Some(&trailer)
-            },
-        )?;
+        let stored = encode_payload_with_framing(asset, payload, Some(&framing))?;
         let capacity = allocation_capacity(asset, old.offset, old.length, rom.len())?;
         let is_raw_script_text = asset.codec == Codec::Raw
             && (crate::script_sjis::is_script_sjis(asset)

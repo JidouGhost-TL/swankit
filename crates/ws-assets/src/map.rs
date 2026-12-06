@@ -386,9 +386,14 @@ pub struct CodecParams {
     /// Plane count for planar-interleaved LZSS codecs (`1` or `2`, default `1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planes: Option<Num>,
-    /// Optional prefix header bytes skipped before stream framing (e.g. `2` for 2-plane LZSS).
+    /// Optional leading container header bytes skipped before codec decoding
+    /// (all non-`raw` codecs), or per-plane header bytes for 2-plane `ws-lzss-bandai-g`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header_bytes: Option<Num>,
+    /// Optional trailing container footer bytes skipped after codec decoding
+    /// (all non-`raw` codecs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trailer_bytes: Option<Num>,
     /// Inline static Huffman decode tree table bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<Vec<u8>>,

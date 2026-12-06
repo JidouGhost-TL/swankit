@@ -25,10 +25,24 @@ pub const MAX_ASSET_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stored {
     pub offset: usize,
-    /// Stored bytes, including a codec terminator.
+    /// Stored bytes, including a codec terminator and any container framing.
     pub length: usize,
     /// Decoded (uncompressed) payload.
     pub decoded: Vec<u8>,
+}
+
+/// Fixed-size framing bytes stripped during decode so replacement can
+/// re-attach them verbatim around the re-encoded payload.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct AssetFraming {
+    /// Leading container bytes stripped before codec decode (`codec_params.header_bytes`).
+    pub codec_header: Vec<u8>,
+    /// Trailing container bytes stripped after codec decode (`codec_params.trailer_bytes`).
+    pub codec_trailer: Vec<u8>,
+    /// Leading decoded framing bytes stripped after codec decode (`format.header_bytes`).
+    pub format_header: Vec<u8>,
+    /// Trailing decoded framing bytes stripped after codec decode (`format.trailer_bytes`).
+    pub format_trailer: Vec<u8>,
 }
 
 fn lzss_u16_params(asset: &Asset) -> Result<(u16, lzss_u16_zero::Prehistory)> {
@@ -146,23 +160,52 @@ fn lzss_bandai_g_params(asset: &Asset) -> Result<(u8, usize)> {
             .ok_or_else(|| malformed(format!("{}: planes must be 1 or 2", asset.id)))?,
         None => 1,
     };
-    let header_bytes = match p.header_bytes {
+    if planes == 2 {
+        let header_bytes = match p.header_bytes {
+            Some(n) => n.usize()?,
+            None => 0,
+        };
+        if header_bytes > 16 {
+            return Err(malformed(format!(
+                "{}: header_bytes exceeds 16",
+                asset.id
+            )));
+        }
+        Ok((planes, header_bytes))
+    } else {
+        Ok((planes, 0))
+    }
+}
+
+fn uses_internal_codec_header(asset: &Asset) -> bool {
+    asset.codec == Codec::LzssBandaiG && asset.codec_params.planes.is_some_and(|n| n.0 == 2)
+}
+
+/// Outer container header/trailer byte counts stripped around the compressed
+/// stream (before decoding and re-attached around encoded bytes).
+fn codec_container_framing_lens(asset: &Asset) -> Result<(usize, usize)> {
+    if asset.codec == Codec::Raw {
+        return Ok((0, 0));
+    }
+    let head_len = if uses_internal_codec_header(asset) {
+        0
+    } else {
+        match asset.codec_params.header_bytes {
+            Some(n) => n.usize()?,
+            None => 0,
+        }
+    };
+    let tail_len = match asset.codec_params.trailer_bytes {
         Some(n) => n.usize()?,
         None => 0,
     };
-    if planes == 1 && header_bytes != 0 {
-        return Err(malformed(format!(
-            "{}: header_bytes only applies to 2-plane ws-lzss-bandai-g",
+    head_len.checked_add(tail_len).ok_or_else(|| {
+        malformed(format!(
+            "{}: codec_params.header_bytes ({head_len}) + codec_params.trailer_bytes ({tail_len}) overflow",
             asset.id
-        )));
-    }
-    if header_bytes > 16 {
-        return Err(malformed(format!(
-            "{}: header_bytes exceeds 16",
-            asset.id
-        )));
-    }
-    Ok((planes, header_bytes))
+        ))
+    })?;
+    Ok((head_len, tail_len))
 }
 
 fn huffman_static_params(asset: &Asset) -> Result<(Option<usize>, Option<usize>, Option<usize>)> {
@@ -408,6 +451,7 @@ fn rle2_double_byte_params(asset: &Asset) -> Result<u8> {
 
 fn check_allowed_params(asset: &Asset, allowed: &[&str]) -> Result<()> {
     let p = &asset.codec_params;
+    let container_framing_allowed = asset.codec != Codec::Raw;
     let present: &[(&str, bool)] = &[
         ("decoded_length", p.decoded_length.is_some()),
         ("bit_order", p.bit_order.is_some()),
@@ -420,6 +464,7 @@ fn check_allowed_params(asset: &Asset, allowed: &[&str]) -> Result<()> {
         ("clamp_output", p.clamp_output.is_some()),
         ("planes", p.planes.is_some()),
         ("header_bytes", p.header_bytes.is_some()),
+        ("trailer_bytes", p.trailer_bytes.is_some()),
         ("tree", p.tree.is_some()),
         ("tree_offset", p.tree_offset.is_some()),
         ("tree_length", p.tree_length.is_some()),
@@ -428,7 +473,10 @@ fn check_allowed_params(asset: &Asset, allowed: &[&str]) -> Result<()> {
         ("dict_length", p.dict_length.is_some()),
     ];
     for &(name, is_set) in present {
-        if is_set && !allowed.contains(&name) {
+        if is_set
+            && !allowed.contains(&name)
+            && !(container_framing_allowed && matches!(name, "header_bytes" | "trailer_bytes"))
+        {
             return Err(malformed(format!(
                 "{}: codec_params.{name} is not valid for this codec",
                 asset.id
@@ -504,16 +552,14 @@ pub(crate) fn validate_codec_params(asset: &Asset) -> Result<()> {
             check_allowed_params(asset, &["planes"])?;
             rle2_double_byte_params(asset)?;
         }
-        Codec::Lzs2 if asset.codec_params != Default::default() => {
-            return Err(malformed(format!(
-                "{}: LZS2 takes sizes from its header",
-                asset.id
-            )));
+        Codec::Lzs2 => {
+            check_allowed_params(asset, &[])?;
         }
         _ => {
             check_allowed_params(asset, &[])?;
         }
     }
+    codec_container_framing_lens(asset)?;
     Ok(())
 }
 
@@ -537,36 +583,62 @@ fn okumura_params(asset: &Asset) -> Result<(usize, BitOrder, u8)> {
 /// Decode the stored bytes at `offset`. With no declared length the codec's
 /// terminator (or the text map's end control) defines the extent.
 pub fn decode_asset(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str) -> Result<Stored> {
-    decode_asset_with_framing(map, charmaps, rom, id).map(|(stored, _, _)| stored)
+    decode_asset_with_framing(map, charmaps, rom, id).map(|(stored, _)| stored)
 }
 
-/// Decode the stored bytes at `offset`, also returning any fixed-size leading
-/// header (`format.header_bytes`) and trailing footer (`format.trailer_bytes`)
-/// stripped from the decoded stream so replacement can re-attach them verbatim.
+/// Decode the stored bytes at `offset`, also returning any fixed-size container
+/// framing (`codec_params.header_bytes` / `codec_params.trailer_bytes`) and
+/// decoded framing (`format.header_bytes` / `format.trailer_bytes`) stripped
+/// so replacement can re-attach them verbatim.
 pub(crate) fn decode_asset_with_framing(
     map: &AssetMap,
     charmaps: &Charmaps,
     rom: &[u8],
     id: &str,
-) -> Result<(Stored, Vec<u8>, Vec<u8>)> {
+) -> Result<(Stored, AssetFraming)> {
     let asset = map.asset(id)?;
     let offset = asset.offset.usize()?;
     if offset >= rom.len() {
         return Err(malformed(format!("{id}: offset beyond ROM")));
     }
     let declared = asset.length.map(|n| n.usize()).transpose()?;
-    let window = match declared {
+    let full_window = match declared {
         Some(n) => bytes_at(rom, offset, n)?,
         None => &rom[offset..],
     };
-    let (length, decoded) = 'decode: {
+    let (codec_head, codec_tail) = codec_container_framing_lens(asset)?;
+    let total_codec_framing = codec_head + codec_tail;
+    if full_window.len() < total_codec_framing {
+        if codec_head > 0 && codec_tail > 0 {
+            return Err(malformed(format!(
+                "{id}: stored window ({} bytes) shorter than codec_params.header_bytes ({codec_head}) + codec_params.trailer_bytes ({codec_tail})",
+                full_window.len()
+            )));
+        } else if codec_head > 0 {
+            return Err(malformed(format!(
+                "{id}: stored window ({} bytes) shorter than codec_params.header_bytes ({codec_head})",
+                full_window.len()
+            )));
+        } else {
+            return Err(malformed(format!(
+                "{id}: stored window ({} bytes) shorter than codec_params.trailer_bytes ({codec_tail})",
+                full_window.len()
+            )));
+        }
+    }
+    let codec_header = full_window[..codec_head].to_vec();
+    let window = &full_window[codec_head..full_window.len() - codec_tail];
+    let codec_offset = offset
+        .checked_add(codec_head)
+        .ok_or_else(|| malformed(format!("{id}: offset + codec_params.header_bytes overflow")))?;
+    let (length, codec_trailer, decoded) = 'decode: {
         let outcome = match asset.codec {
             Codec::Raw => {
                 let pair = match declared {
-                    Some(n) => (n, window.to_vec()),
+                    Some(n) => (n, Vec::new(), window.to_vec()),
                     None if asset.kind == Kind::Text => {
                         let consumed = charmaps.terminated_length(asset, window)?;
-                        (consumed, window[..consumed].to_vec())
+                        (consumed, Vec::new(), window[..consumed].to_vec())
                     }
                     None => return Err(malformed(format!("{id}: raw asset needs a length"))),
                 };
@@ -575,14 +647,24 @@ pub(crate) fn decode_asset_with_framing(
             Codec::Okumura => {
                 let (size, order, fill) = okumura_params(asset)?;
                 let outcome = okumura::decode(window, size, order, fill, MAX_ASSET_BYTES)?;
-                break 'decode (declared.unwrap_or(outcome.consumed), outcome.bytes);
+                let total_consumed = codec_head + outcome.consumed + codec_tail;
+                let (len, tail) = if let Some(n) = declared {
+                    (n, full_window[full_window.len() - codec_tail..].to_vec())
+                } else {
+                    let tail_start = codec_head + outcome.consumed;
+                    (
+                        total_consumed,
+                        full_window[tail_start..tail_start + codec_tail].to_vec(),
+                    )
+                };
+                break 'decode (len, tail, outcome.bytes);
             }
             Codec::Lzs2 => lzs2::decode(window, MAX_DECODED)?,
             Codec::LzRle7f => lz_rle_7f::decode(window, MAX_DECODED)?,
             Codec::LzBits16 => lz_bits_16::decode(window, MAX_DECODED)?,
             Codec::LzU8Zero => lz_u8_zero::decode(window, MAX_DECODED)?,
             Codec::LzWord16Msb => lz_word16_msb::decode(window, MAX_DECODED)?,
-            Codec::LzWordCounted => lz_word_counted::decode_at(window, MAX_DECODED, offset)?,
+            Codec::LzWordCounted => lz_word_counted::decode_at(window, MAX_DECODED, codec_offset)?,
             Codec::LzssU16Zero => {
                 let (destination, policy) = lzss_u16_params(asset)?;
                 lzss_u16_zero::decode_with_policy(window, MAX_ASSET_BYTES, destination, policy)?
@@ -843,20 +925,22 @@ pub(crate) fn decode_asset_with_framing(
                 lzss_ring16::decode(window, decoded_length, MAX_DECODED)?
             }
         };
+        let total_consumed = codec_head + outcome.consumed + codec_tail;
         if let Some(n) = declared {
-            if outcome.consumed != n {
+            if total_consumed != n {
                 return Err(malformed(format!(
-                    "{id}: codec consumed {} of {n} declared stored bytes",
-                    outcome.consumed
+                    "{id}: codec consumed {total_consumed} of {n} declared stored bytes",
                 )));
             }
         }
-        (outcome.consumed, outcome.bytes)
+        let tail_start = codec_head + outcome.consumed;
+        let tail = full_window[tail_start..tail_start + codec_tail].to_vec();
+        (total_consumed, tail, outcome.bytes)
     };
     if decoded.len() > MAX_ASSET_BYTES {
         return Err(malformed(format!("{id}: decoded asset too large")));
     }
-    let (header_prefix, decoded, trailer) = strip_framing(asset, decoded)?;
+    let (format_header, decoded, format_trailer) = strip_framing(asset, decoded)?;
     let decoded = strip_header(asset, decoded)?;
     allocation_capacity(asset, offset, length, rom.len())?;
     Ok((
@@ -865,8 +949,12 @@ pub(crate) fn decode_asset_with_framing(
             length,
             decoded,
         },
-        header_prefix,
-        trailer,
+        AssetFraming {
+            codec_header,
+            codec_trailer,
+            format_header,
+            format_trailer,
+        },
     ))
 }
 
@@ -1398,27 +1486,85 @@ fn audio_rate_code(asset: &Asset) -> Result<u8> {
     }
 }
 
+/// Wrap encoded codec bytes with outer container framing (`codec_params.header_bytes`
+/// and `codec_params.trailer_bytes`), re-attaching original bytes verbatim when
+/// provided or zero-padding in standalone `encode_payload`.
+fn wrap_codec_container_framing(
+    asset: &Asset,
+    encoded: Vec<u8>,
+    framing: Option<&AssetFraming>,
+) -> Result<Vec<u8>> {
+    let (head_len, tail_len) = codec_container_framing_lens(asset)?;
+    if head_len == 0 && tail_len == 0 {
+        return Ok(encoded);
+    }
+    let mut out = Vec::with_capacity(head_len + encoded.len() + tail_len);
+    if head_len > 0 {
+        if let Some(h) = framing
+            .filter(|f| !f.codec_header.is_empty())
+            .map(|f| f.codec_header.as_slice())
+        {
+            if h.len() != head_len {
+                return Err(malformed(format!(
+                    "{}: codec header prefix length {} does not match codec_params.header_bytes ({head_len})",
+                    asset.id,
+                    h.len()
+                )));
+            }
+            out.extend_from_slice(h);
+        } else {
+            out.resize(head_len, 0);
+        }
+    }
+    out.extend_from_slice(&encoded);
+    if tail_len > 0 {
+        if let Some(t) = framing
+            .filter(|f| !f.codec_trailer.is_empty())
+            .map(|f| f.codec_trailer.as_slice())
+        {
+            if t.len() != tail_len {
+                return Err(malformed(format!(
+                    "{}: codec trailer length {} does not match codec_params.trailer_bytes ({tail_len})",
+                    asset.id,
+                    t.len()
+                )));
+            }
+            out.extend_from_slice(t);
+        } else {
+            out.resize(out.len() + tail_len, 0);
+        }
+    }
+    Ok(out)
+}
+
 /// Encode a decoded payload (with its optional leading `header_bytes`, typed
 /// size header, and trailing `trailer_bytes`, when declared) with the asset's
 /// codec.
 pub fn encode_payload(asset: &Asset, decoded: &[u8]) -> Result<Vec<u8>> {
-    encode_payload_with_framing(asset, decoded, None, None)
+    encode_payload_with_framing(asset, decoded, None)
 }
 
-/// Encode a decoded payload, re-prepending explicit leading header bytes when
-/// `format.header_bytes` is set and re-appending explicit trailer bytes when
-/// `format.trailer_bytes` is set.
+/// Encode a decoded payload, re-attaching explicit decoded framing
+/// (`format.header_bytes` / `format.trailer_bytes`) and outer container framing
+/// (`codec_params.header_bytes` / `codec_params.trailer_bytes`) when provided,
+/// or zero-padding them otherwise.
 pub(crate) fn encode_payload_with_framing(
     asset: &Asset,
     decoded: &[u8],
-    header_prefix: Option<&[u8]>,
-    trailer: Option<&[u8]>,
+    framing: Option<&AssetFraming>,
 ) -> Result<Vec<u8>> {
+    let (codec_head, _) = codec_container_framing_lens(asset)?;
+    let format_header = framing
+        .filter(|f| !f.format_header.is_empty())
+        .map(|f| f.format_header.as_slice());
+    let format_trailer = framing
+        .filter(|f| !f.format_trailer.is_empty())
+        .map(|f| f.format_trailer.as_slice());
     let framed = add_header(asset, decoded)?;
-    let mut framed = prepend_header_bytes(asset, framed, header_prefix)?;
-    add_trailer(asset, &mut framed, trailer)?;
+    let mut framed = prepend_header_bytes(asset, framed, format_header)?;
+    add_trailer(asset, &mut framed, format_trailer)?;
     let decoded = framed.as_slice();
-    match asset.codec {
+    let encoded = match asset.codec {
         Codec::Raw => Ok(decoded.to_vec()),
         Codec::LzRle7f => lz_rle_7f::encode(decoded),
         Codec::Lzs2 => Err(malformed(format!(
@@ -1428,7 +1574,19 @@ pub(crate) fn encode_payload_with_framing(
         Codec::LzBits16 => lz_bits_16::encode(decoded),
         Codec::LzU8Zero => lz_u8_zero::encode(decoded),
         Codec::LzWord16Msb => lz_word16_msb::encode(decoded),
-        Codec::LzWordCounted => lz_word_counted::encode_at(decoded, asset.offset.usize()?),
+        Codec::LzWordCounted => {
+            let codec_offset = asset
+                .offset
+                .usize()?
+                .checked_add(codec_head)
+                .ok_or_else(|| {
+                    malformed(format!(
+                        "{}: offset + codec_params.header_bytes overflow",
+                        asset.id
+                    ))
+                })?;
+            lz_word_counted::encode_at(decoded, codec_offset)
+        }
         Codec::LzssU16Zero => {
             lzss_u16_params(asset)?;
             lzss_u16_zero::encode(decoded)
@@ -1676,7 +1834,8 @@ pub(crate) fn encode_payload_with_framing(
             }
             lzss_ring16::encode(decoded)
         }
-    }
+    }?;
+    wrap_codec_container_framing(asset, encoded, framing)
 }
 
 #[cfg(test)]
@@ -1752,10 +1911,20 @@ mod tests {
             AssetMap::from_json(doc.to_string().as_bytes())
         };
 
-        // Valid Okumura params remain accepted.
+        // Valid Okumura params and generalized codec container framing remain accepted.
         assert!(parse(
             "ws-okumura-lzss",
             serde_json::json!({ "decoded_length": 16, "bit_order": "msb", "ring_fill": 0 })
+        )
+        .is_ok());
+        assert!(parse(
+            "ws-strided-rle",
+            serde_json::json!({ "header_bytes": 2, "trailer_bytes": 2 })
+        )
+        .is_ok());
+        assert!(parse(
+            "ws-rle-77ee",
+            serde_json::json!({ "header_bytes": 4, "trailer_bytes": 1 })
         )
         .is_ok());
 
@@ -1766,11 +1935,13 @@ mod tests {
                 serde_json::json!({ "decoded_length": 16, "planes": 2 }),
             ),
             ("raw", serde_json::json!({ "ring_fill": 0 })),
+            ("raw", serde_json::json!({ "header_bytes": 2 })),
+            ("raw", serde_json::json!({ "trailer_bytes": 2 })),
             (
                 "ws-lzss-12",
                 serde_json::json!({ "decoded_length": 16, "history": [], "destination": 0 }),
             ),
-            ("ws-strided-rle", serde_json::json!({ "header_bytes": 2 })),
+            ("ws-strided-rle", serde_json::json!({ "ring_fill": 0 })),
             ("ws-rle-77ee", serde_json::json!({ "decoded_length": 16 })),
         ] {
             let err = parse(codec, params).unwrap_err();
@@ -1808,12 +1979,12 @@ mod tests {
         let charmaps = Charmaps::default();
 
         // Decode strips the 2-byte trailer and captures it for replacement.
-        let (stored, header_prefix, trailer) =
+        let (stored, framing) =
             decode_asset_with_framing(&map, &charmaps, &rom, "tiles_with_trailer").unwrap();
-        assert!(header_prefix.is_empty());
+        assert!(framing.format_header.is_empty());
         assert_eq!(stored.decoded.len(), 32);
         assert_eq!(stored.decoded, tiles_plus_trailer[..32]);
-        assert_eq!(trailer, vec![0x34, 0x12]);
+        assert_eq!(framing.format_trailer, vec![0x34, 0x12]);
 
         // Verification and tile rendering succeed because decoded.len() % 16 == 0.
         let report = crate::verify(&map, &charmaps, &rom).unwrap();
@@ -1823,7 +1994,7 @@ mod tests {
         let asset = map.asset("tiles_with_trailer").unwrap();
         let new_tiles = vec![0xaa; 32];
         let reencoded =
-            encode_payload_with_framing(asset, &new_tiles, None, Some(&trailer)).unwrap();
+            encode_payload_with_framing(asset, &new_tiles, Some(&framing)).unwrap();
         let raw_dec = ws_compress::lz_word16_msb::decode(&reencoded, MAX_DECODED).unwrap();
         assert_eq!(raw_dec.bytes.len(), 34);
         assert_eq!(&raw_dec.bytes[..32], &new_tiles[..]);
@@ -1908,5 +2079,143 @@ mod tests {
         let asset = map_both.asset("short_both").unwrap();
         let encoded = encode_payload(asset, &[0xAA, 0xBB]).unwrap();
         assert_eq!(encoded, vec![0x00, 0x00, 0xAA, 0xBB, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn codec_header_and_trailer_bytes_decode_bounds_and_replace_roundtrip() {
+        // Compress 2 tiles (32 B) with ws-lz-word16-msb, wrapped in a 4-byte container
+        // header [0xDE, 0xAD, 0xBE, 0xEF] and a 2-byte container trailer [0xCA, 0xFE].
+        let orig_tiles: Vec<u8> = (0..32u8).map(|i| i.wrapping_mul(7)).collect();
+        let compressed = ws_compress::lz_word16_msb::encode(&orig_tiles).unwrap();
+        let container_header = [0xDEu8, 0xAD, 0xBE, 0xEF];
+        let container_trailer = [0xCAu8, 0xFE];
+
+        let mut stored_blob = Vec::new();
+        stored_blob.extend_from_slice(&container_header);
+        stored_blob.extend_from_slice(&compressed);
+        stored_blob.extend_from_slice(&container_trailer);
+
+        let mut rom = vec![0u8; 65536];
+        rom[0x100..0x100 + stored_blob.len()].copy_from_slice(&stored_blob);
+        crate::fix_checksum(&mut rom).unwrap();
+        let sha = sha256_hex(&rom);
+
+        // Test both explicit length and omitted length (self-delimited stream).
+        let doc = serde_json::json!({
+            "schema": crate::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha },
+            "assets": [
+                {
+                    "id": "tiles_framed_len",
+                    "kind": "tiles",
+                    "offset": 0x100,
+                    "length": stored_blob.len(),
+                    "codec": "ws-lz-word16-msb",
+                    "codec_params": { "header_bytes": 4, "trailer_bytes": 2 },
+                    "format": { "bpp": 2, "layout": "planar", "width": 2 }
+                },
+                {
+                    "id": "tiles_framed_open",
+                    "kind": "tiles",
+                    "offset": 0x100,
+                    "codec": "ws-lz-word16-msb",
+                    "codec_params": { "header_bytes": 4, "trailer_bytes": 2 },
+                    "format": { "bpp": 2, "layout": "planar", "width": 2 }
+                }
+            ]
+        });
+        let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+        let cm = Charmaps::default();
+
+        for id in ["tiles_framed_len", "tiles_framed_open"] {
+            let (stored, framing) = decode_asset_with_framing(&map, &cm, &rom, id).unwrap();
+            assert_eq!(stored.offset, 0x100);
+            assert_eq!(stored.length, stored_blob.len());
+            assert_eq!(stored.decoded, orig_tiles);
+            assert_eq!(framing.codec_header, container_header);
+            assert_eq!(framing.codec_trailer, container_trailer);
+            assert!(framing.format_header.is_empty());
+            assert!(framing.format_trailer.is_empty());
+        }
+
+        // Standalone encode_payload zero-pads container header & trailer.
+        let asset = map.asset("tiles_framed_len").unwrap();
+        let new_tiles = vec![0x33u8; 32];
+        let standalone = encode_payload(asset, &new_tiles).unwrap();
+        let new_comp = ws_compress::lz_word16_msb::encode(&new_tiles).unwrap();
+        assert_eq!(&standalone[..4], &[0, 0, 0, 0]);
+        assert_eq!(&standalone[4..4 + new_comp.len()], new_comp.as_slice());
+        assert_eq!(&standalone[4 + new_comp.len()..], &[0, 0]);
+
+        // Full replace() round-trip preserves container header & trailer verbatim.
+        let rep = crate::Replacement {
+            id: "tiles_framed_len".into(),
+            input: crate::ReplaceInput::Bytes(new_tiles.clone()),
+        };
+        let outcome = crate::replace(&map, &cm, &rom, &rep).unwrap();
+        let (redecoded, reframing) =
+            decode_asset_with_framing(&outcome.map, &cm, &outcome.rom, "tiles_framed_len").unwrap();
+        assert_eq!(redecoded.decoded, new_tiles);
+        assert_eq!(reframing.codec_header, container_header);
+        assert_eq!(reframing.codec_trailer, container_trailer);
+        assert_eq!(
+            &outcome.rom[0x100..0x104],
+            &container_header,
+            "container header must be preserved verbatim in ROM"
+        );
+        let tail_at = 0x100 + redecoded.length - 2;
+        assert_eq!(
+            &outcome.rom[tail_at..tail_at + 2],
+            &container_trailer,
+            "container trailer must be preserved verbatim in ROM"
+        );
+    }
+
+    #[test]
+    fn codec_header_and_trailer_bytes_bounds_errors() {
+        let mut rom = vec![0u8; 64];
+        rom[..3].copy_from_slice(&[0x11, 0x22, 0x33]);
+        let sha = sha256_hex(&rom);
+        let cm = Charmaps::default();
+
+        for (id, length, codec_params, expected_substr) in [
+            (
+                "short_head",
+                2,
+                serde_json::json!({ "header_bytes": 4 }),
+                "shorter than codec_params.header_bytes (4)",
+            ),
+            (
+                "short_tail",
+                1,
+                serde_json::json!({ "trailer_bytes": 2 }),
+                "shorter than codec_params.trailer_bytes (2)",
+            ),
+            (
+                "short_both",
+                3,
+                serde_json::json!({ "header_bytes": 2, "trailer_bytes": 2 }),
+                "shorter than codec_params.header_bytes (2) + codec_params.trailer_bytes (2)",
+            ),
+        ] {
+            let doc = serde_json::json!({
+                "schema": crate::SCHEMA,
+                "rom": { "size": rom.len(), "sha256": sha },
+                "assets": [{
+                    "id": id,
+                    "kind": "other",
+                    "offset": 0,
+                    "length": length,
+                    "codec": "ws-lz-word16-msb",
+                    "codec_params": codec_params
+                }]
+            });
+            let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+            let err = decode_asset(&map, &cm, &rom, id).unwrap_err();
+            assert!(
+                err.to_string().contains(expected_substr),
+                "{id}: unexpected error: {err}"
+            );
+        }
     }
 }

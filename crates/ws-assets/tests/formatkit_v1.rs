@@ -3237,3 +3237,138 @@ fn formatkit_v1_typed_headers_u16_tile_count_word_count_byte_length_and_u8_wh() 
     assert_eq!(&raw_dec.bytes[4..52], &three_tiles[..]);
     assert_eq!(&raw_dec.bytes[52..54], &[0x34, 0x12]);
 }
+
+#[test]
+fn formatkit_v1_codec_header_and_trailer_bytes_mapping_and_replace() {
+    let mut rom = vec![0u8; 65536];
+
+    // 1) ws.codec.lz-word16-msb entry with top-level codec_header_bytes (4) & codec_trailer_bytes (2)
+    let raw_blob: Vec<u8> = (0..48u8).map(|i| i.wrapping_mul(11)).collect();
+    let blob_comp = ws_compress::lz_word16_msb::encode(&raw_blob).unwrap();
+    let blob_hdr = [0x41u8, 0x42, 0x43, 0x44];
+    let blob_trl = [0x55u8, 0xAA];
+    let mut blob_stored = Vec::new();
+    blob_stored.extend_from_slice(&blob_hdr);
+    blob_stored.extend_from_slice(&blob_comp);
+    blob_stored.extend_from_slice(&blob_trl);
+    let blob_off = 0x100usize;
+    rom[blob_off..blob_off + blob_stored.len()].copy_from_slice(&blob_stored);
+
+    // 2) ws.tiles.2bpp-planar entry combining BOTH outer codec_header_bytes/codec_trailer_bytes
+    //    AND inner format.header_bytes/format.trailer_bytes!
+    let orig_tiles: Vec<u8> = (0..32u8).map(|i| i.wrapping_mul(5)).collect();
+    let mut inner = vec![0x99u8, 0x88]; // format.header_bytes
+    inner.extend_from_slice(&orig_tiles);
+    inner.extend_from_slice(&[0x34, 0x12]); // format.trailer_bytes
+    let tiles_comp = ws_compress::lz_rle_7f::encode(&inner).unwrap();
+    let outer_hdr = [0xDEu8, 0xAD, 0xBE, 0xEF]; // codec_header_bytes
+    let outer_trl = [0xCAu8, 0xFE]; // codec_trailer_bytes
+    let mut tiles_stored = Vec::new();
+    tiles_stored.extend_from_slice(&outer_hdr);
+    tiles_stored.extend_from_slice(&tiles_comp);
+    tiles_stored.extend_from_slice(&outer_trl);
+    let tiles_off = 0x300usize;
+    rom[tiles_off..tiles_off + tiles_stored.len()].copy_from_slice(&tiles_stored);
+
+    ws_assets::fix_checksum(&mut rom).unwrap();
+
+    let doc = serde_json::json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": 1,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "codec_blob",
+                "offset": blob_off,
+                "size": blob_stored.len(),
+                "sha256": sha256_hex(&blob_stored),
+                "status": "mapped",
+                "format_id": "ws.codec.lz-word16-msb",
+                "mapping": {
+                    "kind": "compressed",
+                    "params": {
+                        "codec_header_bytes": 4,
+                        "codec_trailer_bytes": 2
+                    }
+                },
+                "verified": true
+            },
+            {
+                "id": "tiles_dual_framed",
+                "offset": tiles_off,
+                "size": tiles_stored.len(),
+                "sha256": sha256_hex(&tiles_stored),
+                "status": "mapped",
+                "format_id": "ws.tiles.2bpp-planar",
+                "mapping": {
+                    "kind": "compressed",
+                    "params": {
+                        "codec": "ws-lz-rle-7f",
+                        "codec_header_bytes": 4,
+                        "codec_trailer_bytes": 2,
+                        "format": {
+                            "width": 2,
+                            "header_bytes": 2,
+                            "trailer_bytes": 2
+                        }
+                    }
+                },
+                "verified": true
+            }
+        ]
+    });
+
+    let fk_bytes = serde_json::to_vec(&doc).unwrap();
+    let loaded = LoadedAssetMap::from_json(&fk_bytes).unwrap();
+    let map = loaded.to_asset_map().unwrap();
+    let cm = Charmaps::default();
+
+    // Verify both entries cleanly.
+    let report = ws_assets::verify(&map, &cm, &rom).unwrap();
+    assert!(report.ok(), "verify errors: {:?}", report.errors);
+
+    // Check decoded payloads.
+    let dec_blob = ws_assets::decode_asset(&map, &cm, &rom, "codec_blob").unwrap();
+    assert_eq!(dec_blob.decoded, raw_blob);
+    assert_eq!(dec_blob.length, blob_stored.len());
+
+    let dec_tiles = ws_assets::decode_asset(&map, &cm, &rom, "tiles_dual_framed").unwrap();
+    assert_eq!(dec_tiles.decoded, orig_tiles);
+    assert_eq!(dec_tiles.length, tiles_stored.len());
+
+    // Replace tiles_dual_framed and verify BOTH outer container framing and inner format framing
+    // are preserved verbatim!
+    let new_tiles = vec![0x77u8; 32];
+    let outcome = ws_assets::replace(
+        &map,
+        &cm,
+        &rom,
+        &ws_assets::Replacement {
+            id: "tiles_dual_framed".into(),
+            input: ws_assets::ReplaceInput::Bytes(new_tiles.clone()),
+        },
+    )
+    .unwrap();
+    let post_report = ws_assets::verify(&outcome.map, &cm, &outcome.rom).unwrap();
+    assert!(post_report.ok(), "post-replace errors: {:?}", post_report.errors);
+
+    let updated = outcome.map.asset("tiles_dual_framed").unwrap();
+    let off = updated.offset.0 as usize;
+    let len = updated.length.unwrap().0 as usize;
+    let slice = &outcome.rom[off..off + len];
+    assert_eq!(&slice[..4], &outer_hdr, "outer codec_header_bytes preserved");
+    assert_eq!(
+        &slice[len - 2..],
+        &outer_trl,
+        "outer codec_trailer_bytes preserved"
+    );
+    let inner_dec = ws_compress::lz_rle_7f::decode(&slice[4..len - 2], 1024).unwrap();
+    assert_eq!(&inner_dec.bytes[..2], &[0x99, 0x88], "inner format.header_bytes preserved");
+    assert_eq!(&inner_dec.bytes[2..34], &new_tiles[..]);
+    assert_eq!(&inner_dec.bytes[34..36], &[0x34, 0x12], "inner format.trailer_bytes preserved");
+}

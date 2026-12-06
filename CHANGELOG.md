@@ -2,6 +2,13 @@
 
 All notable changes to `swankit` are documented in this file.
 
+## [0.2.4] - 2026-12-05
+
+### Added
+- **Container Framing (`ws-assets`)**: Generalized `codec_params.header_bytes` and added `codec_params.trailer_bytes` across all non-`raw` codecs (preserving internal per-plane `header_bytes` behavior for 2-plane `ws-lzss-bandai-g`) to strip fixed-size container headers/trailers before codec decoding and re-attach them verbatim on replacement (or zero-pad in standalone `encode_payload`).
+- **Formatkit Asset Maps (`ws-assets`)**: Added `mapping.params.codec_header_bytes` and `mapping.params.codec_trailer_bytes` mappings into `codec_params.header_bytes` / `codec_params.trailer_bytes`, keeping `mapping.params.format.header_bytes` / `format.trailer_bytes` (post-decompression framing) unambiguous and unchanged.
+- Updated `docs/asset-map.schema.json` and added unit and `formatkit.asset-map.v1` integration tests covering container framing decode, bounds checks, standalone zero-padding, and dual outer/inner framing replacement round-trips.
+
 ## [0.2.3] - 2026-12-05
 
 ### Added

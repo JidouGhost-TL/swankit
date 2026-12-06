@@ -83,7 +83,9 @@
             "ring_fill": {"$ref": "#/$defs/num"},
             "destination": {"$ref": "#/$defs/num"},
             "prehistory": {"enum": ["low5-prefix", "low8-prefix", "zero-until-start"]},
-            "history": {"type": "array", "maxItems": 4096, "items": {"type": "integer", "minimum": 0, "maximum": 255}}
+            "history": {"type": "array", "maxItems": 4096, "items": {"type": "integer", "minimum": 0, "maximum": 255}},
+            "header_bytes": {"$ref": "#/$defs/num", "description": "Leading container header bytes stripped before codec decode (and re-attached verbatim on replace) for non-raw codecs; per-plane header for 2-plane ws-lzss-bandai-g. In formatkit v1 mapping.params, use codec_header_bytes or codec_params.header_bytes."},
+            "trailer_bytes": {"$ref": "#/$defs/num", "description": "Trailing container footer bytes stripped after codec decode (and re-attached verbatim on replace) for non-raw codecs. In formatkit v1 mapping.params, use codec_trailer_bytes or codec_params.trailer_bytes."}
           }
         },
         "address": {

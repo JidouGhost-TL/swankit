@@ -1632,8 +1632,14 @@ fn entry_to_asset(
     let kind = infer_kind(entry);
     let codec =
         parse_param::<Codec>(params, "codec", &entry.id)?.unwrap_or_else(|| infer_codec(entry));
-    let codec_params =
+    let mut codec_params =
         parse_param::<CodecParams>(params, "codec_params", &entry.id)?.unwrap_or_default();
+    if codec_params.header_bytes.is_none() {
+        codec_params.header_bytes = parse_param::<Num>(params, "codec_header_bytes", &entry.id)?;
+    }
+    if codec_params.trailer_bytes.is_none() {
+        codec_params.trailer_bytes = parse_param::<Num>(params, "codec_trailer_bytes", &entry.id)?;
+    }
     let inferred = infer_format(entry);
     let mut format = match parse_param::<Format>(params, "format", &entry.id)? {
         Some(mut f) => {
