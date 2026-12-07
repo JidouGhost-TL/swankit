@@ -883,6 +883,7 @@ dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
  "formatkit-layout",
+ "formatkit-schema",
  "miniz_oxide",
  "num-bigint",
  "num-traits",

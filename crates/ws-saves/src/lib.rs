@@ -149,8 +149,7 @@ include!(concat!(env!("OUT_DIR"), "/definitions.rs"));
 fn decode_bundled_blob(index: usize) -> Result<Format> {
     let raw = miniz_oxide::inflate::decompress_to_vec(DEFINITION_BLOBS[index])
         .map_err(|_| bad("bundled save definition inflate error"))?;
-    let json =
-        std::str::from_utf8(&raw).map_err(|_| bad("bundled save definition utf-8 error"))?;
+    let json = std::str::from_utf8(&raw).map_err(|_| bad("bundled save definition utf-8 error"))?;
     Format::from_json(json)
 }
 
@@ -165,11 +164,7 @@ fn load_slot(index: usize) -> Result<&'static Format> {
 
 fn models() -> &'static Result<Vec<Format>> {
     static MODELS: OnceLock<Result<Vec<Format>>> = OnceLock::new();
-    MODELS.get_or_init(|| {
-        (0..DEFINITION_COUNT)
-            .map(decode_bundled_blob)
-            .collect()
-    })
+    MODELS.get_or_init(|| (0..DEFINITION_COUNT).map(decode_bundled_blob).collect())
 }
 
 /// Lightweight metadata for all bundled save definitions without decompressing or parsing JSON.
@@ -539,6 +534,9 @@ impl Format {
     pub fn copy_groups(&self) -> &[CopyGroup] {
         &self.copy_groups
     }
+    pub(crate) fn field_constraint(&self, field: usize) -> Option<&Constraint> {
+        self.constraints.get(field).and_then(Option::as_ref)
+    }
     pub fn validate_field_value(&self, field: usize, value: &Json) -> Result<()> {
         let f = self
             .fields
@@ -648,13 +646,7 @@ impl Format {
         value: &Json,
         skip_validation: bool,
     ) -> Result<()> {
-        if !skip_validation {
-            self.validate_field_value(field, value)?;
-        }
-        self.fields
-            .get(field)
-            .ok_or_else(|| bad("unknown field index"))?
-            .write(bytes, value)
+        schema_bridge::patch_single_field_via_schema(self, bytes, field, value, skip_validation)
     }
     /// Collect every decoded validity/checksum flag with its JSON pointer.
     pub fn verify(&self, bytes: &[u8], name: &str) -> Result<Json> {
@@ -860,4 +852,5 @@ pub fn normalize(value: &mut Json) {
 
 pub mod catalog;
 mod detection;
+pub mod schema_bridge;
 pub use detection::ValidityEvidence;
