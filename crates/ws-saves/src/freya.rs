@@ -1,10 +1,12 @@
-//! Read the observed bank-zero RAM volume described by the bank-three SoftFS directory.
+//! Read and write files in the observed bank-zero RAM volume described by the bank-three SoftFS directory.
 use crate::value::bad;
 use formatkit_core::{bytes_at, Endian, Result};
-use formatkit_layout::{FixedRecords, U16Field, U32Field};
+use formatkit_layout::{patch_bytes, FixedRecords, U16Field, U32Field};
 
-const BANK_SIZE: usize = 0x1_0000;
-const MEDIA_SIZE: usize = 4 * BANK_SIZE;
+/// Physical bank size (64 KiB) of the 4-bank Freya SoftFS cartridge SRAM.
+pub const BANK_SIZE: usize = 0x1_0000;
+/// Total cartridge SRAM image size (256 KiB) expected by Freya SoftFS.
+pub const MEDIA_SIZE: usize = 4 * BANK_SIZE;
 const VOLUME_NAME: usize = 0x303b2;
 const DRIVER_NAME: usize = 0x303c2;
 const VOLUME_START: usize = 0x303da;
@@ -14,15 +16,17 @@ const DIRECTORY_START: usize = 0x306f2;
 const DIRECTORY_WIDTH: usize = 0x40;
 const BLOCK_WIDTH: usize = 0x80;
 
-#[derive(Debug)]
-pub(crate) struct File<'a> {
+/// Located file entry within a 256 KiB Freya SoftFS SRAM image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct File<'a> {
     pub directory_offset: usize,
     pub offset: usize,
     pub blocks: u16,
     pub bytes: &'a [u8],
 }
 
-pub(crate) fn read_file<'a>(image: &'a [u8], name: &[u8]) -> Result<File<'a>> {
+/// Locate and validate a named file inside a 256 KiB Freya SoftFS cartridge SRAM image.
+pub fn read_file<'a>(image: &'a [u8], name: &[u8]) -> Result<File<'a>> {
     if image.len() != MEDIA_SIZE {
         return Err(bad("Freya SoftFS requires a 256 KiB cartridge SRAM image"));
     }
@@ -89,6 +93,41 @@ pub(crate) fn read_file<'a>(image: &'a [u8], name: &[u8]) -> Result<File<'a>> {
         return Err(bad("overlapping Freya SoftFS file allocations"));
     }
     found.ok_or_else(|| bad("file absent from Freya SoftFS directory"))
+}
+
+/// Write `payload` back into an existing named file inside a 256 KiB Freya SoftFS
+/// cartridge SRAM image, preserving all other volume bytes bit-exactly.
+///
+/// The payload must fit within the file's allocated 128-byte blocks. When `payload.len()`
+/// shrinks relative to the previous stored file size, trailing slack bytes within the old
+/// extent are zero-filled and the directory entry's `size` field is updated atomically.
+pub fn write_file(image: &mut [u8], name: &[u8], payload: &[u8]) -> Result<()> {
+    let (directory_offset, offset, blocks, old_len) = {
+        let located = read_file(image, name)?;
+        (
+            located.directory_offset,
+            located.offset,
+            located.blocks,
+            located.bytes.len(),
+        )
+    };
+    let allocation_bytes = usize::from(blocks) * BLOCK_WIDTH;
+    if payload.len() > allocation_bytes {
+        return Err(bad(
+            "payload exceeds Freya SoftFS file block allocation",
+        ));
+    }
+    let new_size = u32::try_from(payload.len())
+        .map_err(|_| bad("Freya SoftFS payload size overflows u32"))?;
+
+    patch_bytes(image, offset, payload)?;
+    if payload.len() < old_len {
+        image[offset + payload.len()..offset + old_len].fill(0);
+    }
+    if payload.len() != old_len {
+        U32Field::new(directory_offset + 0x2c, Endian::Little).write(image, new_size)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -168,5 +207,38 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("invalid"));
+    }
+
+    #[test]
+    fn write_file_round_trips_in_place_and_enforces_capacity() {
+        let mut img = image();
+        record(&mut img, 0, b"first.dat", 0x400, 5, 1);
+        record(&mut img, 1, b"other.dat", 0x600, 4, 1);
+        img[0x400..0x405].copy_from_slice(b"hello");
+        img[0x600..0x604].copy_from_slice(b"keep");
+        let snapshot = img.clone();
+
+        // Same-size replacement preserves every byte outside [0x400..0x405].
+        write_file(&mut img, b"first.dat", b"world").unwrap();
+        assert_eq!(read_file(&img, b"first.dat").unwrap().bytes, b"world");
+        assert_eq!(&img[..0x400], &snapshot[..0x400]);
+        assert_eq!(&img[0x405..], &snapshot[0x405..]);
+
+        // Shrinking updates directory size and zero-fills slack bytes.
+        write_file(&mut img, b"first.dat", b"hi").unwrap();
+        assert_eq!(read_file(&img, b"first.dat").unwrap().bytes, b"hi");
+        assert_eq!(&img[0x402..0x405], &[0, 0, 0]);
+        assert_eq!(read_file(&img, b"other.dat").unwrap().bytes, b"keep");
+
+        // Growing within the 128-byte block allocation succeeds.
+        let grown = vec![0xABu8; 128];
+        write_file(&mut img, b"first.dat", &grown).unwrap();
+        assert_eq!(read_file(&img, b"first.dat").unwrap().bytes, grown.as_slice());
+
+        // Exceeding the 128-byte block allocation fails without mutating image.
+        let before_err = img.clone();
+        let too_large = vec![0xCDu8; 129];
+        assert!(write_file(&mut img, b"first.dat", &too_large).is_err());
+        assert_eq!(img, before_err);
     }
 }

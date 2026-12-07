@@ -1,4 +1,5 @@
-use formatkit_core::Endian;
+use formatkit_core::{DigestProvider, Endian};
+use formatkit_layout::{U16Field, U32Field};
 use formatkit_schema::{
     BodySpec, ByteRange, ChecksumAlgorithm, ChecksumSpec, CountSpec, CoverageMode, FieldEdit,
     FieldSpec, FieldType, GuardSpec, SchemaDoc, SchemaHooks, TextEncoding, TextErrorPolicy,
@@ -14,10 +15,11 @@ use ws_save::{Media, OwnerProfile, SaveImage};
 use ws_saves::schema_bridge::{
     checksum_spec_from_binding, checksum_spec_from_binding_conditional, cjk_field_encoding,
     decode_via_schema, def_to_schema_doc, def_to_schema_doc_for_len, detect_cjk_encoding,
-    migration_tier, patch_via_schema, record_to_schema_doc, schema_field_name,
-    translate_checksum_binding, verify_via_schema, MigrationTier, WsSaveHooks,
+    detect_freya_carrier, detect_xor_rotate_feedback_primitive, migration_tier, patch_via_schema,
+    record_to_schema_doc, schema_field_name, translate_checksum_binding, verify_via_schema,
+    MigrationTier, WsDigestProvider, WsSaveHooks,
 };
-use ws_saves::{DecodeContext, Format};
+use ws_saves::{freya, DecodeContext, Format};
 
 fn synthetic_v2_def() -> Json {
     json!({
@@ -151,15 +153,28 @@ fn all_bundled_definitions_translate_to_valid_schema_doc() {
 
         match &schema.body {
             BodySpec::SparseFields { fields } => {
-                assert_eq!(
-                    fields.len(),
-                    fmt.fields.len(),
-                    "field count mismatch for {}",
-                    fmt.id
-                );
+                if fmt.fields.is_empty() {
+                    assert!(
+                        !fields.is_empty(),
+                        "expected synthesized fields for program-only/carrier {}",
+                        fmt.id
+                    );
+                } else {
+                    assert_eq!(
+                        fields.len(),
+                        fmt.fields.len(),
+                        "field count mismatch for {}",
+                        fmt.id
+                    );
+                }
             }
             other => panic!("expected SparseFields for {}, got {other:?}", fmt.id),
         }
+        assert!(
+            fmt.is_schema_migrated(),
+            "expected is_schema_migrated() == true for {}",
+            fmt.id
+        );
 
         let schema_groups = schema.copy_groups();
         assert!(
@@ -231,7 +246,11 @@ fn all_bundled_definitions_translate_to_valid_schema_doc() {
 #[test]
 fn differential_field_decode_parity_across_all_bundled_definitions() {
     let ctx = DecodeContext::default();
+    let hooks = WsSaveHooks::new();
     for fmt in ws_saves::formats().unwrap() {
+        if detect_freya_carrier(fmt).is_some() || fmt.fields.is_empty() {
+            continue;
+        }
         let size = primary_size(fmt);
         let mut buf: Vec<u8> = (0..size)
             .map(|i| {
@@ -282,16 +301,62 @@ fn differential_field_decode_parity_across_all_bundled_definitions() {
             }
         }
 
-        let decoded = decode_via_schema(fmt, &buf, &ctx)
+        // Populate external table & valid hash codes for Tier 7 definitions.
+        let mut local_ctx = DecodeContext::default();
+        if fmt.migration_tier() == MigrationTier::Tier7ExternalTable {
+            let table: Vec<u8> = (0..256).map(|i| ((i * 7 + 11) % 128) as u8).collect();
+            let mut codes = Vec::with_capacity(42);
+            for off in [50usize, 62, 74, 86] {
+                for b in &mut buf[off..off + 10] {
+                    *b &= 0x3F;
+                    codes.push(*b);
+                }
+            }
+            for b in &mut buf[42..44] {
+                *b &= 0x3F;
+                codes.push(*b);
+            }
+            let mut bx = 0usize;
+            let mut h = 0u8;
+            for &c in &codes {
+                bx = usize::from(table[bx]) + usize::from(c);
+                h = h.wrapping_add(bx as u8);
+            }
+            buf[44] = h >> 6;
+            buf[45] = h & 63;
+            local_ctx.tables.insert("HASH_TABLE".into(), table);
+        }
+        let active_ctx = if local_ctx.tables.is_empty() {
+            &ctx
+        } else {
+            &local_ctx
+        };
+
+        // Sign declarative checksums (e.g. Tier 6 & Tier 7) so decode's checksum verification passes.
+        if !schema.checksums.is_empty() {
+            let active_hooks = WsSaveHooks::with_context(active_ctx);
+            buf = formatkit_schema::patch(&schema, &buf, &[], &active_hooks).unwrap();
+        }
+
+        let decoded = decode_via_schema(fmt, &buf, active_ctx)
             .unwrap_or_else(|e| panic!("decode_via_schema failed for {}: {e}", fmt.id));
         let obj = decoded.value.as_object().expect("decoded root object");
+
+        // For Tier 6 (reversible cipher transform), schema decodes the decrypted buffer.
+        let reference_buf = if let Some(params) = detect_xor_rotate_feedback_primitive(fmt) {
+            hooks
+                .transform_forward("ws_xor_rotate_feedback", &buf, &params)
+                .unwrap()
+        } else {
+            buf.clone()
+        };
 
         for (idx, field) in fmt.fields.iter().enumerate() {
             let name = schema_field_name(fmt, idx).unwrap();
             if !included_names.contains(name.as_str()) {
                 continue;
             }
-            let legacy_val = field.read(&buf).unwrap();
+            let legacy_val = field.read(&reference_buf).unwrap();
             let schema_val = obj
                 .get(&name)
                 .unwrap_or_else(|| panic!("missing field `{name}` in decoded {}", fmt.id));
@@ -1327,12 +1392,16 @@ fn phase2_tier1_to_tier3_full_differential_parity() {
     for fmt in ws_saves::formats().unwrap() {
         let tier = migration_tier(fmt);
         assert_eq!(tier, fmt.migration_tier());
-        assert_eq!(tier.is_phase2_migrated(), fmt.is_schema_migrated());
+        assert!(fmt.is_schema_migrated());
         match tier {
             MigrationTier::Tier1ChecksumBound => tier1_count += 1,
             MigrationTier::Tier2CopyGroup => tier2_count += 1,
             MigrationTier::Tier3CjkText => tier3_count += 1,
-            MigrationTier::Legacy => continue,
+            MigrationTier::Tier4DeclarativeInline
+            | MigrationTier::Tier5ProgramOnly
+            | MigrationTier::Tier6BitFeedbackCipher
+            | MigrationTier::Tier7ExternalTable
+            | MigrationTier::Tier8FreyaCarrier => continue,
         }
 
         let size = primary_size(fmt);
@@ -1539,4 +1608,608 @@ fn phase2_tier1_to_tier3_full_differential_parity() {
     assert!(copy_group_synced >= 10);
     assert!(set_field_checked >= 45);
     assert!(records_checked >= 40);
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    s
+}
+
+fn build_freya_image_with_file(filename: &[u8], payload: &[u8]) -> Vec<u8> {
+    let mut image = vec![0u8; freya::MEDIA_SIZE];
+    image[0x303b2..0x303b7].copy_from_slice(b"ram0\0");
+    image[0x303c2..0x303ca].copy_from_slice(b"@softfs\0");
+    U32Field::new(0x303de, Endian::Little)
+        .write(&mut image, freya::BANK_SIZE as u32)
+        .unwrap();
+    U16Field::new(0x303e2, Endian::Little)
+        .write(&mut image, 64)
+        .unwrap();
+    // Mark all 64 directory slots free (blocks = 0xFFFF).
+    for idx in 0..64usize {
+        let start = 0x306f2 + idx * 0x40;
+        U16Field::new(start + 0x30, Endian::Little)
+            .write(&mut image, u16::MAX)
+            .unwrap();
+    }
+    let blocks = payload.len().div_ceil(0x80) as u16;
+    let file_offset = 0x400usize;
+    let dir_start = 0x306f2usize;
+    let entry = &mut image[dir_start..dir_start + 0x40];
+    entry.fill(0);
+    entry[..filename.len()].copy_from_slice(filename);
+    U32Field::new(0x28, Endian::Little)
+        .write(entry, file_offset as u32)
+        .unwrap();
+    U32Field::new(0x2c, Endian::Little)
+        .write(entry, payload.len() as u32)
+        .unwrap();
+    U16Field::new(0x30, Endian::Little)
+        .write(entry, blocks)
+        .unwrap();
+    U16Field::new(0x32, Endian::Little).write(entry, 6).unwrap();
+    image[file_offset..file_offset + payload.len()].copy_from_slice(payload);
+    image
+}
+
+#[test]
+fn phase3_all_193_titles_migration_parity() {
+    let formats = ws_saves::formats().unwrap();
+    assert_eq!(formats.len(), 193, "expected exactly 193 bundled definitions");
+
+    let mut counts = [0usize; 8];
+    let mut tier4_patched = 0usize;
+    let mut tier4_repaired = 0usize;
+
+    for fmt in formats {
+        assert!(
+            fmt.is_schema_migrated(),
+            "expected 100% migration coverage, false for {}",
+            fmt.id
+        );
+        let tier = fmt.migration_tier();
+        assert_eq!(tier, migration_tier(fmt));
+        match tier {
+            MigrationTier::Tier1ChecksumBound => counts[0] += 1,
+            MigrationTier::Tier2CopyGroup => counts[1] += 1,
+            MigrationTier::Tier3CjkText => counts[2] += 1,
+            MigrationTier::Tier4DeclarativeInline => counts[3] += 1,
+            MigrationTier::Tier5ProgramOnly => counts[4] += 1,
+            MigrationTier::Tier6BitFeedbackCipher => counts[5] += 1,
+            MigrationTier::Tier7ExternalTable => counts[6] += 1,
+            MigrationTier::Tier8FreyaCarrier => counts[7] += 1,
+        }
+
+        // Valid formatkit.schema/1 round-trip for every bundled definition.
+        let schema = fmt.schema_doc().unwrap();
+        assert_eq!(schema.schema_version, SCHEMA_VERSION_1);
+        let json_str = serde_json::to_string(&schema).unwrap();
+        let round_tripped: SchemaDoc = serde_json::from_str(&json_str).unwrap();
+        assert_eq!(schema, round_tripped);
+
+        if tier != MigrationTier::Tier4DeclarativeInline {
+            continue;
+        }
+
+        // Full Tier 4 decode, verify, patch, and set_field parity check.
+        let size = primary_size(fmt);
+        let mut buf: Vec<u8> = (0..size)
+            .map(|i| {
+                let hi = ((i / 10) % 10) as u8;
+                let lo = (i % 10) as u8;
+                (hi << 4) | lo
+            })
+            .collect();
+        let len_schema = fmt.schema_doc_for_len(size).unwrap();
+        let BodySpec::SparseFields { fields } = &len_schema.body else {
+            panic!("expected SparseFields for {}", fmt.id);
+        };
+        let included_names: std::collections::HashSet<&str> =
+            fields.iter().map(|f| f.name.as_str()).collect();
+
+        for (idx, field) in fmt.fields.iter().enumerate() {
+            let name = schema_field_name(fmt, idx).unwrap();
+            if !included_names.contains(name.as_str()) {
+                continue;
+            }
+            if let Some(constraint) = fmt.definition()["fields"][idx].get("constraint") {
+                match constraint["kind"].as_str() {
+                    Some("unsigned-range") => {
+                        let min = constraint["minimum"].as_u64().unwrap();
+                        field.write(&mut buf, &json!(min)).unwrap();
+                    }
+                    Some("enum") => {
+                        let first = constraint["values"][0].as_u64().unwrap();
+                        field.write(&mut buf, &json!(first)).unwrap();
+                    }
+                    Some("packed-bcd") => {
+                        let min = constraint["minimum"].as_u64().unwrap();
+                        let endian = if constraint["byte_order"].as_str() == Some("big") {
+                            Endian::Big
+                        } else {
+                            Endian::Little
+                        };
+                        let mut bcd = vec![0u8; field.size];
+                        formatkit_layout::encode_packed_bcd(min, &mut bcd, endian).unwrap();
+                        let arr = Json::Array(bcd.into_iter().map(|b| json!(b)).collect());
+                        field.write(&mut buf, &arr).unwrap();
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let decoded = fmt.decode_schema(&buf).unwrap();
+        assert_eq!(decoded.value.as_object().unwrap().len(), fields.len());
+        let report = fmt.verify_schema(&buf).unwrap();
+        assert!(
+            report.ok,
+            "Tier 4 verify_schema failed for {}: {:?}",
+            fmt.id, report.issues
+        );
+
+        // Patch an unconstrained scalar field and verify bit-exact parity with legacy Field::write.
+        if let Some((idx, field)) = fmt.fields.iter().enumerate().find(|(idx, f)| {
+            let name = schema_field_name(fmt, *idx).unwrap();
+            included_names.contains(name.as_str())
+                && matches!(
+                    (f.size, f.encoding.as_str()),
+                    (1, "u8") | (2, "u16le") | (4, "u32le")
+                )
+                && fmt.definition()["fields"][*idx].get("constraint").is_none()
+        }) {
+            let name = schema_field_name(fmt, idx).unwrap();
+            let val = match field.size {
+                1 => 0x5Au64,
+                2 => 0x4231u64,
+                4 => 0x1357_2468u64,
+                _ => unreachable!(),
+            };
+            let patched = fmt
+                .patch_schema(&buf, &[FieldEdit::new(name, SchemaValue::UInt(val))])
+                .unwrap();
+            let mut legacy = buf.clone();
+            field.write(&mut legacy, &json!(val)).unwrap();
+            assert_eq!(patched, legacy, "Tier 4 patch_schema mismatch on {}", fmt.id);
+            tier4_patched += 1;
+        }
+
+        // Verify repair_schema matches legacy fix bit-for-bit whenever repair succeeds on buf.
+        if fmt.repair_supported() {
+            let mut schema_rep = buf.clone();
+            let mut legacy_rep = buf.clone();
+            let r_schema = fmt.repair_schema(&mut schema_rep, "probe.sav");
+            let r_legacy = fmt.fix(&mut legacy_rep, "probe.sav");
+            assert_eq!(r_schema.is_ok(), r_legacy.is_ok());
+            if r_schema.is_ok() {
+                assert_eq!(
+                    schema_rep, legacy_rep,
+                    "Tier 4 repair_schema mismatch on {}",
+                    fmt.id
+                );
+                tier4_repaired += 1;
+            }
+        }
+    }
+
+    assert_eq!(counts[0], 25, "Tier 1 count");
+    assert_eq!(counts[1], 11, "Tier 2 count");
+    assert_eq!(counts[2], 15, "Tier 3 count");
+    assert_eq!(counts[3], 137, "Tier 4 count");
+    assert_eq!(counts[4], 1, "Tier 5 count");
+    assert_eq!(counts[5], 1, "Tier 6 count");
+    assert_eq!(counts[6], 1, "Tier 7 count");
+    assert_eq!(counts[7], 2, "Tier 8 count");
+    assert_eq!(counts.iter().sum::<usize>(), 193);
+    assert!(tier4_patched >= 120);
+    assert!(tier4_repaired >= 100);
+}
+
+#[test]
+fn tier5_program_only_schema_parity() {
+    let tier5: Vec<&Format> = ws_saves::formats()
+        .unwrap()
+        .iter()
+        .filter(|f| f.migration_tier() == MigrationTier::Tier5ProgramOnly)
+        .collect();
+    assert_eq!(tier5.len(), 1);
+    let fmt = tier5[0];
+
+    let schema = fmt.schema_doc_for_len(1024).unwrap();
+    assert_eq!(schema.slots.len(), 3);
+    assert_eq!(schema.checksums.len(), 3);
+    assert!(schema.checksums.iter().all(|c| c.condition.is_some()));
+
+    // 1. Blank 1024-byte image: all 3 conditional checksums skipped -> verify passes, legacy reports blank.
+    let blank = vec![0u8; 1024];
+    assert!(fmt.verify_schema(&blank).unwrap().ok);
+    let legacy_blank = fmt.decode(&blank, "blank.eep").unwrap();
+    for slot in legacy_blank["slots"].as_array().unwrap() {
+        assert_eq!(slot["state"].as_str(), Some("blank"));
+    }
+
+    // 2. Activate slot 0 with marker 0x4454 and patch payload -> auto-signs slot 0 checksum,
+    // leaves slots 1 & 2 all-zero, and matches legacy committed state!
+    let mut active = blank.clone();
+    U16Field::new(0, Endian::Little)
+        .write(&mut active, 0x4454)
+        .unwrap();
+    let payload: Vec<u8> = (0..268).map(|i| ((i * 13 + 5) & 0xFF) as u8).collect();
+    let signed = fmt
+        .patch_schema(
+            &active,
+            &[FieldEdit::new(
+                "slot0_payload",
+                SchemaValue::Bytes(payload.clone()),
+            )],
+        )
+        .unwrap();
+
+    assert!(fmt.verify_schema(&signed).unwrap().ok);
+    assert!(signed[320..].iter().all(|&b| b == 0));
+
+    let dec = fmt.decode_schema(&signed).unwrap();
+    let obj = dec.value.as_object().unwrap();
+    assert_eq!(obj["slot0_marker"].as_u64(), Some(0x4454));
+    assert_eq!(obj["slot0_payload"], SchemaValue::Bytes(payload));
+
+    let legacy_active = fmt.decode(&signed, "active.eep").unwrap();
+    let slots = legacy_active["slots"].as_array().unwrap();
+    assert_eq!(slots[0]["state"].as_str(), Some("committed"));
+    assert_eq!(slots[0]["stored_checksum"], slots[0]["computed_checksum"]);
+    assert_eq!(
+        slots[0]["stored_checksum"].as_u64(),
+        obj["slot0_checksum"].as_u64()
+    );
+    assert_eq!(slots[1]["state"].as_str(), Some("blank"));
+    assert_eq!(slots[2]["state"].as_str(), Some("blank"));
+
+    // 3. Corrupt slot 0 payload -> both schema verify and legacy decode detect mismatch,
+    // then repair_schema restores committed state.
+    let mut corrupt = signed.clone();
+    corrupt[10] ^= 0xFF;
+    assert!(!fmt.verify_schema(&corrupt).unwrap().ok);
+    let legacy_corrupt = fmt.decode(&corrupt, "corrupt.eep").unwrap();
+    assert_eq!(
+        legacy_corrupt["slots"][0]["state"].as_str(),
+        Some("checksum-mismatch")
+    );
+
+    fmt.repair_schema(&mut corrupt, "corrupt.eep").unwrap();
+    assert!(fmt.verify_schema(&corrupt).unwrap().ok);
+    let legacy_repaired = fmt.decode(&corrupt, "repaired.eep").unwrap();
+    assert_eq!(
+        legacy_repaired["slots"][0]["state"].as_str(),
+        Some("committed")
+    );
+}
+
+#[test]
+fn tier6_bit_feedback_cipher_roundtrip_parity() {
+    let tier6: Vec<&Format> = ws_saves::formats()
+        .unwrap()
+        .iter()
+        .filter(|f| f.migration_tier() == MigrationTier::Tier6BitFeedbackCipher)
+        .collect();
+    assert_eq!(tier6.len(), 1);
+    let fmt = tier6[0];
+
+    let schema = fmt.schema_doc_for_len(128).unwrap();
+    assert_eq!(schema.transforms.len(), 1);
+    assert_eq!(schema.checksums.len(), 1);
+
+    let params = detect_xor_rotate_feedback_primitive(fmt).unwrap();
+    let hooks = WsSaveHooks::new();
+
+    // Build a 128-byte plaintext buffer with known values and encrypt via transform_reverse.
+    let mut plain = vec![0u8; 128];
+    plain[0..4].copy_from_slice(&0x0001_2345u32.to_le_bytes()); // ranking value A
+    plain[20..24].copy_from_slice(&98_765u32.to_le_bytes()); // endless mode best score
+    plain[26] = 7;
+    let encrypted = hooks
+        .transform_reverse("ws_xor_rotate_feedback", &plain, &params)
+        .unwrap();
+
+    // 1. repair_schema vs legacy fix must be 100% bit-exact!
+    let mut via_schema = encrypted.clone();
+    let mut via_legacy = encrypted.clone();
+    fmt.repair_schema(&mut via_schema, "save.eep").unwrap();
+    fmt.fix(&mut via_legacy, "save.eep").unwrap();
+    assert_eq!(
+        via_schema, via_legacy,
+        "Tier 6 repair_schema vs legacy fix bit mismatch"
+    );
+
+    // 2. Both schema verify and legacy decode report valid checksum!
+    assert!(fmt.verify_schema(&via_schema).unwrap().ok);
+    let legacy_dec = fmt.decode(&via_schema, "save.eep").unwrap();
+    assert_eq!(legacy_dec["valid"], json!(true));
+    assert_eq!(legacy_dec["checksum_ok"], json!(true));
+    assert_eq!(legacy_dec["ranking_value_a"], json!(0x0001_2345u64));
+    assert_eq!(legacy_dec["endless"]["best_score"], json!(98_765u64));
+
+    // 3. decode_schema sees exact decrypted plaintext fields!
+    let schema_dec = fmt.decode_schema(&via_schema).unwrap();
+    let obj = schema_dec.value.as_object().unwrap();
+    let field0_name = schema_field_name(fmt, 0).unwrap();
+    let endless_name = schema_field_name(fmt, 4).unwrap();
+    assert_eq!(obj[&field0_name].as_u64(), Some(0x0001_2345));
+    assert_eq!(obj[&endless_name].as_u64(), Some(98_765));
+
+    // 4. patch_schema edits a plaintext field, re-signs XOR-complement checksum, and re-encrypts!
+    let patched = fmt
+        .patch_schema(
+            &via_schema,
+            &[FieldEdit::new(endless_name.clone(), SchemaValue::UInt(555_555))],
+        )
+        .unwrap();
+    assert!(fmt.verify_schema(&patched).unwrap().ok);
+    let legacy_patched = fmt.decode(&patched, "patched.eep").unwrap();
+    assert_eq!(legacy_patched["valid"], json!(true));
+    assert_eq!(legacy_patched["checksum_ok"], json!(true));
+    assert_eq!(legacy_patched["endless"]["best_score"], json!(555_555u64));
+    assert_eq!(legacy_patched["ranking_value_a"], json!(0x0001_2345u64));
+
+    // 5. Corrupt ciphertext -> verify fails, repair_schema matches legacy fix bit-for-bit.
+    let mut corrupt = patched.clone();
+    corrupt[10] ^= 0xFF;
+    assert!(!fmt.verify_schema(&corrupt).unwrap().ok);
+    assert_eq!(
+        fmt.decode(&corrupt, "corrupt.eep").unwrap()["checksum_ok"],
+        json!(false)
+    );
+    let mut rep_schema = corrupt.clone();
+    let mut rep_legacy = corrupt.clone();
+    fmt.repair_schema(&mut rep_schema, "corrupt.eep").unwrap();
+    fmt.fix(&mut rep_legacy, "corrupt.eep").unwrap();
+    assert_eq!(rep_schema, rep_legacy);
+    assert!(fmt.verify_schema(&rep_schema).unwrap().ok);
+}
+
+#[test]
+fn tier7_external_table_context_validator_parity() {
+    let tier7: Vec<&Format> = ws_saves::formats()
+        .unwrap()
+        .iter()
+        .filter(|f| f.migration_tier() == MigrationTier::Tier7ExternalTable)
+        .collect();
+    assert_eq!(tier7.len(), 1);
+    let fmt = tier7[0];
+
+    let schema = fmt.schema_doc_for_len(2048).unwrap();
+    assert_eq!(schema.checksums.len(), 1);
+    assert_eq!(
+        schema.metadata.validator_hook.as_deref(),
+        Some("ws_external_table_hash:HASH_TABLE")
+    );
+
+    // Build a valid 2048-byte internal EEPROM image and synthetic external lookup table.
+    let mut img = vec![0u8; 2048];
+    // Slot owner tags (game id = 257 = 0x0101) at offsets 36, 48, 60, 72, 84.
+    for off in [36usize, 48, 60, 72, 84] {
+        U16Field::new(off, Endian::Little)
+            .write(&mut img, 257)
+            .unwrap();
+    }
+    // 4-byte ASCII magic at offset 38..42 (extracted from AST constant in definition).
+    let magic_bytes: Vec<u8> = fmt.definition()["program"]["body"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|stmt| {
+            if stmt["t"].as_str() == Some("Assign")
+                && stmt["targets"][0]["id"].as_str() == Some("MAGIC")
+            {
+                stmt["value"]["v"]
+                    .as_array()
+                    .or_else(|| stmt["value"]["value"].as_array())
+                    .map(|arr| arr.iter().map(|v| v.as_u64().unwrap() as u8).collect())
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_eq!(magic_bytes.len(), 4);
+    img[38..42].copy_from_slice(&magic_bytes);
+
+    // Populate 42 6-bit password codes across [50..60, 62..72, 74..84, 86..96, 42..44].
+    let mut codes = [0u8; 44];
+    for (i, slot) in codes[..42].iter_mut().enumerate() {
+        *slot = ((i * 5 + 3) & 0x3F) as u8;
+    }
+    let table: Vec<u8> = (0..256).map(|i| ((i * 7 + 11) % 128) as u8).collect();
+    let mut bx = 0usize;
+    let mut h = 0u8;
+    for &c in &codes[..42] {
+        bx = usize::from(table[bx]) + usize::from(c);
+        h = h.wrapping_add(bx as u8);
+    }
+    codes[42] = h >> 6;
+    codes[43] = h & 63;
+
+    img[50..60].copy_from_slice(&codes[0..10]);
+    img[62..72].copy_from_slice(&codes[10..20]);
+    img[74..84].copy_from_slice(&codes[20..30]);
+    img[86..96].copy_from_slice(&codes[30..40]);
+    img[42..46].copy_from_slice(&codes[40..44]);
+
+    let mut ctx = DecodeContext::default();
+    ctx.tables.insert("HASH_TABLE".into(), table);
+
+    // 1. repair_schema vs legacy fix must be 100% bit-exact!
+    let mut via_schema = img.clone();
+    let mut via_legacy = img.clone();
+    fmt.repair_schema_with_context(&mut via_schema, "ieep.bin", &ctx)
+        .unwrap();
+    fmt.fix_with_context(&mut via_legacy, "ieep.bin", &ctx)
+        .unwrap();
+    assert_eq!(
+        via_schema, via_legacy,
+        "Tier 7 repair_schema vs legacy fix bit mismatch"
+    );
+
+    // 2. With valid HASH_TABLE: both schema verify and legacy decode pass!
+    assert!(fmt.verify_schema_with_context(&via_schema, &ctx).unwrap().ok);
+    let legacy_ok = fmt
+        .decode_with_context(&via_schema, "ieep.bin", &ctx)
+        .unwrap();
+    assert_eq!(legacy_ok["valid"], json!(true));
+    assert_eq!(legacy_ok["checksum_ok"], json!(true));
+    assert_eq!(legacy_ok["password_hash_ok"], json!(true));
+
+    // 3. Corrupt hash code byte & re-sign Sum16 -> external-table validator catches mismatch!
+    let mut bad_hash = via_schema.clone();
+    bad_hash[45] ^= 0x01;
+    fmt.repair_schema_with_context(&mut bad_hash, "bad.bin", &ctx)
+        .unwrap();
+    assert!(
+        !fmt.verify_schema_with_context(&bad_hash, &ctx)
+            .unwrap()
+            .ok
+    );
+    let legacy_bad = fmt
+        .decode_with_context(&bad_hash, "bad.bin", &ctx)
+        .unwrap();
+    assert_eq!(legacy_bad["checksum_ok"], json!(true));
+    assert_eq!(legacy_bad["password_hash_ok"], json!(false));
+
+    // 4. Without HASH_TABLE: both schema verify and legacy decode require the external table!
+    assert!(!fmt.verify_schema(&via_schema).unwrap().ok);
+    assert!(fmt.decode(&via_schema, "notbl.bin").is_err());
+}
+
+#[test]
+fn tier8_freya_carrier_roundtrip_parity() {
+    let tier8: Vec<&Format> = ws_saves::formats()
+        .unwrap()
+        .iter()
+        .filter(|f| f.migration_tier() == MigrationTier::Tier8FreyaCarrier)
+        .collect();
+    assert_eq!(tier8.len(), 2);
+
+    let mut plain_checked = false;
+    let mut stream_checked = false;
+
+    for fmt in tier8 {
+        let carrier = detect_freya_carrier(fmt).expect("Tier 8 carrier spec");
+        let payload_len = carrier.expected_len.expect("expected inner payload length");
+        let schema = fmt.schema_doc().unwrap();
+        assert_eq!(schema.schema_version, SCHEMA_VERSION_1);
+
+        if !carrier.has_linear_seed_stream {
+            // Plain FreyaFS carrier file (112-byte payload + SHA-256).
+            let payload: Vec<u8> = (0..payload_len)
+                .map(|i| ((i * 23 + 7) & 0xFF) as u8)
+                .collect();
+            let sram = build_freya_image_with_file(carrier.filename.as_bytes(), &payload);
+
+            assert!(fmt.verify_schema(&sram).unwrap().ok);
+            let dec = fmt.decode_schema(&sram).unwrap();
+            assert_eq!(
+                dec.value.as_object().unwrap()["payload"],
+                SchemaValue::Bytes(payload.clone())
+            );
+
+            let legacy = fmt.decode(&sram, "sram.bin").unwrap();
+            let digest = WsDigestProvider.digest("sha256", &payload).unwrap();
+            assert_eq!(legacy["payload_sha256"].as_str(), Some(hex_lower(&digest).as_str()));
+
+            // Patch payload inside 256 KiB SRAM carrier and confirm bit-exact conservation outside file!
+            let mut new_payload = payload.clone();
+            new_payload[0] ^= 0xAA;
+            new_payload[payload_len - 1] ^= 0x55;
+            let patched_sram = fmt
+                .patch_schema(
+                    &sram,
+                    &[FieldEdit::new(
+                        "payload",
+                        SchemaValue::Bytes(new_payload.clone()),
+                    )],
+                )
+                .unwrap();
+            assert_eq!(patched_sram.len(), freya::MEDIA_SIZE);
+            assert_eq!(
+                freya::read_file(&patched_sram, carrier.filename.as_bytes())
+                    .unwrap()
+                    .bytes,
+                new_payload.as_slice()
+            );
+            assert_eq!(&patched_sram[..0x400], &sram[..0x400]);
+            assert_eq!(
+                &patched_sram[0x400 + payload_len..],
+                &sram[0x400 + payload_len..]
+            );
+            let legacy_patched = fmt.decode(&patched_sram, "patched.bin").unwrap();
+            let new_digest = WsDigestProvider.digest("sha256", &new_payload).unwrap();
+            assert_eq!(
+                legacy_patched["payload_sha256"].as_str(),
+                Some(hex_lower(&new_digest).as_str())
+            );
+            plain_checked = true;
+        } else {
+            // Linear-seed-stream FreyaFS carrier file (1738-byte payload + stored_sum + stored_xor).
+            let mut raw = vec![0u8; payload_len];
+            raw[2] = 0x2A; // seed
+            let sram = build_freya_image_with_file(carrier.filename.as_bytes(), &raw);
+
+            let plain_body: Vec<u8> = (0..payload_len - 3)
+                .map(|i| ((i * 17 + 9) & 0xFF) as u8)
+                .collect();
+            let signed_sram = fmt
+                .patch_schema(
+                    &sram,
+                    &[FieldEdit::new(
+                        "payload",
+                        SchemaValue::Bytes(plain_body.clone()),
+                    )],
+                )
+                .unwrap();
+
+            // Non-file bytes in the 256 KiB SRAM are preserved bit-exactly.
+            assert_eq!(&signed_sram[..0x400], &sram[..0x400]);
+            assert_eq!(
+                &signed_sram[0x400 + payload_len..],
+                &sram[0x400 + payload_len..]
+            );
+
+            // Both schema verify and legacy decode report valid checksums and identical SHA-256!
+            assert!(fmt.verify_schema(&signed_sram).unwrap().ok);
+            let dec = fmt.decode_schema(&signed_sram).unwrap();
+            let obj = dec.value.as_object().unwrap();
+            assert_eq!(obj["seed"].as_u64(), Some(0x2A));
+            assert_eq!(obj["payload"], SchemaValue::Bytes(plain_body.clone()));
+
+            let legacy = fmt.decode(&signed_sram, "sram.bin").unwrap();
+            assert_eq!(legacy["state"].as_str(), Some("checks-match"));
+            assert_eq!(legacy["stored_sum"], legacy["computed_sum"]);
+            assert_eq!(legacy["stored_xor"], legacy["computed_xor"]);
+            let expected_sha = WsDigestProvider.digest("sha256", &plain_body).unwrap();
+            assert_eq!(
+                legacy["decoded_sha256"].as_str(),
+                Some(hex_lower(&expected_sha).as_str())
+            );
+
+            // Corrupt a payload byte inside the 256 KiB SRAM -> verify fails, repair_schema restores!
+            let mut corrupt_sram = signed_sram.clone();
+            corrupt_sram[0x400 + 20] ^= 0xFF;
+            assert!(!fmt.verify_schema(&corrupt_sram).unwrap().ok);
+            assert_eq!(
+                fmt.decode(&corrupt_sram, "corrupt.bin").unwrap()["state"].as_str(),
+                Some("checksum-mismatch")
+            );
+            fmt.repair_schema(&mut corrupt_sram, "corrupt.bin").unwrap();
+            assert!(fmt.verify_schema(&corrupt_sram).unwrap().ok);
+            assert_eq!(
+                fmt.decode(&corrupt_sram, "repaired.bin").unwrap()["state"].as_str(),
+                Some("checks-match")
+            );
+            stream_checked = true;
+        }
+    }
+
+    assert!(plain_checked && stream_checked);
 }

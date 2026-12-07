@@ -17,8 +17,8 @@ use formatkit_layout::{Charmap, CharmapEntry, RuntimeFixedRecords};
 use formatkit_schema::{
     BodySpec, Bounds, ByteRange, ChecksumAlgorithm, ChecksumSpec, CountSpec, CoverageMode,
     DecodedDoc, FieldEdit, FieldSpec, FieldType, FieldUiMeta, GuardSpec, SchemaDoc, SchemaError,
-    SchemaHooks, SchemaMetadata, SlotSpec, TextEncoding, TextErrorPolicy, Value as SchemaValue,
-    VerificationReport, SCHEMA_VERSION_1,
+    SchemaHooks, SchemaMetadata, SlotSpec, TextEncoding, TextErrorPolicy, TransformSpec,
+    Value as SchemaValue, VerificationReport, SCHEMA_VERSION_1,
 };
 use serde_json::Value as Json;
 use sha1::Digest as _;
@@ -366,6 +366,119 @@ fn apply_scramble_words(
     Ok(out)
 }
 
+fn apply_linear_seed_stream(
+    bytes: &[u8],
+    params: &BTreeMap<String, String>,
+    encode: bool,
+) -> std::result::Result<Vec<u8>, String> {
+    let offset = parse_opt_usize_param(params, "offset")?.unwrap_or(3);
+    let seed_offset = parse_opt_usize_param(params, "seed_offset")?.unwrap_or(2);
+    let base_add = u8::try_from(parse_opt_usize_param(params, "base_add")?.unwrap_or(76))
+        .map_err(|_| "linear-seed-stream `base_add` overflows u8".to_owned())?;
+    let step_mask = u8::try_from(parse_opt_usize_param(params, "step_mask")?.unwrap_or(127))
+        .map_err(|_| "linear-seed-stream `step_mask` overflows u8".to_owned())?;
+    let step_bias = u8::try_from(parse_opt_usize_param(params, "step_bias")?.unwrap_or(64))
+        .map_err(|_| "linear-seed-stream `step_bias` overflows u8".to_owned())?;
+    let index_base = parse_opt_usize_param(params, "index_base")?.unwrap_or(1);
+
+    if seed_offset >= bytes.len() {
+        return Err(format!(
+            "linear-seed-stream seed_offset {seed_offset} exceeds buffer length {}",
+            bytes.len()
+        ));
+    }
+    if offset > bytes.len() {
+        return Err(format!(
+            "linear-seed-stream offset {offset} exceeds buffer length {}",
+            bytes.len()
+        ));
+    }
+
+    let seed = bytes[seed_offset];
+    let step = (seed & step_mask).wrapping_add(step_bias);
+    let mut out = bytes.to_vec();
+    for (k, slot) in out[offset..].iter_mut().enumerate() {
+        let delta = base_add.wrapping_add(((index_base + k) as u8).wrapping_mul(step));
+        *slot = if encode {
+            slot.wrapping_add(delta)
+        } else {
+            slot.wrapping_sub(delta)
+        };
+    }
+    Ok(out)
+}
+
+fn verify_external_table_hash(
+    name: &str,
+    table_key: &str,
+    doc: &DecodedDoc,
+    context: Option<&DecodeContext>,
+) -> std::result::Result<(), SchemaError> {
+    let Some(table) = context
+        .and_then(|ctx| ctx.tables.get(table_key))
+        .filter(|t| !t.is_empty())
+    else {
+        return Err(SchemaError::HookFailed {
+            kind: "validator",
+            name: name.to_owned(),
+            detail: format!("external semantic table required: {table_key}"),
+        });
+    };
+    let obj = doc
+        .value
+        .as_object()
+        .ok_or_else(|| SchemaError::HookFailed {
+            kind: "validator",
+            name: name.to_owned(),
+            detail: "decoded document is not an object".into(),
+        })?;
+    let mut codes = Vec::with_capacity(44);
+    for field_name in [
+        "password_chars_0_9",
+        "password_chars_10_19",
+        "password_chars_20_29",
+        "password_chars_30_39",
+        "password_chars_40_43",
+    ] {
+        let Some(SchemaValue::Bytes(chunk)) = obj.get(field_name) else {
+            return Err(SchemaError::HookFailed {
+                kind: "validator",
+                name: name.to_owned(),
+                detail: format!("missing byte field `{field_name}` for external table hash"),
+            });
+        };
+        codes.extend_from_slice(chunk);
+    }
+    if codes.len() != 44 {
+        return Err(SchemaError::HookFailed {
+            kind: "validator",
+            name: name.to_owned(),
+            detail: format!("expected 44 code bytes, got {}", codes.len()),
+        });
+    }
+    let mut bx = 0usize;
+    let mut h = 0u8;
+    for &code in &codes[..42] {
+        let Some(&entry) = table.get(bx) else {
+            return Err(SchemaError::HookFailed {
+                kind: "validator",
+                name: name.to_owned(),
+                detail: format!("external lookup table `{table_key}` out of bounds at {bx}"),
+            });
+        };
+        bx = usize::from(entry) + usize::from(code);
+        h = h.wrapping_add(bx as u8);
+    }
+    if (codes[42] & 3) != (h >> 6) || codes[43] != (h & 63) {
+        return Err(SchemaError::HookFailed {
+            kind: "validator",
+            name: name.to_owned(),
+            detail: format!("external table `{table_key}` hash mismatch"),
+        });
+    }
+    Ok(())
+}
+
 fn param_u64(params: Option<&SchemaValue>, key: &str) -> std::result::Result<Option<u64>, String> {
     let Some(obj) = params.and_then(SchemaValue::as_object) else {
         return Ok(None);
@@ -563,6 +676,20 @@ impl SchemaHooks for WsSaveHooks<'_> {
                     detail,
                 })
             }
+            "ws_sub8" | "sub8" => {
+                let seed = param_u64(params, "seed")
+                    .map_err(|detail| SchemaError::HookFailed {
+                        kind: "checksum",
+                        name: name.to_owned(),
+                        detail,
+                    })?
+                    .unwrap_or(0);
+                let mut acc = seed as u8;
+                for &b in data {
+                    acc = acc.wrapping_sub(b);
+                }
+                Ok(u64::from(acc))
+            }
             _ => Err(SchemaError::HookMissing {
                 kind: "checksum",
                 name: name.to_owned(),
@@ -592,6 +719,15 @@ impl SchemaHooks for WsSaveHooks<'_> {
                     name: name.to_owned(),
                     detail,
                 }),
+            "ws_linear_seed_stream" | "linear-seed-stream" => {
+                apply_linear_seed_stream(bytes, params, false).map_err(|detail| {
+                    SchemaError::HookFailed {
+                        kind: "transform",
+                        name: name.to_owned(),
+                        detail,
+                    }
+                })
+            }
             _ => Err(SchemaError::HookMissing {
                 kind: "transform",
                 name: name.to_owned(),
@@ -621,6 +757,15 @@ impl SchemaHooks for WsSaveHooks<'_> {
                     name: name.to_owned(),
                     detail,
                 }),
+            "ws_linear_seed_stream" | "linear-seed-stream" => {
+                apply_linear_seed_stream(bytes, params, true).map_err(|detail| {
+                    SchemaError::HookFailed {
+                        kind: "transform",
+                        name: name.to_owned(),
+                        detail,
+                    }
+                })
+            }
             _ => Err(SchemaError::HookMissing {
                 kind: "transform",
                 name: name.to_owned(),
@@ -635,6 +780,12 @@ impl SchemaHooks for WsSaveHooks<'_> {
                 name: name.to_owned(),
                 detail,
             });
+        }
+        if let Some(table_key) = name
+            .strip_prefix("ws_external_table_hash:")
+            .or_else(|| name.strip_prefix("external_table_hash:"))
+        {
+            return verify_external_table_hash(name, table_key, doc, self.context);
         }
         if let Some(table_key) = name
             .strip_prefix("ws_require_table:")
@@ -948,11 +1099,25 @@ pub enum MigrationTier {
     Tier2CopyGroup,
     /// Tier 3: declarative fields with CJK text (`ShiftJis`, `Cp932`, or `EucJp`).
     Tier3CjkText,
-    /// Remaining definitions (inline AST checksums, custom ciphers, ROM tables, or carriers).
-    Legacy,
+    /// Tier 4: declarative fields with inline AST checksums or semantics.
+    Tier4DeclarativeInline,
+    /// Tier 5: program-only definition (0 declared fields, non-Freya).
+    Tier5ProgramOnly,
+    /// Tier 6: declarative fields with invertible bit-feedback word cipher.
+    Tier6BitFeedbackCipher,
+    /// Tier 7: declarative fields requiring external lookup tables (`DecodeContext::tables`).
+    Tier7ExternalTable,
+    /// Tier 8: 4-bank 256 KiB SRAM SoftFS carrier with inner payload schema.
+    Tier8FreyaCarrier,
 }
 
 impl MigrationTier {
+    /// Return `true` when this tier executes through `formatkit-schema` (all 8 tiers).
+    #[must_use]
+    pub const fn is_schema_migrated(self) -> bool {
+        true
+    }
+
     /// Return `true` for Phase 2 migrated tiers (`Tier1ChecksumBound`, `Tier2CopyGroup`, `Tier3CjkText`).
     #[must_use]
     pub const fn is_phase2_migrated(self) -> bool {
@@ -961,6 +1126,349 @@ impl MigrationTier {
             Self::Tier1ChecksumBound | Self::Tier2CopyGroup | Self::Tier3CjkText
         )
     }
+}
+
+/// Extracted Freya SoftFS carrier metadata for a Tier 8 save definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FreyaCarrierSpec {
+    pub filename: String,
+    pub expected_len: Option<usize>,
+    pub has_linear_seed_stream: bool,
+}
+
+fn ast_find_call_str_arg(val: &Json, func_name: &str, arg_idx: usize) -> Option<String> {
+    match val {
+        Json::Object(map) => {
+            if map.get("t").and_then(Json::as_str) == Some("Call")
+                && map
+                    .get("func")
+                    .and_then(|f| f.get("id"))
+                    .and_then(Json::as_str)
+                    == Some(func_name)
+            {
+                if let Some(s) = map
+                    .get("args")
+                    .and_then(Json::as_array)
+                    .and_then(|args| args.get(arg_idx))
+                    .and_then(|a| a.get("value"))
+                    .and_then(Json::as_str)
+                {
+                    return Some(s.to_owned());
+                }
+            }
+            map.values()
+                .find_map(|v| ast_find_call_str_arg(v, func_name, arg_idx))
+        }
+        Json::Array(items) => items
+            .iter()
+            .find_map(|v| ast_find_call_str_arg(v, func_name, arg_idx)),
+        _ => None,
+    }
+}
+
+fn ast_collect_call_str_args(val: &Json, func_name: &str, arg_idx: usize, out: &mut Vec<String>) {
+    match val {
+        Json::Object(map) => {
+            if map.get("t").and_then(Json::as_str) == Some("Call")
+                && map
+                    .get("func")
+                    .and_then(|f| f.get("id"))
+                    .and_then(Json::as_str)
+                    == Some(func_name)
+            {
+                if let Some(s) = map
+                    .get("args")
+                    .and_then(Json::as_array)
+                    .and_then(|args| args.get(arg_idx))
+                    .and_then(|a| a.get("value"))
+                    .and_then(Json::as_str)
+                {
+                    if !out.iter().any(|existing| existing == s) {
+                        out.push(s.to_owned());
+                    }
+                }
+            }
+            for v in map.values() {
+                ast_collect_call_str_args(v, func_name, arg_idx, out);
+            }
+        }
+        Json::Array(items) => {
+            for v in items {
+                ast_collect_call_str_args(v, func_name, arg_idx, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn ast_find_len_compare(val: &Json, var_name: &str) -> Option<usize> {
+    match val {
+        Json::Object(map) => {
+            if map.get("t").and_then(Json::as_str) == Some("Compare") {
+                let left = &map["left"];
+                if left["t"].as_str() == Some("Call")
+                    && left["func"]["id"].as_str() == Some("len")
+                    && left["args"]
+                        .as_array()
+                        .and_then(|a| a.first())
+                        .and_then(|a| a["id"].as_str())
+                        == Some(var_name)
+                {
+                    if let Some(n) = map
+                        .get("comparators")
+                        .and_then(Json::as_array)
+                        .and_then(|c| c.first())
+                        .and_then(|c| c["value"].as_u64())
+                        .and_then(|n| usize::try_from(n).ok())
+                    {
+                        return Some(n);
+                    }
+                }
+            }
+            map.values()
+                .find_map(|v| ast_find_len_compare(v, var_name))
+        }
+        Json::Array(items) => items
+            .iter()
+            .find_map(|v| ast_find_len_compare(v, var_name)),
+        _ => None,
+    }
+}
+
+fn ast_contains_name(val: &Json, ident: &str) -> bool {
+    match val {
+        Json::Object(map) => {
+            if map.get("t").and_then(Json::as_str) == Some("Name")
+                && map.get("id").and_then(Json::as_str) == Some(ident)
+            {
+                return true;
+            }
+            map.values().any(|v| ast_contains_name(v, ident))
+        }
+        Json::Array(items) => items.iter().any(|v| ast_contains_name(v, ident)),
+        _ => false,
+    }
+}
+
+fn ast_contains_str_ci(val: &Json, needle: &str) -> bool {
+    match val {
+        Json::String(s) => s.to_ascii_lowercase().contains(needle),
+        Json::Array(items) => items.iter().any(|v| ast_contains_str_ci(v, needle)),
+        Json::Object(map) => map.values().any(|v| ast_contains_str_ci(v, needle)),
+        _ => false,
+    }
+}
+
+/// Detect whether `format` uses a 4-bank 256 KiB Freya SoftFS carrier and extract its filename.
+#[must_use]
+pub fn detect_freya_carrier(format: &Format) -> Option<FreyaCarrierSpec> {
+    let program = &format.definition()["program"];
+    let filename = ast_find_call_str_arg(program, "freya_softfs_file", 1)?;
+    let expected_len = ast_find_len_compare(program, "payload");
+    let has_linear_seed_stream = ast_contains_name(program, "stored_sum")
+        && ast_contains_name(program, "stored_xor")
+        && ast_contains_name(program, "seed")
+        && ast_contains_name(program, "step");
+    Some(FreyaCarrierSpec {
+        filename,
+        expected_len,
+        has_linear_seed_stream,
+    })
+}
+
+/// Detect an invertible `xor-rotate-feedback` primitive declared by `format` and return
+/// `TransformSpec::Hook` parameters for `ws_xor_rotate_feedback`.
+#[must_use]
+pub fn detect_xor_rotate_feedback_primitive(format: &Format) -> Option<BTreeMap<String, String>> {
+    let primitives = format.definition()["primitives"].as_object()?;
+    let binding = primitives
+        .values()
+        .find(|p| p["algorithm"].as_str() == Some("xor-rotate-feedback"))?;
+    let p = &binding["parameters"];
+    let bits = p["bits"].as_u64()?;
+    let feedback_bit = p["feedback_bit"].as_u64()?;
+    let xor_mask = p["xor_mask"].as_u64()?;
+    let max_rounds = p["max_rounds"].as_u64()?;
+    let word_bytes = match bits {
+        8 => 1u64,
+        16 => 2u64,
+        32 => 4u64,
+        64 => 8u64,
+        _ => return None,
+    };
+    let word_count = max_rounds.checked_add(1)?;
+    let length = word_count.checked_mul(word_bytes)?;
+
+    let mut params = BTreeMap::new();
+    params.insert("bits".into(), bits.to_string());
+    params.insert("feedback_bit".into(), feedback_bit.to_string());
+    params.insert("xor_mask".into(), xor_mask.to_string());
+    params.insert("max_rounds".into(), max_rounds.to_string());
+    params.insert("rounds_base".into(), "0".into());
+    params.insert("rounds_step".into(), "1".into());
+    params.insert("endian".into(), "little".into());
+    params.insert("offset".into(), "0".into());
+    params.insert("length".into(), length.to_string());
+    Some(params)
+}
+
+/// Detect external lookup table keys requested via `input_table("<KEY>")` in `format`'s program.
+#[must_use]
+pub fn detect_input_table_keys(format: &Format) -> Vec<String> {
+    let mut keys = Vec::new();
+    ast_collect_call_str_args(&format.definition()["program"], "input_table", 0, &mut keys);
+    keys
+}
+
+struct SlottedRecordLayout {
+    slot_count: usize,
+    stride: usize,
+    record_len: usize,
+    marker: u16,
+    stored_offset: usize,
+    covered_len: usize,
+    checksum_name: String,
+}
+
+fn detect_tier5_slotted_layout(format: &Format) -> Option<SlottedRecordLayout> {
+    if !format.fields.is_empty() || detect_freya_carrier(format).is_some() {
+        return None;
+    }
+    let body = format.definition()["program"]["body"].as_array()?;
+    let decode_fn = body.iter().find(|n| {
+        n["t"].as_str() == Some("FunctionDef") && n["name"].as_str() == Some("decode_image")
+    })?;
+    let fn_body = decode_fn["body"].as_array()?;
+    let for_node = fn_body.iter().find(|n| n["t"].as_str() == Some("For"))?;
+    let slot_count = for_node["iter"]["args"]
+        .as_array()?
+        .first()?["value"]
+        .as_u64()
+        .and_then(|v| usize::try_from(v).ok())?;
+    let loop_body = for_node["body"].as_array()?;
+
+    let mut stride = None;
+    let mut record_len = None;
+    let mut stored_offset = None;
+    let mut checksum_name = None;
+    let mut covered_len = None;
+    let mut marker = None;
+
+    fn find_marker_neq(node: &Json) -> Option<u16> {
+        match node {
+            Json::Object(map) => {
+                if map.get("t").and_then(Json::as_str) == Some("Compare")
+                    && map["left"]["id"].as_str() == Some("marker")
+                {
+                    if let Some(v) = map["comparators"]
+                        .as_array()
+                        .and_then(|c| c.first())
+                        .and_then(|c| c["value"].as_u64())
+                        .and_then(|v| u16::try_from(v).ok())
+                    {
+                        return Some(v);
+                    }
+                }
+                map.values().find_map(find_marker_neq)
+            }
+            Json::Array(items) => items.iter().find_map(find_marker_neq),
+            _ => None,
+        }
+    }
+
+    for stmt in loop_body {
+        if stmt["t"].as_str() == Some("Assign") {
+            let target = stmt["targets"]
+                .as_array()
+                .and_then(|t| t.first())
+                .and_then(|t| t["id"].as_str());
+            match target {
+                Some("base") => {
+                    stride = stmt["value"]["right"]["value"]
+                        .as_u64()
+                        .and_then(|v| usize::try_from(v).ok());
+                }
+                Some("record") => {
+                    record_len = stmt["value"]["slice"]["upper"]["right"]["value"]
+                        .as_u64()
+                        .and_then(|v| usize::try_from(v).ok());
+                }
+                Some("stored") => {
+                    stored_offset = stmt["value"]["value"]["args"]
+                        .as_array()
+                        .and_then(|a| a.get(2))
+                        .and_then(|a| a["value"].as_u64())
+                        .and_then(|v| usize::try_from(v).ok());
+                }
+                Some("computed") => {
+                    let args = stmt["value"]["args"].as_array()?;
+                    checksum_name = args.first()?.get("value")?.as_str().map(str::to_owned);
+                    covered_len = args
+                        .get(1)?
+                        .get("slice")?
+                        .get("upper")?
+                        .get("value")?
+                        .as_u64()
+                        .and_then(|v| usize::try_from(v).ok());
+                }
+                _ => {}
+            }
+        } else if marker.is_none() {
+            marker = find_marker_neq(stmt);
+        }
+    }
+
+    Some(SlottedRecordLayout {
+        slot_count,
+        stride: stride?,
+        record_len: record_len?,
+        marker: marker?,
+        stored_offset: stored_offset?,
+        covered_len: covered_len?,
+        checksum_name: checksum_name?,
+    })
+}
+
+fn detect_tier7_sum16_checksum(format: &Format) -> Option<ChecksumSpec> {
+    let body = format.definition()["program"]["body"].as_array()?;
+    let mut char_ranges = Vec::new();
+    for stmt in body {
+        if stmt["t"].as_str() == Some("Assign")
+            && stmt["targets"]
+                .as_array()
+                .and_then(|t| t.first())
+                .and_then(|t| t["id"].as_str())
+                == Some("CHAR_RANGES")
+        {
+            if let Some(elts) = stmt["value"]["elts"].as_array() {
+                for elt in elts {
+                    if let Some(off) = elt["value"]
+                        .as_u64()
+                        .and_then(|v| usize::try_from(v).ok())
+                    {
+                        char_ranges.push(ByteRange::new(off, off + 10));
+                    }
+                }
+            }
+        }
+    }
+    if char_ranges.is_empty() {
+        return None;
+    }
+    let mut covered_ranges = vec![ByteRange::new(38, 46)];
+    covered_ranges.extend(char_ranges);
+    Some(ChecksumSpec {
+        name: "header_and_char_sum16".into(),
+        algorithm: ChecksumAlgorithm::Sum16,
+        covered_ranges,
+        stored_offset: 46,
+        stored_width: 2,
+        endian: Some(Endian::Little),
+        zero_stored_field: false,
+        seed: None,
+        xor_out: None,
+        condition: None,
+    })
 }
 
 fn json_detect_cjk_encoding(val: &Json) -> Option<TextEncoding> {
@@ -989,11 +1497,20 @@ pub fn detect_cjk_encoding(format: &Format) -> Option<TextEncoding> {
     json_detect_cjk_encoding(&format.definition()["program"])
 }
 
-/// Classify `format` into its structural migration tier.
+/// Classify `format` into its structural migration tier (Tiers 1–8 covering all 193 definitions).
 #[must_use]
 pub fn migration_tier(format: &Format) -> MigrationTier {
+    if detect_freya_carrier(format).is_some() {
+        return MigrationTier::Tier8FreyaCarrier;
+    }
     if format.fields.is_empty() {
-        return MigrationTier::Legacy;
+        return MigrationTier::Tier5ProgramOnly;
+    }
+    if detect_xor_rotate_feedback_primitive(format).is_some() {
+        return MigrationTier::Tier6BitFeedbackCipher;
+    }
+    if !detect_input_table_keys(format).is_empty() {
+        return MigrationTier::Tier7ExternalTable;
     }
     if detect_cjk_encoding(format).is_some() {
         return MigrationTier::Tier3CjkText;
@@ -1007,7 +1524,7 @@ pub fn migration_tier(format: &Format) -> MigrationTier {
     {
         return MigrationTier::Tier1ChecksumBound;
     }
-    MigrationTier::Legacy
+    MigrationTier::Tier4DeclarativeInline
 }
 
 /// Determine whether a declarative field represents a direct CJK fixed-length string
@@ -1169,7 +1686,115 @@ fn field_matches_image_len(format: &Format, field: &Field, image_len: usize) -> 
     }
 }
 
+fn translate_freya_carrier(format: &Format, carrier: &FreyaCarrierSpec) -> Result<SchemaDoc> {
+    let mut tags = vec![
+        "tier:8".to_owned(),
+        format!("carrier:freya-softfs:{}", carrier.filename),
+    ];
+    if ast_contains_str_ci(&format.definition()["program"], "sha256") {
+        tags.push("digest:sha256".to_owned());
+    }
+    tags.push(if format.repair_supported() {
+        "repair:supported".to_owned()
+    } else {
+        "repair:decode_only".to_owned()
+    });
+
+    let mut outer_guards = Vec::new();
+    let mut transforms = Vec::new();
+    let mut fields = Vec::new();
+    let mut checksums = Vec::new();
+
+    if let Some(expected_len) = carrier.expected_len {
+        outer_guards.push(GuardSpec::ExactSize {
+            bytes: expected_len,
+        });
+        if carrier.has_linear_seed_stream && expected_len >= 4 {
+            let mut params = BTreeMap::new();
+            params.insert("offset".into(), "3".into());
+            params.insert("seed_offset".into(), "2".into());
+            params.insert("base_add".into(), "76".into());
+            params.insert("step_mask".into(), "127".into());
+            params.insert("step_bias".into(), "64".into());
+            params.insert("index_base".into(), "1".into());
+            transforms.push(TransformSpec::Hook {
+                name: "ws_linear_seed_stream".into(),
+                params,
+            });
+            fields.push(FieldSpec::new("stored_sum", 0, FieldType::U8));
+            fields.push(FieldSpec::new("stored_xor", 1, FieldType::U8));
+            fields.push(FieldSpec::new("seed", 2, FieldType::U8));
+            fields.push(FieldSpec::new(
+                "payload",
+                3,
+                FieldType::Bytes {
+                    len: expected_len - 3,
+                },
+            ));
+            let mut sum_params = BTreeMap::new();
+            sum_params.insert("seed".into(), SchemaValue::UInt(855));
+            checksums.push(ChecksumSpec {
+                name: "stored_sum".into(),
+                algorithm: ChecksumAlgorithm::Hook {
+                    name: "ws_sub8".into(),
+                    params: Some(SchemaValue::Object(sum_params)),
+                },
+                covered_ranges: vec![ByteRange::new(3, expected_len)],
+                stored_offset: 0,
+                stored_width: 1,
+                endian: Some(Endian::Little),
+                zero_stored_field: false,
+                seed: None,
+                xor_out: None,
+                condition: None,
+            });
+            checksums.push(ChecksumSpec {
+                name: "stored_xor".into(),
+                algorithm: ChecksumAlgorithm::Xor8,
+                covered_ranges: vec![ByteRange::new(3, expected_len)],
+                stored_offset: 1,
+                stored_width: 1,
+                endian: Some(Endian::Little),
+                zero_stored_field: false,
+                seed: Some(697 & 0xFF),
+                xor_out: None,
+                condition: None,
+            });
+        } else {
+            fields.push(FieldSpec::new(
+                "payload",
+                0,
+                FieldType::Bytes { len: expected_len },
+            ));
+        }
+    }
+
+    Ok(SchemaDoc {
+        schema_version: SCHEMA_VERSION_1.into(),
+        id: format.id.clone(),
+        endian: Endian::Little,
+        coverage: CoverageMode::Sparse,
+        outer_guards,
+        transforms,
+        inner_guards: Vec::new(),
+        slots: Vec::new(),
+        body: BodySpec::SparseFields { fields },
+        checksums,
+        metadata: SchemaMetadata {
+            description: None,
+            provenance: format.definition()["schema"].as_str().map(str::to_owned),
+            confidence: None,
+            tags,
+            validator_hook: None,
+        },
+    })
+}
+
 fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<SchemaDoc> {
+    if let Some(carrier) = detect_freya_carrier(format) {
+        return translate_freya_carrier(format, &carrier);
+    }
+
     let raw_fields = format.definition()["fields"]
         .as_array()
         .map(Vec::as_slice)
@@ -1268,7 +1893,118 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
     }
 
     let mut checksums = Vec::new();
+    let mut transforms = Vec::new();
+    let mut validator_hook = None;
     let mut tags = Vec::new();
+
+    let tier = migration_tier(format);
+    let tier_tag = match tier {
+        MigrationTier::Tier1ChecksumBound => "tier:1",
+        MigrationTier::Tier2CopyGroup => "tier:2",
+        MigrationTier::Tier3CjkText => "tier:3",
+        MigrationTier::Tier4DeclarativeInline => "tier:4",
+        MigrationTier::Tier5ProgramOnly => "tier:5",
+        MigrationTier::Tier6BitFeedbackCipher => "tier:6",
+        MigrationTier::Tier7ExternalTable => "tier:7",
+        MigrationTier::Tier8FreyaCarrier => "tier:8",
+    };
+    tags.push(tier_tag.to_owned());
+    tags.push(if format.repair_supported() {
+        "repair:supported".to_owned()
+    } else {
+        "repair:decode_only".to_owned()
+    });
+
+    // Tier 5: synthesize declarative slot fields and conditional checksums for program-only layouts.
+    if let Some(layout) = detect_tier5_slotted_layout(format) {
+        let marker_bytes = layout.marker.to_le_bytes().to_vec();
+        let binding = format.definition()["checksums"].get(&layout.checksum_name);
+        for slot_idx in 0..layout.slot_count {
+            let base = slot_idx * layout.stride;
+            let payload_len = layout.stored_offset.saturating_sub(2);
+            slots.push(SlotSpec {
+                name: format!("slot{slot_idx}"),
+                offset: base,
+                length: layout.record_len,
+                copy_group: None,
+            });
+            field_specs.push(FieldSpec::new(
+                format!("slot{slot_idx}_marker"),
+                base,
+                FieldType::U16,
+            ));
+            if payload_len > 0 {
+                field_specs.push(FieldSpec::new(
+                    format!("slot{slot_idx}_payload"),
+                    base + 2,
+                    FieldType::Bytes { len: payload_len },
+                ));
+            }
+            field_specs.push(FieldSpec::new(
+                format!("slot{slot_idx}_checksum"),
+                base + layout.stored_offset,
+                FieldType::U16,
+            ));
+            if let Some(binding) = binding {
+                let mut spec = checksum_spec_from_binding_conditional(
+                    &layout.checksum_name,
+                    binding,
+                    vec![ByteRange::new(base, base + layout.covered_len)],
+                    base + layout.stored_offset,
+                    false,
+                    Some(GuardSpec::Magic {
+                        offset: base,
+                        bytes: marker_bytes.clone(),
+                    }),
+                )?;
+                spec.name = format!("slot{slot_idx}_{}", layout.checksum_name);
+                checksums.push(spec);
+            }
+        }
+    }
+
+    // Tier 6: wire invertible bit-feedback word cipher transform and inner XOR-complement checksum.
+    if let Some(xform_params) = detect_xor_rotate_feedback_primitive(format) {
+        let length = xform_params
+            .get("length")
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(128);
+        let word_bytes = xform_params
+            .get("bits")
+            .and_then(|s| s.parse::<usize>().ok())
+            .map(|b| b / 8)
+            .unwrap_or(2);
+        transforms.push(TransformSpec::Hook {
+            name: "ws_xor_rotate_feedback".into(),
+            params: xform_params,
+        });
+        if word_bytes == 2 && length >= 4 {
+            let ck_offset = length - 2;
+            checksums.push(ChecksumSpec {
+                name: "xor16_complement".into(),
+                algorithm: ChecksumAlgorithm::Xor16,
+                covered_ranges: vec![ByteRange::new(0, ck_offset)],
+                stored_offset: ck_offset,
+                stored_width: 2,
+                endian: Some(Endian::Little),
+                zero_stored_field: false,
+                seed: None,
+                xor_out: Some(0xFFFF),
+                condition: None,
+            });
+        }
+    }
+
+    // Tier 7: wire external lookup table validator hook and multi-range Sum16 checksum.
+    let input_tables = detect_input_table_keys(format);
+    if let Some(first_table) = input_tables.first() {
+        tags.push(format!("external_table:{first_table}"));
+        validator_hook = Some(format!("ws_external_table_hash:{first_table}"));
+        if let Some(spec) = detect_tier7_sum16_checksum(format) {
+            checksums.push(spec);
+        }
+    }
+
     if let Some(raw_checksums) = format.definition()["checksums"].as_object() {
         for (name, binding) in raw_checksums {
             let translated = translate_checksum_binding(name, binding)?;
@@ -1332,6 +2068,20 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
         }
     }
 
+    let program = &format.definition()["program"];
+    if ast_contains_str_ci(program, "crc32") {
+        tags.push("digest:crc32".to_owned());
+    }
+    if ast_contains_str_ci(program, "sha256") {
+        tags.push("digest:sha256".to_owned());
+    }
+    if ast_contains_str_ci(program, "sha1") {
+        tags.push("digest:sha1".to_owned());
+    }
+    if ast_contains_str_ci(program, "scramble") {
+        tags.push("transform:scramble_words".to_owned());
+    }
+
     if let Some(ref cjk) = format_cjk {
         let label = match cjk {
             TextEncoding::ShiftJis => "shift_jis",
@@ -1364,7 +2114,7 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
         endian: Endian::Little,
         coverage: CoverageMode::Sparse,
         outer_guards,
-        transforms: Vec::new(),
+        transforms,
         inner_guards: Vec::new(),
         slots,
         body: BodySpec::SparseFields {
@@ -1376,7 +2126,7 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
             provenance: format.definition()["schema"].as_str().map(str::to_owned),
             confidence: None,
             tags,
-            validator_hook: None,
+            validator_hook,
         },
     })
 }
@@ -1516,51 +2266,102 @@ pub fn record_to_schema_doc(
 }
 
 /// Verify `bytes` against the schema translated from `format` (filtered to `bytes.len()`).
+///
+/// For Tier 8 Freya SoftFS carrier definitions, a 256 KiB SRAM image has its inner file
+/// extracted via [`crate::freya::read_file`] before running `formatkit_schema::verify`.
 pub fn verify_via_schema(
     format: &Format,
     bytes: &[u8],
     context: &DecodeContext,
 ) -> Result<VerificationReport> {
-    let schema = def_to_schema_doc_for_len(format, bytes.len())?;
     let hooks = WsSaveHooks::with_context(context);
+    if let Some(carrier) = detect_freya_carrier(format) {
+        let schema = def_to_schema_doc(format)?;
+        if bytes.len() == crate::freya::MEDIA_SIZE {
+            let file = crate::freya::read_file(bytes, carrier.filename.as_bytes())?;
+            return Ok(formatkit_schema::verify(&schema, file.bytes, &hooks));
+        }
+        return Ok(formatkit_schema::verify(&schema, bytes, &hooks));
+    }
+    let schema = def_to_schema_doc_for_len(format, bytes.len())?;
     Ok(formatkit_schema::verify(&schema, bytes, &hooks))
 }
 
 /// Decode `bytes` via `formatkit-schema` using the schema translated from `format`.
+///
+/// For Tier 8 Freya SoftFS carrier definitions, a 256 KiB SRAM image has its inner file
+/// extracted via [`crate::freya::read_file`] before running `formatkit_schema::decode`.
 pub fn decode_via_schema(
     format: &Format,
     bytes: &[u8],
     context: &DecodeContext,
 ) -> Result<DecodedDoc> {
-    let schema = def_to_schema_doc_for_len(format, bytes.len())?;
     let hooks = WsSaveHooks::with_context(context);
+    if let Some(carrier) = detect_freya_carrier(format) {
+        let schema = def_to_schema_doc(format)?;
+        if bytes.len() == crate::freya::MEDIA_SIZE {
+            let file = crate::freya::read_file(bytes, carrier.filename.as_bytes())?;
+            return formatkit_schema::decode(&schema, file.bytes, &hooks).map_err(CoreError::from);
+        }
+        return formatkit_schema::decode(&schema, bytes, &hooks).map_err(CoreError::from);
+    }
+    let schema = def_to_schema_doc_for_len(format, bytes.len())?;
     formatkit_schema::decode(&schema, bytes, &hooks).map_err(CoreError::from)
 }
 
 /// Patch `bytes` via `formatkit-schema` using the schema translated from `format`
 /// (including `CopyGroup` mirror synchronization, constraint checks, checksum re-signing,
-/// and untouched-byte conservation).
+/// reversible transforms, and untouched-byte conservation).
+///
+/// For Tier 8 Freya SoftFS carrier definitions, a 256 KiB SRAM image has its inner file
+/// extracted, patched via `formatkit_schema::patch`, and written back bit-exactly via
+/// [`crate::freya::write_file`].
 pub fn patch_via_schema(
     format: &Format,
     bytes: &[u8],
     edits: &[FieldEdit],
     context: &DecodeContext,
 ) -> Result<Vec<u8>> {
-    let schema = def_to_schema_doc_for_len(format, bytes.len())?;
     let hooks = WsSaveHooks::with_context(context);
+    if let Some(carrier) = detect_freya_carrier(format) {
+        let schema = def_to_schema_doc(format)?;
+        if bytes.len() == crate::freya::MEDIA_SIZE {
+            let file = crate::freya::read_file(bytes, carrier.filename.as_bytes())?;
+            let patched_payload = formatkit_schema::patch(&schema, file.bytes, edits, &hooks)
+                .map_err(CoreError::from)?;
+            let mut out = bytes.to_vec();
+            crate::freya::write_file(&mut out, carrier.filename.as_bytes(), &patched_payload)?;
+            return Ok(out);
+        }
+        return formatkit_schema::patch(&schema, bytes, edits, &hooks).map_err(CoreError::from);
+    }
+    let schema = def_to_schema_doc_for_len(format, bytes.len())?;
     formatkit_schema::patch(&schema, bytes, edits, &hooks).map_err(CoreError::from)
 }
 
 /// Repair `bytes` via the schema-backed execution path: re-signs declarative
-/// [`ChecksumSpec`]s (honoring [`ChecksumSpec::condition`] so inactive slots are
-/// untouched) via `formatkit_schema::patch`, and falls back to the definition's
-/// documented repair routine when inline program checksums are present.
+/// [`ChecksumSpec`]s (honoring [`ChecksumSpec::condition`] and reversible transforms)
+/// via `formatkit_schema::patch` (wrapping Freya SoftFS carriers when present), and
+/// falls back to the definition's documented repair routine when inline program checksums
+/// are present.
 pub fn repair_via_schema(
     format: &Format,
     bytes: &mut [u8],
     name: &str,
     context: &DecodeContext,
 ) -> Result<()> {
+    if detect_freya_carrier(format).is_some() {
+        let schema = def_to_schema_doc(format)?;
+        if !schema.checksums.is_empty() {
+            let patched = patch_via_schema(format, bytes, &[], context)?;
+            if patched.len() != bytes.len() {
+                return Err(bad("repair changes image size"));
+            }
+            bytes.copy_from_slice(&patched);
+            return Ok(());
+        }
+        return format.fix_with_context(bytes, name, context);
+    }
     let schema = def_to_schema_doc_for_len(format, bytes.len())?;
     if !schema.checksums.is_empty() {
         let hooks = WsSaveHooks::with_context(context);

@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 mod cp932;
 mod engine;
-mod freya;
+pub mod freya;
 mod jis0208;
 mod native;
 mod transform;
@@ -847,11 +847,11 @@ impl Format {
         schema_bridge::migration_tier(self)
     }
 
-    /// Return `true` when this definition belongs to the Phase 2 migrated tiers
-    /// (checksum-bound, copy-group, or CJK text).
+    /// Return `true` when this definition executes through `formatkit-schema`
+    /// (all 193 bundled definitions across Tiers 1–8).
     #[must_use]
     pub fn is_schema_migrated(&self) -> bool {
-        self.migration_tier().is_phase2_migrated()
+        self.migration_tier().is_schema_migrated()
     }
 
     /// Compile this definition into a `formatkit-schema` [`formatkit_schema::SchemaDoc`].
