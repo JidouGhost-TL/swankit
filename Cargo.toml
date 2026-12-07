@@ -10,17 +10,18 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-formatkit-core = "=0.2.0"
-formatkit-layout = "=0.2.0"
-formatkit-catalog = "=0.2.0"
-formatkit-runtime = "=0.2.0"
-formatkit-pixel = "=0.2.0"
-formatkit-codec = { version = "=0.2.0", default-features = false, features = ["std"] }
-formatkit-image = { version = "=0.2.0", default-features = false, features = ["std", "png"] }
-formatkit-audio = { version = "=0.2.0", default-features = false, features = ["std", "wav"] }
-formatkit-corpus = "=0.2.0"
-formatkit-corpus-test = "=0.2.0"
-formatkit-patch = "=0.2.0"
+formatkit-core = "=0.2.1"
+formatkit-layout = "=0.2.1"
+formatkit-catalog = "=0.2.1"
+formatkit-runtime = "=0.2.1"
+formatkit-pixel = "=0.2.1"
+formatkit-codec = { version = "=0.2.1", default-features = false, features = ["std"] }
+formatkit-image = { version = "=0.2.1", default-features = false, features = ["std", "png"] }
+formatkit-audio = { version = "=0.2.1", default-features = false, features = ["std", "wav"] }
+formatkit-corpus = "=0.2.1"
+formatkit-corpus-test = "=0.2.1"
+formatkit-patch = "=0.2.1"
+formatkit-schema = { version = "=0.2.1", default-features = false, features = ["std", "serde", "json", "csv"] }
 
 [profile.release]
 opt-level = "z"

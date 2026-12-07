@@ -21,6 +21,8 @@ pub enum ReplaceInput {
     Image(Image),
     /// UTF-8 text in the charmap's cell spelling.
     Text(String),
+    /// Structured JSON for `ws.data.schema` (edit list or decoded value tree).
+    Json(serde_json::Value),
     /// Decoded payload bytes (any kind).
     Bytes(Vec<u8>),
 }
@@ -139,6 +141,11 @@ fn payloads(
         (ReplaceInput::Text(text), Kind::Text) => {
             let old = decode_asset(map, charmaps, rom, &r.id)?.decoded;
             let bytes = charmaps.encode_edit(asset, &old, text)?;
+            (BTreeMap::from([(r.id.clone(), bytes)]), 0)
+        }
+        (ReplaceInput::Json(val), Kind::DataTable) if crate::schema_data::is_schema_data(asset) => {
+            let old = decode_asset(map, charmaps, rom, &r.id)?.decoded;
+            let bytes = crate::schema_data::patch_schema_json(asset, &old, val)?;
             (BTreeMap::from([(r.id.clone(), bytes)]), 0)
         }
         (ReplaceInput::Bytes(bytes), _) => (BTreeMap::from([(r.id.clone(), bytes.clone())]), 0),

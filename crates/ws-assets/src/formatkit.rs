@@ -503,11 +503,8 @@ impl LoadedAssetMap {
                 doc.check_structure()?;
                 let asset_map = doc.to_asset_map()?;
                 let mut report = verify(&asset_map, charmaps, rom)?;
-                let entry_by_id: BTreeMap<&str, &FormatkitEntry> = doc
-                    .entries
-                    .iter()
-                    .map(|e| (e.id.as_str(), e))
-                    .collect();
+                let entry_by_id: BTreeMap<&str, &FormatkitEntry> =
+                    doc.entries.iter().map(|e| (e.id.as_str(), e)).collect();
                 for entry in &doc.entries {
                     if let Some(mapping) = &entry.mapping {
                         let param_pal = mapping
@@ -516,7 +513,10 @@ impl LoadedAssetMap {
                             .and_then(|p| p.get("relations"))
                             .and_then(|r| r.get("palette"))
                             .and_then(Value::as_str);
-                        let top_pal = mapping.relations.get("palette").and_then(StringOrVec::first);
+                        let top_pal = mapping
+                            .relations
+                            .get("palette")
+                            .and_then(StringOrVec::first);
                         let extra_pals: Vec<&str> = if entry.status != FormatkitStatus::Mapped {
                             [param_pal, top_pal].into_iter().flatten().collect()
                         } else if let (Some(pp), Some(tp)) = (param_pal, top_pal) {
@@ -749,7 +749,13 @@ pub fn format_id_for(asset: &Asset) -> String {
             },
             Kind::Music => "ws.audio.music".into(),
             Kind::SoundEffect => "ws.audio.sfx".into(),
-            Kind::DataTable => "ws.data.table".into(),
+            Kind::DataTable => {
+                if asset.format.schema.is_some() {
+                    "ws.data.schema".into()
+                } else {
+                    "ws.data.table".into()
+                }
+            }
             Kind::Other => "ws.data.raw".into(),
         },
         Codec::LzRle7f => "ws.codec.lz-rle-7f".into(),
@@ -836,6 +842,9 @@ pub fn mapping_kind_for(asset: &Asset) -> (FormatkitMappingKind, Option<Formatki
             FormatkitMappingKind::Opaque,
             Some(FormatkitOpaqueClass::Script),
         ),
+        Kind::DataTable if asset.format.schema.is_some() => {
+            (FormatkitMappingKind::ExeIndexed, None)
+        }
         Kind::DataTable => (
             FormatkitMappingKind::Opaque,
             Some(FormatkitOpaqueClass::Table),
@@ -888,7 +897,17 @@ fn build_formatkit_entry(
             serde_json::to_value(&asset.codec_params).map_err(|e| malformed(e.to_string()))?,
         );
     }
-    if asset.format != Format::default() {
+    if let Some(schema) = &asset.format.schema {
+        params.insert("schema".into(), schema.clone());
+        let mut rest = asset.format.clone();
+        rest.schema = None;
+        if rest != Format::default() {
+            params.insert(
+                "format".into(),
+                serde_json::to_value(&rest).map_err(|e| malformed(e.to_string()))?,
+            );
+        }
+    } else if asset.format != Format::default() {
         params.insert(
             "format".into(),
             serde_json::to_value(&asset.format).map_err(|e| malformed(e.to_string()))?,
@@ -1015,7 +1034,13 @@ pub fn to_formatkit_v1_unverified(map: &AssetMap) -> Result<FormatkitAssetMapV1>
                 asset.id
             ))
         })?;
-        entries.push(build_formatkit_entry(asset, asset.offset.0, size, None, None)?);
+        entries.push(build_formatkit_entry(
+            asset,
+            asset.offset.0,
+            size,
+            None,
+            None,
+        )?);
     }
     let (free_space, shared) = build_free_space_and_shared(map, None)?;
     let doc = FormatkitAssetMapV1 {
@@ -1052,11 +1077,8 @@ pub fn update_formatkit_v1_after_replace(
     patched_rom: &[u8],
     target_id: &str,
 ) -> Result<FormatkitAssetMapV1> {
-    let old_by_id: BTreeMap<&str, &Asset> = old_map
-        .assets
-        .iter()
-        .map(|a| (a.id.as_str(), a))
-        .collect();
+    let old_by_id: BTreeMap<&str, &Asset> =
+        old_map.assets.iter().map(|a| (a.id.as_str(), a)).collect();
     let new_by_id: BTreeMap<&str, &Asset> = updated_map
         .assets
         .iter()
@@ -1400,7 +1422,7 @@ fn infer_kind(entry: &FormatkitEntry) -> Kind {
         if fid.starts_with("ws.audio.sfx") {
             return Kind::SoundEffect;
         }
-        if fid.starts_with("ws.data.table") {
+        if fid.starts_with("ws.data.table") || fid == "ws.data.schema" {
             return Kind::DataTable;
         }
     }
@@ -1540,7 +1562,9 @@ fn parse_byte_seq_value(val: &Value, label: &str) -> Result<Vec<u8>> {
                 let n = item
                     .as_u64()
                     .and_then(|v| u8::try_from(v).ok())
-                    .ok_or_else(|| malformed(format!("{label}: byte array elements must be 0..=255")))?;
+                    .ok_or_else(|| {
+                        malformed(format!("{label}: byte array elements must be 0..=255"))
+                    })?;
                 out.push(n);
             }
             Ok(out)
@@ -1658,7 +1682,12 @@ fn entry_to_asset(
             if f.text_format.is_none() {
                 f.text_format = inferred.text_format;
             }
-            if f.entry.is_none() && inferred.entry.as_deref().is_some_and(|e| e != "ws-word" && e != "ws-oam") {
+            if f.entry.is_none()
+                && inferred
+                    .entry
+                    .as_deref()
+                    .is_some_and(|e| e != "ws-word" && e != "ws-oam")
+            {
                 f.entry = inferred.entry;
             }
             f
@@ -1673,6 +1702,15 @@ fn entry_to_asset(
     }
     if format.trailer_bytes.is_none() {
         format.trailer_bytes = parse_param::<Num>(params, "trailer_bytes", &entry.id)?;
+    }
+    if format.schema.is_none() {
+        format.schema = parse_param::<Value>(params, "schema", &entry.id)?;
+    }
+    if entry.format_id.as_deref() == Some("ws.data.schema") && format.schema.is_none() {
+        return Err(malformed(format!(
+            "{}: ws.data.schema requires mapping.params.schema",
+            entry.id
+        )));
     }
     if format.text_format.as_deref() == Some("script-sjis") {
         if format.line_break.is_none() {

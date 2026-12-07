@@ -68,6 +68,7 @@ ROM animation or frame-table grammar.
 | Shared warning bitmaps | Exact copied tile blocks across independently linked binaries; visually inspected | 2bpp 8x8 tiles containing warning-message fragments, not an alphabet font or shared script engine |
 | Shared sound object | identical routine bytes, writes to sound registers, same channel-state strides | Driver family evidence does not establish script/text/graphics compatibility |
 | Shared display object | identical routine bytes and display/OAM register writes | Initializer/window helper evidence does not establish a game asset-engine family |
+| Declarative schema tables (`ws.data.schema`) | Verified `formatkit.schema/1` schema (`RecordTable`, `Lut`, `PointerTable`, `Segmented`, `Fields`) with bit-exact no-op patch check | Extracts to structured JSON, patches via `formatkit-schema` edit lists or decoded JSON diffs with exact byte conservation, and previews natively as JSON in `swankit-wasm` |
 
 `ws-lzss-u16-zero` and `ws-lzss-12` are clean-room implementations of independently
 inspected cartridge routines. Their encoders use ordinary backward matches and

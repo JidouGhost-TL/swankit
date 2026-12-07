@@ -733,6 +733,9 @@ pub struct Format {
     /// Font: advances of glyphs that differ from `advance`, by decoded spelling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glyph_widths: Option<BTreeMap<String, u32>>,
+    /// Data table (`ws.data.schema`): inline `formatkit.schema/1` schema document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<serde_json::Value>,
 }
 
 /// A run of tile indices inside a tiles asset.

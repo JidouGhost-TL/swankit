@@ -130,7 +130,8 @@
             "free_tiles": {"type": "array", "items": {"type": "object", "additionalProperties": false,
               "required": ["first", "count"], "properties": {"first": {"$ref": "#/$defs/num"}, "count": {"$ref": "#/$defs/num"}}}},
             "advance": {"type": "integer", "minimum": 0},
-            "glyph_widths": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}}
+            "glyph_widths": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+            "schema": {"type": "object", "description": "Declarative formatkit.schema/1 schema document for ws.data.schema data tables."}
           }
         },
         "relations": {

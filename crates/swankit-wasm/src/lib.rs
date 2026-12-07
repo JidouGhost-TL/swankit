@@ -55,6 +55,11 @@ pub enum PreviewOutput {
     Text {
         text: String,
     },
+    Json {
+        schema_id: String,
+        json: String,
+        format_id: String,
+    },
 }
 
 /// Internal replacement output converted to a JS object at the WASM boundary.
@@ -264,9 +269,7 @@ pub fn verify_asset_map_impl(rom: &[u8], map_json: &str) -> Result<String, Strin
     let loaded = &bundle.loaded;
     let asset_map = &bundle.asset_map;
     let charmaps = &bundle.charmaps;
-    let report = loaded
-        .verify(charmaps, rom)
-        .map_err(|e| e.to_string())?;
+    let report = loaded.verify(charmaps, rom).map_err(|e| e.to_string())?;
 
     let mut errors_by_id: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for finding in &report.errors {
@@ -460,6 +463,16 @@ pub fn preview_asset_impl(
                 .map_err(|e| e.to_string())?;
             Ok(PreviewOutput::Text { text: decoded.text })
         }
+        Kind::DataTable if ws_assets::is_schema_data(asset) => {
+            let (schema_id, val, _claimed_bytes) =
+                ws_assets::decode_schema_json(asset, &stored.decoded).map_err(|e| e.to_string())?;
+            let json = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
+            Ok(PreviewOutput::Json {
+                schema_id,
+                json,
+                format_id,
+            })
+        }
         _ => Ok(PreviewOutput::Bytes {
             data: stored.decoded,
             format_id,
@@ -513,9 +526,14 @@ pub fn replace_asset_with_kind_impl(
                 .map_err(|e| format!("replacement PNG could not be decoded: {e}"))?;
             ReplaceInput::Image(img)
         }
+        "json" => {
+            let val: Value = serde_json::from_slice(new_bytes)
+                .map_err(|e| format!("replacement JSON could not be parsed: {e}"))?;
+            ReplaceInput::Json(val)
+        }
         other => {
             return Err(format!(
-                "unsupported input_kind {other:?}; expected \"bytes\", \"text\", or \"png\""
+                "unsupported input_kind {other:?}; expected \"bytes\", \"text\", \"png\", or \"json\""
             ));
         }
     };
@@ -554,7 +572,11 @@ pub fn replace_asset_with_kind_impl(
 pub fn apply_ips_impl(rom: &[u8], ips: &[u8]) -> Result<Vec<u8>, String> {
     let patch = Patch::parse(ips).map_err(|e| e.to_string())?;
     patch
-        .apply(rom, ApplyOptions::default(), ws_patch::DEFAULT_MAX_OUTPUT_SIZE)
+        .apply(
+            rom,
+            ApplyOptions::default(),
+            ws_patch::DEFAULT_MAX_OUTPUT_SIZE,
+        )
         .map_err(|e| e.to_string())
 }
 
@@ -776,7 +798,9 @@ fn parse_hex_bytes(s: &str) -> Result<Vec<u8>, String> {
         .any(|c| c.is_ascii_whitespace() || matches!(c, ',' | ':' | '-'));
     let mut out = Vec::new();
     if has_delimiters {
-        for raw_tok in trimmed.split(|c: char| c.is_ascii_whitespace() || matches!(c, ',' | ':' | '-')) {
+        for raw_tok in
+            trimmed.split(|c: char| c.is_ascii_whitespace() || matches!(c, ',' | ':' | '-'))
+        {
             if raw_tok.is_empty() {
                 continue;
             }
@@ -880,7 +904,9 @@ fn parse_save_edits(fmt: &SaveFormat, edits_json: &str) -> Result<Vec<ParsedEdit
             }
             Ok(edits)
         }
-        _ => Err("edits_json must be a JSON array of edit objects or a field-to-value object".into()),
+        _ => {
+            Err("edits_json must be a JSON array of edit objects or a field-to-value object".into())
+        }
     }
 }
 
@@ -978,6 +1004,7 @@ pub fn verify_asset_map(rom: &[u8], map_json: &str) -> Result<String, JsValue> {
 /// - `{ kind: "wav", sample_rate, wav: Uint8Array }`
 /// - `{ kind: "bytes", data: Uint8Array, format_id }`
 /// - `{ kind: "text", text }`
+/// - `{ kind: "json", schema_id, json, format_id }`
 #[wasm_bindgen]
 pub fn preview_asset(
     rom: &[u8],
@@ -1026,6 +1053,16 @@ pub fn preview_asset(
         PreviewOutput::Text { text } => {
             set_prop(&obj, "kind", &JsValue::from_str("text"))?;
             set_prop(&obj, "text", &JsValue::from_str(&text))?;
+        }
+        PreviewOutput::Json {
+            schema_id,
+            json,
+            format_id,
+        } => {
+            set_prop(&obj, "kind", &JsValue::from_str("json"))?;
+            set_prop(&obj, "schema_id", &JsValue::from_str(&schema_id))?;
+            set_prop(&obj, "json", &JsValue::from_str(&json))?;
+            set_prop(&obj, "format_id", &JsValue::from_str(&format_id))?;
         }
     }
     Ok(obj.into())
@@ -1347,9 +1384,8 @@ pub fn preview_asset_with_options_impl(
 
     let (asset_opt, decoded) = decode_entry_bytes(&bundle, rom, asset_id)?;
     let kind = asset_opt.map(|a| a.kind);
-    let has_tile_layout_overrides = opts.pixel_format.is_some()
-        || opts.tile_order.is_some()
-        || opts.transparent_zero.is_some();
+    let has_tile_layout_overrides =
+        opts.pixel_format.is_some() || opts.tile_order.is_some() || opts.transparent_zero.is_some();
 
     let image = if kind == Some(Kind::Font) && !has_tile_layout_overrides {
         let asset = asset_opt.expect("Kind::Font implies asset_opt is Some");
@@ -1518,9 +1554,7 @@ pub fn render_tilemap_composite_impl(
 ) -> Result<Vec<u8>, String> {
     let opts: TilemapCompositeOptions = match options_json.map(str::trim) {
         None | Some("") => TilemapCompositeOptions::default(),
-        Some(raw) => {
-            serde_json::from_str(raw).map_err(|e| format!("invalid options_json: {e}"))?
-        }
+        Some(raw) => serde_json::from_str(raw).map_err(|e| format!("invalid options_json: {e}"))?,
     };
     let bundle = load_map_and_charmaps(map_json)?;
     check_identity_cached(&bundle.asset_map, rom)?;
@@ -1719,8 +1753,9 @@ mod tests {
         // Tiles with custom tiles_per_row and RGB444 palette override
         let mut custom_pal = vec![0u8; 32];
         custom_pal[0..2].copy_from_slice(&0x0f00u16.to_le_bytes()); // red
-        let tiles = preview_asset_impl(&rom, &map, "tiles.sample", Some(&custom_pal), Some(1), None)
-            .expect("tiles preview");
+        let tiles =
+            preview_asset_impl(&rom, &map, "tiles.sample", Some(&custom_pal), Some(1), None)
+                .expect("tiles preview");
         match tiles {
             PreviewOutput::Image {
                 width,
@@ -1859,8 +1894,7 @@ mod tests {
             other => panic!("expected wav for rle-pcm-00, got {other:?}"),
         }
 
-        let s8_wav =
-            preview_asset_impl(&rom, &fk_map, "pcm.signed", None, None, None).expect("s8");
+        let s8_wav = preview_asset_impl(&rom, &fk_map, "pcm.signed", None, None, None).expect("s8");
         match s8_wav {
             PreviewOutput::Wav { sample_rate, wav } => {
                 assert_eq!(sample_rate, 12_000);
@@ -2031,7 +2065,9 @@ mod tests {
                 let buf = [0x00u8, 0x01u8].into_iter().find_map(|fill| {
                     let mut b = vec![fill; sz];
                     f.fix_with_context(&mut b, "save.bin", &ctx).ok()?;
-                    f.recognize_with_context(&b, "save.bin", &ctx).ok()?.as_ref()?;
+                    f.recognize_with_context(&b, "save.bin", &ctx)
+                        .ok()?
+                        .as_ref()?;
                     Some(b)
                 })?;
                 let (field_idx, val) = f.copy_groups().iter().find_map(|group| {
@@ -2051,7 +2087,9 @@ mod tests {
                         f.set_field(&mut probe, m, &val).ok()?;
                     }
                     f.fix_with_context(&mut probe, "save.bin", &ctx).ok()?;
-                    f.recognize_with_context(&probe, "save.bin", &ctx).ok()?.as_ref()?;
+                    f.recognize_with_context(&probe, "save.bin", &ctx)
+                        .ok()?
+                        .as_ref()?;
                     if f.fields[field_idx].read(&probe).ok()? != val {
                         return None;
                     }
@@ -2074,8 +2112,7 @@ mod tests {
 
         // Edit via field index; all copy_group members should be synchronized
         let edits = json!([{ "field": group_field_idx, "value": new_val }]).to_string();
-        let patched =
-            edit_save_impl(&base_save, &target_fmt.id, &edits).expect("edit save");
+        let patched = edit_save_impl(&base_save, &target_fmt.id, &edits).expect("edit save");
         let group = target_fmt.copy_group_for_field(group_field_idx).unwrap();
         for &member_idx in &group.fields {
             let read_back = target_fmt.fields[member_idx]
@@ -2250,7 +2287,11 @@ mod tests {
             &[0xe6, 0x8d, 0x8a, 0xc4, 0x25, 0x0f, 0x00, 0x48, 0xbe],
         );
         put16(&mut rom, &mut p, sweep_table);
-        put(&mut rom, &mut p, &[0x03, 0xf0, 0x2e, 0x8a, 0x04, 0xe6, 0x8c]);
+        put(
+            &mut rom,
+            &mut p,
+            &[0x03, 0xf0, 0x2e, 0x8a, 0x04, 0xe6, 0x8c],
+        );
 
         // Voice clear/start helper calls
         let cv_off = 0x0680u16;
@@ -2414,19 +2455,21 @@ mod tests {
         )
         .expect("2x2-col");
         assert_eq!(png_dims(&png_2x2_col), (16, 16));
-        assert_ne!(png_2x2, png_2x2_col, "2x2 and 2x2-col must arrange tiles differently");
+        assert_ne!(
+            png_2x2, png_2x2_col,
+            "2x2 and 2x2-col must arrange tiles differently"
+        );
 
         // Verify transparent_zero sets alpha=0 on pixel (0,0) vs opaque when false
-        let dec_trans = formatkit_image::decode_png_rgba(&png_2x2, 1024 * 1024)
-            .expect("decode trans png");
+        let dec_trans =
+            formatkit_image::decode_png_rgba(&png_2x2, 1024 * 1024).expect("decode trans png");
         assert_eq!(dec_trans.rgba[3], 0, "index 0 should have alpha=0");
         assert_eq!(dec_trans.rgba[7], 255, "index 1 should have alpha=255");
 
         // 1bpp, 2bpp-planar, 4bpp-planar format overrides all produce valid PNGs
         for fmt in ["1bpp", "ws.tiles.1bpp", "2bpp-planar", "4bpp-planar"] {
             let opts = json!({ "pixel_format": fmt, "tiles_per_row": 8 }).to_string();
-            let png = preview_asset_with_options_impl(&rom, &map, "tiles.quad", &opts)
-                .expect(fmt);
+            let png = preview_asset_with_options_impl(&rom, &map, "tiles.quad", &opts).expect(fmt);
             let (w, h) = png_dims(&png);
             assert!(w >= 8 && h >= 8);
         }
@@ -2449,12 +2492,7 @@ mod tests {
         // (1,0): tile 0, pal 1, hflip (0x4000)-> pixel (15,0) = pal1[1]
         // (0,1): tile 0, pal 0, vflip (0x8000)-> pixel (0,15) = pal0[1]
         // (1,1): tile 500 (OOB -> clamps to tile 1!), pal 1, normal -> pixel (15,15) = pal1[2]
-        let words: [u16; 4] = [
-            0x0000,
-            0x4000 | (1 << 9),
-            0x8000,
-            500 | (1 << 9),
-        ];
+        let words: [u16; 4] = [0x0000, 0x4000 | (1 << 9), 0x8000, 500 | (1 << 9)];
         let mut tm_raw = Vec::with_capacity(8);
         for w in words {
             tm_raw.extend_from_slice(&w.to_le_bytes());
@@ -2510,12 +2548,21 @@ mod tests {
         let img = formatkit_image::decode_png_rgba(&png, 1024 * 1024).expect("decode");
         let px = |x: usize, y: usize| -> [u8; 4] {
             let at = (y * 16 + x) * 4;
-            [img.rgba[at], img.rgba[at + 1], img.rgba[at + 2], img.rgba[at + 3]]
+            [
+                img.rgba[at],
+                img.rgba[at + 1],
+                img.rgba[at + 2],
+                img.rgba[at + 3],
+            ]
         };
         assert_eq!(px(0, 0), [255, 0, 0, 255], "(0,0) normal pal 0 red");
         assert_eq!(px(15, 0), [0, 255, 0, 255], "(15,0) hflip pal 1 green");
         assert_eq!(px(0, 15), [255, 0, 0, 255], "(0,15) vflip pal 0 red");
-        assert_eq!(px(15, 15), [0, 0, 255, 255], "(15,15) OOB clamped to tile 1 pal 1 blue");
+        assert_eq!(
+            px(15, 15),
+            [0, 0, 255, 255],
+            "(15,15) OOB clamped to tile 1 pal 1 blue"
+        );
 
         // Grayscale fallback when palette_id is None
         let png_gray = render_tilemap_composite_impl(
@@ -2630,7 +2677,11 @@ mod tests {
         .expect("bank-1 composite");
         assert_eq!(png_dims(&png), (16, 8));
         let img = formatkit_image::decode_png_rgba(&png, 1024 * 1024).expect("decode bank-1");
-        assert_eq!(&img.rgba[0..4], &[0, 255, 0, 255], "cell 0 must render tile 5 (green)");
+        assert_eq!(
+            &img.rgba[0..4],
+            &[0, 255, 0, 255],
+            "cell 0 must render tile 5 (green)"
+        );
         let cell1_at = 8 * 4;
         assert_eq!(
             &img.rgba[cell1_at..cell1_at + 4],
@@ -2639,17 +2690,12 @@ mod tests {
         );
 
         // Mono 2bpp (> 512 tiles) ignores unused bit 13
-        let png_mono = render_tilemap_composite_impl(
-            &rom,
-            &map,
-            "tm.mono",
-            "ts.mono",
-            Some("pal.mono"),
-            None,
-        )
-        .expect("mono composite");
+        let png_mono =
+            render_tilemap_composite_impl(&rom, &map, "tm.mono", "ts.mono", Some("pal.mono"), None)
+                .expect("mono composite");
         assert_eq!(png_dims(&png_mono), (8, 8));
-        let img_mono = formatkit_image::decode_png_rgba(&png_mono, 1024 * 1024).expect("decode mono");
+        let img_mono =
+            formatkit_image::decode_png_rgba(&png_mono, 1024 * 1024).expect("decode mono");
         assert_eq!(
             &img_mono.rgba[0..4],
             &[255, 0, 0, 255],
@@ -2823,7 +2869,11 @@ mod tests {
         )
         .expect("2x2 clamped width");
         let (w, h) = png_dims(&png);
-        assert_eq!(w, MAX_TILES_DIM * 8, "width must clamp to MAX_TILES_DIM * 8");
+        assert_eq!(
+            w,
+            MAX_TILES_DIM * 8,
+            "width must clamp to MAX_TILES_DIM * 8"
+        );
         assert_eq!(h, 32, "128 2x2 cells at 64 cells/row => 2 rows => 32px");
     }
 
@@ -2863,7 +2913,9 @@ mod tests {
         }
         rom[0x200..0x204].copy_from_slice(&[0x04, 0x02, 0x00, 0xe0]);
         rom[0x204..0x20a].copy_from_slice(&[0x06, 0x00, 0x00, 0x00, 0x00, 0x00]);
-        let seq: &[u8] = &[0xf1, 0x78, 0xf2, 0x50, 0x00, 0xf0, 0xee, 0x24, 0x10, 0x0c, 0xff];
+        let seq: &[u8] = &[
+            0xf1, 0x78, 0xf2, 0x50, 0x00, 0xf0, 0xee, 0x24, 0x10, 0x0c, 0xff,
+        ];
         rom[0x20a..0x20a + seq.len()].copy_from_slice(seq);
 
         let report = discover_rom_sound(&rom).expect("far-psg discovery");
@@ -3162,7 +3214,9 @@ mod tests {
             let sz = f.definition()["media"][0]["sizes"][0].as_u64()? as usize;
             let mut img = vec![0u8; sz];
             f.fix_with_context(&mut img, "save.bin", &ctx).ok()?;
-            f.recognize_with_context(&img, "save.bin", &ctx).ok()?.as_ref()?;
+            f.recognize_with_context(&img, "save.bin", &ctx)
+                .ok()?
+                .as_ref()?;
             let (idx, fld) = f
                 .fields
                 .iter()
@@ -3170,14 +3224,17 @@ mod tests {
                 .find(|(_, fld)| !is_scalar_save_field(fld) && (1..=8).contains(&fld.size))?;
             // Ensure editing to a simple non-zero byte pattern passes constraints.
             let candidate_bytes: Vec<u8> = (1..=fld.size as u8).collect();
-            let candidate_val = Value::Array(candidate_bytes.iter().copied().map(Value::from).collect());
+            let candidate_val =
+                Value::Array(candidate_bytes.iter().copied().map(Value::from).collect());
             if f.validate_field_value(idx, &candidate_val).is_err() {
                 return None;
             }
             let mut probe = img.clone();
             f.set_field(&mut probe, idx, &candidate_val).ok()?;
             f.fix_with_context(&mut probe, "save.bin", &ctx).ok()?;
-            f.recognize_with_context(&probe, "save.bin", &ctx).ok()?.as_ref()?;
+            f.recognize_with_context(&probe, "save.bin", &ctx)
+                .ok()?
+                .as_ref()?;
             if f.fields[idx].read(&probe).ok()? != candidate_val {
                 return None;
             }
@@ -3302,14 +3359,9 @@ mod tests {
         let map_json = serde_json::to_string(&doc).unwrap();
 
         let en_text = "<0x01><0x05>Hello!<0x00>";
-        let out = replace_asset_with_kind_impl(
-            &rom,
-            &map_json,
-            "dialogue_0",
-            "text",
-            en_text.as_bytes(),
-        )
-        .expect("replace JP script-sjis with shorter ASCII English");
+        let out =
+            replace_asset_with_kind_impl(&rom, &map_json, "dialogue_0", "text", en_text.as_bytes())
+                .expect("replace JP script-sjis with shorter ASCII English");
 
         let updated: FormatkitAssetMapV1 =
             serde_json::from_str(&out.updated_map_json).expect("parse updated_map_json");
@@ -3433,5 +3485,97 @@ mod tests {
             u16::from_le_bytes([out.patched_rom[word_off], out.patched_rom[word_off + 1]]),
             0x500f
         );
+    }
+
+    #[test]
+    fn ws_data_schema_preview_json_and_replace_round_trip() {
+        let mut rom = synthetic_rom();
+        let off = 0x500usize;
+        let raw_table: [u8; 8] = [1, 0xAA, 10, 0, 2, 0xBB, 25, 0];
+        rom[off..off + raw_table.len()].copy_from_slice(&raw_table);
+        let _ = ws_assets::fix_checksum(&mut rom).unwrap();
+
+        let schema = serde_json::json!({
+            "schema_version": "formatkit.schema/1",
+            "id": "synthetic.wasm_table",
+            "endian": "little",
+            "coverage": "sparse",
+            "body": {
+                "kind": "record_table",
+                "stride": 4,
+                "count": { "kind": "fixed", "count": 2 },
+                "fields": [
+                    { "name": "id", "offset": 0, "field_type": { "kind": "u8" } },
+                    { "name": "power", "offset": 2, "field_type": { "kind": "u16" } }
+                ]
+            }
+        });
+        let map_json = serde_json::json!({
+            "schema": ws_assets::FORMATKIT_SCHEMA,
+            "schema_version": 1,
+            "kit": "swankit",
+            "media": {
+                "kind": "flat-rom",
+                "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+                "total_bytes": rom.len()
+            },
+            "entries": [{
+                "id": "stats",
+                "offset": off,
+                "size": raw_table.len(),
+                "sha256": sha256_hex(&raw_table),
+                "status": "mapped",
+                "format_id": "ws.data.schema",
+                "mapping": {
+                    "kind": "exe-indexed",
+                    "params": { "schema": schema }
+                }
+            }]
+        })
+        .to_string();
+
+        // Preview returns structured JSON.
+        let prev = preview_asset_impl(&rom, &map_json, "stats", None, None, None).unwrap();
+        match prev {
+            PreviewOutput::Json {
+                schema_id,
+                json,
+                format_id,
+            } => {
+                assert_eq!(schema_id, "synthetic.wasm_table");
+                assert_eq!(format_id, "ws.data.schema");
+                let parsed: Value = serde_json::from_str(&json).unwrap();
+                assert_eq!(parsed["rows"][0]["power"], 10);
+                assert_eq!(parsed["rows"][1]["power"], 25);
+            }
+            other => panic!("expected PreviewOutput::Json, got {other:?}"),
+        }
+
+        // Replace via JSON edit list patches power, conserves 0xAA/0xBB, updates map.
+        let edits = serde_json::json!([{ "path": "rows[1].power", "value": 99 }]).to_string();
+        let out = replace_asset_with_kind_impl(&rom, &map_json, "stats", "json", edits.as_bytes())
+            .unwrap();
+        assert_eq!(out.patched_rom[off + 1], 0xAA);
+        assert_eq!(out.patched_rom[off + 5], 0xBB);
+        assert_eq!(
+            u16::from_le_bytes([out.patched_rom[off + 6], out.patched_rom[off + 7]]),
+            99
+        );
+        let prev2 = preview_asset_impl(
+            &out.patched_rom,
+            &out.updated_map_json,
+            "stats",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        match prev2 {
+            PreviewOutput::Json { json, .. } => {
+                let parsed: Value = serde_json::from_str(&json).unwrap();
+                assert_eq!(parsed["rows"][1]["power"], 99);
+            }
+            other => panic!("expected PreviewOutput::Json after replace, got {other:?}"),
+        }
     }
 }

@@ -228,6 +228,11 @@ pub fn run(words: Vec<String>) -> Result<()> {
                     };
                     ReplaceInput::Text(text.to_owned())
                 }
+                Some("json") => {
+                    let val: serde_json::Value = serde_json::from_slice(&raw)
+                        .map_err(|e| format!("replacement JSON could not be parsed: {e}"))?;
+                    ReplaceInput::Json(val)
+                }
                 _ => ReplaceInput::Bytes(raw),
             };
             let options = ReplaceOptions { force, allocate };

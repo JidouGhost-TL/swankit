@@ -1,8 +1,8 @@
 //! Extraction: every mapped asset to a file, plus an index.
 use crate::data::decode_asset;
 use crate::gfx::{
-    palette_colors, parse_palette_override, render_palette_swatch_for, render_screen, render_sprites,
-    render_tilemap, render_tiles, MAX_IMAGE_BYTES,
+    palette_colors, parse_palette_override, render_palette_swatch_for, render_screen,
+    render_sprites, render_tilemap, render_tiles, MAX_IMAGE_BYTES,
 };
 use crate::map::{Asset, AssetMap, Codec, Kind};
 use crate::refs::{read_reference, references_for};
@@ -174,8 +174,14 @@ pub fn render_font_with_options(
             .map_err(|e| malformed(e.to_string()))?;
         let src = formatkit_pixel::RgbaView::new(&glyph.rgba, gw_u32, gh_u32)
             .map_err(|e| malformed(e.to_string()))?;
-        formatkit_pixel::blit_rgba(&mut dst, ox, oy, src, formatkit_pixel::BlitOptions::default())
-            .map_err(|e| malformed(e.to_string()))?;
+        formatkit_pixel::blit_rgba(
+            &mut dst,
+            ox,
+            oy,
+            src,
+            formatkit_pixel::BlitOptions::default(),
+        )
+        .map_err(|e| malformed(e.to_string()))?;
     }
     Image::try_new(w_u32, h_u32, rgba)
 }
@@ -311,6 +317,9 @@ pub(crate) fn verify_asset_render(
         }
         Kind::Pcm => {
             let _ = extract_audio_wav(asset, rom, stored.offset, &stored.decoded, None, None)?;
+        }
+        Kind::DataTable if crate::schema_data::is_schema_data(asset) => {
+            crate::schema_data::verify_schema_data(asset, &stored.decoded)?;
         }
         Kind::Music | Kind::SoundEffect | Kind::DataTable | Kind::Other => {}
     }
@@ -465,6 +474,26 @@ pub(crate) fn extract_one(
             )?;
             add(format!("{id}.wav"), ExtractedFile::Bytes(wav), files);
         }
+        Kind::DataTable if crate::schema_data::is_schema_data(asset) => {
+            let (schema_id, json_val, claimed_bytes) = crate::schema_data::decode_schema_json(
+                asset,
+                decoded_bytes.as_deref().unwrap_or(&[]),
+            )?;
+            extra = json!({"schema_id": schema_id, "claimed_bytes": claimed_bytes});
+            let mut json_bytes =
+                serde_json::to_vec_pretty(&json_val).map_err(|e| malformed(e.to_string()))?;
+            json_bytes.push(b'\n');
+            add(
+                format!("{id}.json"),
+                ExtractedFile::Bytes(json_bytes),
+                files,
+            );
+            add(
+                format!("{id}.bin"),
+                ExtractedFile::Bytes(decoded_bytes.take().unwrap_or_default()),
+                files,
+            );
+        }
         Kind::Music | Kind::SoundEffect | Kind::DataTable | Kind::Other => {
             add(
                 format!("{id}.bin"),
@@ -559,6 +588,9 @@ mod tests {
             codec_audio_sample_rate(Codec::Dpcm4bitNibble, &rom, 0),
             Some(ws_compress::dpcm_4bit_nibble::DEFAULT_SAMPLE_RATE)
         );
-        assert_eq!(codec_audio_sample_rate(Codec::Wave4bitPacked, &rom, 2), None);
+        assert_eq!(
+            codec_audio_sample_rate(Codec::Wave4bitPacked, &rom, 2),
+            None
+        );
     }
 }
