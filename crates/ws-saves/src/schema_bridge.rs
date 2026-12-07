@@ -12,13 +12,13 @@
 
 use crate::value::bad;
 use crate::{Constraint, DecodeContext, Field, Format};
-use formatkit_core::{DigestProvider, Endian, Error as CoreError, Result};
-use formatkit_layout::{Charmap, CharmapEntry};
+use formatkit_core::{bytes_at, DigestProvider, Endian, Error as CoreError, Result};
+use formatkit_layout::{Charmap, CharmapEntry, RuntimeFixedRecords};
 use formatkit_schema::{
     BodySpec, Bounds, ByteRange, ChecksumAlgorithm, ChecksumSpec, CountSpec, CoverageMode,
     DecodedDoc, FieldEdit, FieldSpec, FieldType, FieldUiMeta, GuardSpec, SchemaDoc, SchemaError,
-    SchemaHooks, SchemaMetadata, SlotSpec, Value as SchemaValue, VerificationReport,
-    SCHEMA_VERSION_1,
+    SchemaHooks, SchemaMetadata, SlotSpec, TextEncoding, TextErrorPolicy, Value as SchemaValue,
+    VerificationReport, SCHEMA_VERSION_1,
 };
 use serde_json::Value as Json;
 use sha1::Digest as _;
@@ -366,9 +366,208 @@ fn apply_scramble_words(
     Ok(out)
 }
 
+fn param_u64(params: Option<&SchemaValue>, key: &str) -> std::result::Result<Option<u64>, String> {
+    let Some(obj) = params.and_then(SchemaValue::as_object) else {
+        return Ok(None);
+    };
+    let Some(val) = obj.get(key) else {
+        return Ok(None);
+    };
+    if let Some(u) = val.as_u64() {
+        return Ok(Some(u));
+    }
+    if let Some(i) = val.as_i64().filter(|&i| i >= 0) {
+        return Ok(Some(i as u64));
+    }
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        let parsed = if let Some(hex) = trimmed
+            .strip_prefix("0x")
+            .or_else(|| trimmed.strip_prefix("0X"))
+        {
+            u64::from_str_radix(hex, 16)
+        } else {
+            trimmed.parse::<u64>()
+        };
+        return parsed
+            .map(Some)
+            .map_err(|_| format!("invalid integer parameter `{key}`: {s}"));
+    }
+    Err(format!("checksum parameter `{key}` must be an unsigned integer"))
+}
+
+fn param_str<'a>(params: Option<&'a SchemaValue>, key: &str) -> Option<&'a str> {
+    params
+        .and_then(SchemaValue::as_object)
+        .and_then(|obj| obj.get(key))
+        .and_then(SchemaValue::as_str)
+}
+
+fn param_bool(params: Option<&SchemaValue>, key: &str) -> bool {
+    params
+        .and_then(SchemaValue::as_object)
+        .and_then(|obj| obj.get(key))
+        .and_then(|v| match v {
+            SchemaValue::Bool(b) => Some(*b),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
+fn compute_ws_fold_hook(
+    name: &str,
+    params: Option<&SchemaValue>,
+    data: &[u8],
+) -> std::result::Result<u64, String> {
+    let unit = match param_str(params, "unit").unwrap_or("byte") {
+        "byte" => ws_save::checksum::Unit::Byte,
+        "word-le" | "word_le" => ws_save::checksum::Unit::Word(Endian::Little),
+        "word-be" | "word_be" => ws_save::checksum::Unit::Word(Endian::Big),
+        other => return Err(format!("invalid fold unit `{other}`")),
+    };
+    let default_fold = match name {
+        "ws_weighted_offset" | "weighted_offset" => "weighted_offset",
+        "ws_rotate_then_sum" | "rotate_then_sum" => "rotate_then_sum",
+        "ws_sum_then_rotate" | "sum_then_rotate" => "sum_then_rotate",
+        _ => "sum",
+    };
+    let rotate_shift = || -> std::result::Result<u32, String> {
+        let raw = param_u64(params, "rotate")?
+            .or(param_u64(params, "shift")?)
+            .unwrap_or(1);
+        u32::try_from(raw).map_err(|_| "rotate shift overflows u32".to_owned())
+    };
+    let fold = match param_str(params, "fold").unwrap_or(default_fold) {
+        "sum" => ws_save::checksum::Fold::Sum,
+        "xor" => ws_save::checksum::Fold::Xor,
+        "rotate_then_sum" | "rotate-then-sum" => {
+            ws_save::checksum::Fold::RotateThenSum(rotate_shift()?)
+        }
+        "sum_then_rotate" | "sum-then-rotate" => {
+            ws_save::checksum::Fold::SumThenRotate(rotate_shift()?)
+        }
+        "weighted_offset" | "weighted-offset" => ws_save::checksum::Fold::WeightedOffset,
+        other => return Err(format!("invalid fold op `{other}`")),
+    };
+    let default_bits = match unit {
+        ws_save::checksum::Unit::Byte => 16u64,
+        ws_save::checksum::Unit::Word(_) => 16u64,
+    };
+    let bits = u32::try_from(param_u64(params, "bits")?.unwrap_or(default_bits))
+        .map_err(|_| "bits overflows u32".to_owned())?;
+    let seed = param_u64(params, "seed")?.unwrap_or(0);
+    let xor_out = param_u64(params, "xor_out")?.unwrap_or(0);
+    let offset_base = param_u64(params, "offset_base")?.unwrap_or(0);
+    let rule = ws_save::checksum::Rule {
+        unit,
+        fold,
+        bits,
+        seed,
+        xor_out,
+        offset_base,
+    };
+    let mut val = rule.compute(data).map_err(|e| e.to_string())?;
+    if param_bool(params, "negate") {
+        val = ws_save::checksum::negate(val, bits).map_err(|e| e.to_string())?;
+    }
+    Ok(val)
+}
+
+fn compute_ws_crc16_hook(
+    params: Option<&SchemaValue>,
+    data: &[u8],
+) -> std::result::Result<u64, String> {
+    let base = match param_str(params, "preset") {
+        Some("x25") => ws_save::checksum::Crc16::X25,
+        _ => ws_save::checksum::Crc16::KERMIT,
+    };
+    let polynomial = match param_u64(params, "polynomial")? {
+        Some(v) => u16::try_from(v).map_err(|_| "crc16 polynomial overflows u16".to_owned())?,
+        None => base.polynomial,
+    };
+    let seed = match param_u64(params, "seed")? {
+        Some(v) => u16::try_from(v).map_err(|_| "crc16 seed overflows u16".to_owned())?,
+        None => base.seed,
+    };
+    let xor_out = match param_u64(params, "xor_out")? {
+        Some(v) => u16::try_from(v).map_err(|_| "crc16 xor_out overflows u16".to_owned())?,
+        None => base.xor_out,
+    };
+    let swap_bytes = if params
+        .and_then(SchemaValue::as_object)
+        .is_some_and(|o| o.contains_key("swap_bytes"))
+    {
+        param_bool(params, "swap_bytes")
+    } else {
+        base.swap_bytes
+    };
+    let crc = ws_save::checksum::Crc16 {
+        polynomial,
+        seed,
+        xor_out,
+        swap_bytes,
+    };
+    Ok(u64::from(crc.compute(data)))
+}
+
 impl SchemaHooks for WsSaveHooks<'_> {
     fn digest_provider(&self) -> Option<&dyn DigestProvider> {
         Some(&self.digest)
+    }
+
+    fn checksum(
+        &self,
+        name: &str,
+        params: Option<&SchemaValue>,
+        data: &[u8],
+    ) -> std::result::Result<u64, SchemaError> {
+        match name {
+            "ws_xor_sum8" | "xor_sum8" => Ok(u64::from(ws_save::checksum::xor_sum8(data))),
+            "ws_lane_sum_xor" | "lane_sum_xor" => ws_save::checksum::lane_sum_xor(data)
+                .map(u64::from)
+                .map_err(|e| SchemaError::HookFailed {
+                    kind: "checksum",
+                    name: name.to_owned(),
+                    detail: e.to_string(),
+                }),
+            "ws_rolling_pair" | "rolling_pair" => {
+                Ok(u64::from(ws_save::checksum::rolling_pair(data)))
+            }
+            "ws_rotate_sum_right" | "rotate_sum_right" => {
+                ws_save::checksum::rotate_sum_right(data)
+                    .map(u64::from)
+                    .map_err(|e| SchemaError::HookFailed {
+                        kind: "checksum",
+                        name: name.to_owned(),
+                        detail: e.to_string(),
+                    })
+            }
+            "ws_fold"
+            | "fold"
+            | "ws_weighted_offset"
+            | "weighted_offset"
+            | "ws_rotate_then_sum"
+            | "rotate_then_sum"
+            | "ws_sum_then_rotate"
+            | "sum_then_rotate" => {
+                compute_ws_fold_hook(name, params, data).map_err(|detail| SchemaError::HookFailed {
+                    kind: "checksum",
+                    name: name.to_owned(),
+                    detail,
+                })
+            }
+            "ws_crc16" | "crc16" => {
+                compute_ws_crc16_hook(params, data).map_err(|detail| SchemaError::HookFailed {
+                    kind: "checksum",
+                    name: name.to_owned(),
+                    detail,
+                })
+            }
+            _ => Err(SchemaError::HookMissing {
+                kind: "checksum",
+                name: name.to_owned(),
+            }),
+        }
     }
 
     fn transform_forward(
@@ -485,7 +684,7 @@ impl SchemaHooks for WsSaveHooks<'_> {
 
 /// Translated checksum algorithm binding from a `ws-saves` definition's
 /// `checksums` table (`fold` or `crc16`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TranslatedChecksumBinding {
     pub name: String,
     pub algorithm: ChecksumAlgorithm,
@@ -496,7 +695,9 @@ pub struct TranslatedChecksumBinding {
 }
 
 /// Translate one declarative checksum binding from `definition["checksums"]`
-/// into a `formatkit-schema` [`ChecksumAlgorithm`] descriptor.
+/// into a `formatkit-schema` [`ChecksumAlgorithm`] descriptor (native for standard
+/// fold/CRC16 algorithms, or [`ChecksumAlgorithm::Hook`] for bespoke `ws-save::checksum`
+/// algorithms).
 pub fn translate_checksum_binding(name: &str, binding: &Json) -> Result<TranslatedChecksumBinding> {
     let algorithm_name = binding["algorithm"]
         .as_str()
@@ -516,33 +717,79 @@ pub fn translate_checksum_binding(name: &str, binding: &Json) -> Result<Translat
             let seed = params["seed"].as_u64().unwrap_or(0);
             let xor_out = params["xor_out"].as_u64().unwrap_or(0);
             let offset_base = params["offset_base"].as_u64().unwrap_or(0);
-            if offset_base != 0 {
-                return Err(bad(format!(
-                    "fold checksum `{name}` uses nonzero offset_base ({offset_base})"
-                )));
+            let negate = params["negate"].as_bool().unwrap_or(false);
+            let rotate = params["rotate"]
+                .as_u64()
+                .or_else(|| params["shift"].as_u64());
+
+            if offset_base == 0 && !negate {
+                if let Some((algorithm, stored_width)) = match (unit, fold, bits) {
+                    ("byte", "sum", 8) => Some((ChecksumAlgorithm::Sum8, 1)),
+                    ("byte", "sum", 16) => Some((ChecksumAlgorithm::Sum16, 2)),
+                    ("byte", "sum", 32) => Some((ChecksumAlgorithm::Sum32, 4)),
+                    ("byte", "xor", 8) => Some((ChecksumAlgorithm::Xor8, 1)),
+                    ("word-le", "sum", 16) => Some((ChecksumAlgorithm::SumU16Words, 2)),
+                    ("word-le", "sum", 32) => Some((ChecksumAlgorithm::SumU32Words, 4)),
+                    ("word-le", "xor", 16) => Some((ChecksumAlgorithm::Xor16, 2)),
+                    ("word-le", "xor", 32) => Some((ChecksumAlgorithm::Xor32, 4)),
+                    _ => None,
+                } {
+                    return Ok(TranslatedChecksumBinding {
+                        name: name.to_owned(),
+                        algorithm,
+                        stored_width,
+                        endian: Endian::Little,
+                        seed: (seed != 0).then_some(seed),
+                        xor_out: (xor_out != 0).then_some(xor_out),
+                    });
+                }
             }
-            let (algorithm, stored_width) = match (unit, fold, bits) {
-                ("byte", "sum", 8) => (ChecksumAlgorithm::Sum8, 1),
-                ("byte", "sum", 16) => (ChecksumAlgorithm::Sum16, 2),
-                ("byte", "sum", 32) => (ChecksumAlgorithm::Sum32, 4),
-                ("byte", "xor", 8) => (ChecksumAlgorithm::Xor8, 1),
-                ("word-le", "sum", 16) => (ChecksumAlgorithm::SumU16Words, 2),
-                ("word-le", "sum", 32) => (ChecksumAlgorithm::SumU32Words, 4),
-                ("word-le", "xor", 16) => (ChecksumAlgorithm::Xor16, 2),
-                ("word-le", "xor", 32) => (ChecksumAlgorithm::Xor32, 4),
+
+            let stored_width = match bits {
+                1..=8 => 1,
+                9..=16 => 2,
+                17..=32 => 4,
+                33..=64 => 8,
                 _ => {
                     return Err(bad(format!(
-                        "unsupported fold checksum `{name}` ({unit}, {fold}, {bits})"
+                        "unsupported fold checksum `{name}` width ({bits})"
                     )));
                 }
             };
+            let mut hook_params = BTreeMap::new();
+            hook_params.insert("unit".into(), SchemaValue::String(unit.to_owned()));
+            hook_params.insert("fold".into(), SchemaValue::String(fold.to_owned()));
+            hook_params.insert("bits".into(), SchemaValue::UInt(bits));
+            if seed != 0 {
+                hook_params.insert("seed".into(), SchemaValue::UInt(seed));
+            }
+            if xor_out != 0 {
+                hook_params.insert("xor_out".into(), SchemaValue::UInt(xor_out));
+            }
+            if offset_base != 0 {
+                hook_params.insert("offset_base".into(), SchemaValue::UInt(offset_base));
+            }
+            if let Some(r) = rotate {
+                hook_params.insert("rotate".into(), SchemaValue::UInt(r));
+            }
+            if negate {
+                hook_params.insert("negate".into(), SchemaValue::Bool(true));
+            }
+            let endian = if unit == "word-be" {
+                Endian::Big
+            } else {
+                Endian::Little
+            };
             Ok(TranslatedChecksumBinding {
                 name: name.to_owned(),
-                algorithm,
+                algorithm: ChecksumAlgorithm::Hook {
+                    name: "ws_fold".into(),
+                    params: Some(SchemaValue::Object(hook_params)),
+                },
                 stored_width,
-                endian: Endian::Little,
-                seed: (seed != 0).then_some(seed),
-                xor_out: (xor_out != 0).then_some(xor_out),
+                endian,
+                seed: None,
+                xor_out: None,
             })
         }
         "crc16" => {
@@ -584,6 +831,19 @@ pub fn translate_checksum_binding(name: &str, binding: &Json) -> Result<Translat
                 xor_out: spec_xor_out,
             })
         }
+        "xor_sum8" | "lane_sum_xor" | "rolling_pair" | "rotate_sum_right" => {
+            Ok(TranslatedChecksumBinding {
+                name: name.to_owned(),
+                algorithm: ChecksumAlgorithm::Hook {
+                    name: format!("ws_{algorithm_name}"),
+                    params: None,
+                },
+                stored_width: 2,
+                endian: Endian::Little,
+                seed: None,
+                xor_out: None,
+            })
+        }
         other => Err(bad(format!(
             "unsupported checksum binding `{name}` algorithm `{other}`"
         ))),
@@ -599,6 +859,26 @@ pub fn checksum_spec_from_binding(
     stored_offset: usize,
     zero_stored_field: bool,
 ) -> Result<ChecksumSpec> {
+    checksum_spec_from_binding_conditional(
+        name,
+        binding,
+        covered_ranges,
+        stored_offset,
+        zero_stored_field,
+        None,
+    )
+}
+
+/// Build a concrete [`ChecksumSpec`] with an optional [`GuardSpec`] condition so
+/// inactive/empty multi-slot saves are skipped during verification and re-signing.
+pub fn checksum_spec_from_binding_conditional(
+    name: &str,
+    binding: &Json,
+    covered_ranges: Vec<ByteRange>,
+    stored_offset: usize,
+    zero_stored_field: bool,
+    condition: Option<GuardSpec>,
+) -> Result<ChecksumSpec> {
     let translated = translate_checksum_binding(name, binding)?;
     Ok(ChecksumSpec {
         name: translated.name,
@@ -610,6 +890,7 @@ pub fn checksum_spec_from_binding(
         zero_stored_field,
         seed: translated.seed,
         xor_out: translated.xor_out,
+        condition,
     })
 }
 
@@ -658,27 +939,150 @@ pub fn schema_field_name(format: &Format, field: usize) -> Result<String> {
     Ok(names[field].clone())
 }
 
+/// Migration tier classification for bundled `ws-saves` definitions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MigrationTier {
+    /// Tier 1: declarative fields with explicit `ws-save` checksum bindings.
+    Tier1ChecksumBound,
+    /// Tier 2: declarative fields with mirrored `copy_groups`.
+    Tier2CopyGroup,
+    /// Tier 3: declarative fields with CJK text (`ShiftJis`, `Cp932`, or `EucJp`).
+    Tier3CjkText,
+    /// Remaining definitions (inline AST checksums, custom ciphers, ROM tables, or carriers).
+    Legacy,
+}
+
+impl MigrationTier {
+    /// Return `true` for Phase 2 migrated tiers (`Tier1ChecksumBound`, `Tier2CopyGroup`, `Tier3CjkText`).
+    #[must_use]
+    pub const fn is_phase2_migrated(self) -> bool {
+        matches!(
+            self,
+            Self::Tier1ChecksumBound | Self::Tier2CopyGroup | Self::Tier3CjkText
+        )
+    }
+}
+
+fn json_detect_cjk_encoding(val: &Json) -> Option<TextEncoding> {
+    match val {
+        Json::String(s) => {
+            let lower = s.to_ascii_lowercase();
+            if lower.contains("cp932") {
+                Some(TextEncoding::Cp932)
+            } else if lower.contains("euc_jp") || lower.contains("euc-jp") {
+                Some(TextEncoding::EucJp)
+            } else if lower.contains("shift_jis") || lower.contains("shift-jis") {
+                Some(TextEncoding::ShiftJis)
+            } else {
+                None
+            }
+        }
+        Json::Array(items) => items.iter().find_map(json_detect_cjk_encoding),
+        Json::Object(map) => map.values().find_map(json_detect_cjk_encoding),
+        _ => None,
+    }
+}
+
+/// Detect the primary Japanese text encoding declared by a save definition's program, if any.
+#[must_use]
+pub fn detect_cjk_encoding(format: &Format) -> Option<TextEncoding> {
+    json_detect_cjk_encoding(&format.definition()["program"])
+}
+
+/// Classify `format` into its structural migration tier.
+#[must_use]
+pub fn migration_tier(format: &Format) -> MigrationTier {
+    if format.fields.is_empty() {
+        return MigrationTier::Legacy;
+    }
+    if detect_cjk_encoding(format).is_some() {
+        return MigrationTier::Tier3CjkText;
+    }
+    if !format.copy_groups().is_empty() {
+        return MigrationTier::Tier2CopyGroup;
+    }
+    if format.definition()["checksums"]
+        .as_object()
+        .is_some_and(|m| !m.is_empty())
+    {
+        return MigrationTier::Tier1ChecksumBound;
+    }
+    MigrationTier::Legacy
+}
+
+/// Determine whether a declarative field represents a direct CJK fixed-length string
+/// (excluding byte-swapped 16-bit word-order encodings) and return its [`TextEncoding`].
+#[must_use]
+pub fn cjk_field_encoding(
+    field: &Field,
+    format_cjk: Option<&TextEncoding>,
+) -> Option<TextEncoding> {
+    if field.size == 0 {
+        return None;
+    }
+    let lower = field.encoding.to_ascii_lowercase();
+    if lower.contains("word") {
+        return None;
+    }
+    if lower.contains("cp932") {
+        return Some(TextEncoding::Cp932);
+    }
+    if lower.contains("euc_jp") || lower.contains("euc-jp") {
+        return Some(TextEncoding::EucJp);
+    }
+    if lower.contains("sjis") || lower.contains("shift-jis") || lower.contains("shift_jis") {
+        return Some(format_cjk.cloned().unwrap_or(TextEncoding::ShiftJis));
+    }
+    None
+}
+
 fn build_field_spec(
     name: String,
     field: &Field,
     constraint: Option<&Constraint>,
     raw_field: Option<&Json>,
     apply_constraints: bool,
+    format_cjk: Option<&TextEncoding>,
+    enable_text_fields: bool,
 ) -> FieldSpec {
     let (field_type, endian) = match (field.size, field.encoding.as_str()) {
         (1, "u8") => (FieldType::U8, Some(Endian::Little)),
         (2, "u16le") => (FieldType::U16, Some(Endian::Little)),
         (4, "u32le") => (FieldType::U32, Some(Endian::Little)),
         _ => match constraint {
-            Some(Constraint::PackedBcd { byte_order, .. }) if apply_constraints => (
-                FieldType::PackedBcd { bytes: field.size },
+            Some(Constraint::PackedBcd {
+                digits, byte_order, ..
+            }) if apply_constraints => (
+                FieldType::PackedBcd {
+                    bytes: field.size,
+                    digits: Some(*digits),
+                },
                 Some(if byte_order == "big" {
                     Endian::Big
                 } else {
                     Endian::Little
                 }),
             ),
-            _ => (FieldType::Bytes { len: field.size }, None),
+            _ => {
+                if enable_text_fields {
+                    if let Some(encoding) = cjk_field_encoding(field, format_cjk) {
+                        (
+                            FieldType::FixedString {
+                                len: field.size,
+                                encoding,
+                                pad: 0,
+                                trim: true,
+                                on_error: TextErrorPolicy::Replace,
+                            },
+                            None,
+                        )
+                    } else {
+                        (FieldType::Bytes { len: field.size }, None)
+                    }
+                } else {
+                    (FieldType::Bytes { len: field.size }, None)
+                }
+            }
         },
     };
 
@@ -771,6 +1175,7 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let names = canonical_field_names(&format.fields);
+    let format_cjk = detect_cjk_encoding(format);
 
     let mut included_indices = HashSet::new();
     let mut field_specs = Vec::with_capacity(format.fields.len());
@@ -787,6 +1192,8 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
             field,
             constraint,
             raw_fields.get(idx),
+            true,
+            format_cjk.as_ref(),
             true,
         ));
     }
@@ -886,6 +1293,13 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
                     parsed_ranges.push(ByteRange::new(start, end));
                 }
                 let zero_stored_field = binding["zero_stored_field"].as_bool().unwrap_or(false);
+                let condition = match binding.get("condition") {
+                    Some(cond) if !cond.is_null() => Some(
+                        serde_json::from_value::<GuardSpec>(cond.clone())
+                            .map_err(|e| bad(format!("checksum condition `{name}`: {e}")))?,
+                    ),
+                    _ => None,
+                };
                 checksums.push(ChecksumSpec {
                     name: translated.name,
                     algorithm: translated.algorithm,
@@ -896,6 +1310,7 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
                     zero_stored_field,
                     seed: translated.seed,
                     xor_out: translated.xor_out,
+                    condition,
                 });
             }
         }
@@ -915,6 +1330,16 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
                 tags.push(format!("primitive:{prim_name}:{alg}"));
             }
         }
+    }
+
+    if let Some(ref cjk) = format_cjk {
+        let label = match cjk {
+            TextEncoding::ShiftJis => "shift_jis",
+            TextEncoding::Cp932 => "cp932",
+            TextEncoding::EucJp => "euc_jp",
+            _ => "cjk",
+        };
+        tags.push(format!("cjk:{label}"));
     }
 
     let mut outer_guards = Vec::new();
@@ -965,6 +1390,31 @@ pub fn def_to_schema_doc(format: &Format) -> Result<SchemaDoc> {
 /// Translate a `ws-saves` declarative [`Format`] filtered to the medium matching `image_len`.
 pub fn def_to_schema_doc_for_len(format: &Format, image_len: usize) -> Result<SchemaDoc> {
     translate_definition(format, Some(image_len))
+}
+
+/// Read a single fixed-stride record slice at `start + index * width` using
+/// `formatkit_layout::RuntimeFixedRecords`, replacing the legacy static width dispatcher.
+pub fn read_record_slice(
+    bytes: &[u8],
+    start: usize,
+    width: usize,
+    index: usize,
+) -> Result<&[u8]> {
+    if width == 0 {
+        return Err(CoreError::Malformed("record width must be nonzero".into()));
+    }
+    let count = index
+        .checked_add(1)
+        .ok_or_else(|| CoreError::Malformed("record offset overflow".into()))?;
+    let span = count
+        .checked_mul(width)
+        .ok_or_else(|| CoreError::Malformed("record offset overflow".into()))?;
+    let region = bytes_at(bytes, start, span)?;
+    let table = RuntimeFixedRecords::new(region, width)
+        .map_err(|e| CoreError::Malformed(e.to_string()))?;
+    table
+        .get(index)
+        .ok_or_else(|| CoreError::Malformed("record index out of bounds".into()))
 }
 
 /// Translate one declared record layout in `format.definition()["records"]` into
@@ -1099,6 +1549,30 @@ pub fn patch_via_schema(
     let schema = def_to_schema_doc_for_len(format, bytes.len())?;
     let hooks = WsSaveHooks::with_context(context);
     formatkit_schema::patch(&schema, bytes, edits, &hooks).map_err(CoreError::from)
+}
+
+/// Repair `bytes` via the schema-backed execution path: re-signs declarative
+/// [`ChecksumSpec`]s (honoring [`ChecksumSpec::condition`] so inactive slots are
+/// untouched) via `formatkit_schema::patch`, and falls back to the definition's
+/// documented repair routine when inline program checksums are present.
+pub fn repair_via_schema(
+    format: &Format,
+    bytes: &mut [u8],
+    name: &str,
+    context: &DecodeContext,
+) -> Result<()> {
+    let schema = def_to_schema_doc_for_len(format, bytes.len())?;
+    if !schema.checksums.is_empty() {
+        let hooks = WsSaveHooks::with_context(context);
+        let patched =
+            formatkit_schema::patch(&schema, bytes, &[], &hooks).map_err(CoreError::from)?;
+        if patched.len() != bytes.len() {
+            return Err(bad("repair changes image size"));
+        }
+        bytes.copy_from_slice(&patched);
+        return Ok(());
+    }
+    format.fix_with_context(bytes, name, context)
 }
 
 fn parse_packed_bcd_json(
@@ -1247,9 +1721,24 @@ pub(crate) fn patch_single_field_via_schema(
         .get(field_index)
         .ok_or_else(|| bad("unknown field index"))?;
     let constraint = format.field_constraint(field_index);
-    let schema_val = json_to_schema_edit_value(field, constraint, value, skip_validation)?;
+    let format_cjk = detect_cjk_encoding(format);
+    let use_text_field =
+        value.is_string() && cjk_field_encoding(field, format_cjk.as_ref()).is_some();
+    let schema_val = if use_text_field {
+        SchemaValue::String(value.as_str().unwrap_or_default().to_owned())
+    } else {
+        json_to_schema_edit_value(field, constraint, value, skip_validation)?
+    };
     let safe_name = sanitize_schema_ident(&field.name);
-    let spec = build_field_spec(safe_name.clone(), field, constraint, None, !skip_validation);
+    let spec = build_field_spec(
+        safe_name.clone(),
+        field,
+        constraint,
+        None,
+        !skip_validation,
+        format_cjk.as_ref(),
+        use_text_field,
+    );
     let schema = SchemaDoc::new(
         format.id.clone(),
         Endian::Little,

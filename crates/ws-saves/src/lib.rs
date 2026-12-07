@@ -5,8 +5,6 @@ mod engine;
 mod freya;
 mod jis0208;
 mod native;
-#[path = "generated/records.rs"]
-mod records;
 mod transform;
 mod value;
 
@@ -840,7 +838,94 @@ impl Format {
             .find(|(name, _)| name == record)
             .map(|(_, width)| *width)
             .ok_or_else(|| bad("unknown save record"))?;
-        records::record(bytes, start, width, index)
+        schema_bridge::read_record_slice(bytes, start, width, index)
+    }
+
+    /// Return this definition's structural schema migration tier.
+    #[must_use]
+    pub fn migration_tier(&self) -> schema_bridge::MigrationTier {
+        schema_bridge::migration_tier(self)
+    }
+
+    /// Return `true` when this definition belongs to the Phase 2 migrated tiers
+    /// (checksum-bound, copy-group, or CJK text).
+    #[must_use]
+    pub fn is_schema_migrated(&self) -> bool {
+        self.migration_tier().is_phase2_migrated()
+    }
+
+    /// Compile this definition into a `formatkit-schema` [`formatkit_schema::SchemaDoc`].
+    pub fn schema_doc(&self) -> Result<formatkit_schema::SchemaDoc> {
+        schema_bridge::def_to_schema_doc(self)
+    }
+
+    /// Compile this definition into a `formatkit-schema` [`formatkit_schema::SchemaDoc`]
+    /// filtered to fields matching `image_len`.
+    pub fn schema_doc_for_len(&self, image_len: usize) -> Result<formatkit_schema::SchemaDoc> {
+        schema_bridge::def_to_schema_doc_for_len(self, image_len)
+    }
+
+    /// Decode `bytes` through `formatkit-schema` using [`schema_bridge::WsSaveHooks`].
+    pub fn decode_schema(&self, bytes: &[u8]) -> Result<formatkit_schema::DecodedDoc> {
+        schema_bridge::decode_via_schema(self, bytes, &DecodeContext::default())
+    }
+
+    /// Decode `bytes` through `formatkit-schema` with an explicit [`DecodeContext`].
+    pub fn decode_schema_with_context(
+        &self,
+        bytes: &[u8],
+        context: &DecodeContext,
+    ) -> Result<formatkit_schema::DecodedDoc> {
+        schema_bridge::decode_via_schema(self, bytes, context)
+    }
+
+    /// Verify `bytes` through `formatkit-schema` using [`schema_bridge::WsSaveHooks`].
+    pub fn verify_schema(&self, bytes: &[u8]) -> Result<formatkit_schema::VerificationReport> {
+        schema_bridge::verify_via_schema(self, bytes, &DecodeContext::default())
+    }
+
+    /// Verify `bytes` through `formatkit-schema` with an explicit [`DecodeContext`].
+    pub fn verify_schema_with_context(
+        &self,
+        bytes: &[u8],
+        context: &DecodeContext,
+    ) -> Result<formatkit_schema::VerificationReport> {
+        schema_bridge::verify_via_schema(self, bytes, context)
+    }
+
+    /// Patch `bytes` transactionally through `formatkit-schema` (copy-group mirror
+    /// sync, constraint enforcement, conditional checksum re-signing, and conservation).
+    pub fn patch_schema(
+        &self,
+        bytes: &[u8],
+        edits: &[formatkit_schema::FieldEdit],
+    ) -> Result<Vec<u8>> {
+        schema_bridge::patch_via_schema(self, bytes, edits, &DecodeContext::default())
+    }
+
+    /// Patch `bytes` transactionally through `formatkit-schema` with an explicit [`DecodeContext`].
+    pub fn patch_schema_with_context(
+        &self,
+        bytes: &[u8],
+        edits: &[formatkit_schema::FieldEdit],
+        context: &DecodeContext,
+    ) -> Result<Vec<u8>> {
+        schema_bridge::patch_via_schema(self, bytes, edits, context)
+    }
+
+    /// Repair `bytes` through the schema-backed execution path, preserving image length.
+    pub fn repair_schema(&self, bytes: &mut [u8], name: &str) -> Result<()> {
+        schema_bridge::repair_via_schema(self, bytes, name, &DecodeContext::default())
+    }
+
+    /// Repair `bytes` through the schema-backed execution path with an explicit [`DecodeContext`].
+    pub fn repair_schema_with_context(
+        &self,
+        bytes: &mut [u8],
+        name: &str,
+        context: &DecodeContext,
+    ) -> Result<()> {
+        schema_bridge::repair_via_schema(self, bytes, name, context)
     }
 }
 /// Normalize transport metadata; semantic keys, values, arrays and validity are exact.
