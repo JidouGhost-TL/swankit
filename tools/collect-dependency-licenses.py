@@ -49,6 +49,33 @@ PATCH_ARCHIVES = {
     },
 }
 
+SHARED_FORMATKIT_ARCHIVES = {
+    ("formatkit-audio", "0.2.2"): {
+        "checksum": "4c170843d0cbac1ad7d18738a3a8af8328f11d3df013dad14b08e681d38bdad0",
+        "core_checksum": "1b45168b1c929d92da8f8bc9d83f98de6848a6146d8e5a8f07a66007ad89357d",
+        "commit": "20be5ddc39cbc1d98c5953c770bf04f3bb0b8555",
+        "notices": PATCH_WORKSPACE_NOTICES,
+    },
+    ("formatkit-image", "0.2.2"): {
+        "checksum": "b545f26ac20603b63d705561e0f95a80d547a8fd36a319bad878f0f608d36e7f",
+        "core_checksum": "1b45168b1c929d92da8f8bc9d83f98de6848a6146d8e5a8f07a66007ad89357d",
+        "commit": "20be5ddc39cbc1d98c5953c770bf04f3bb0b8555",
+        "notices": PATCH_WORKSPACE_NOTICES,
+    },
+    ("formatkit-schema", "0.2.2"): {
+        "checksum": "5c9bf41d68d3b8a94bbfacc629430c679b6a88fdb52bf74c15eacda8bd29dba1",
+        "core_checksum": "1b45168b1c929d92da8f8bc9d83f98de6848a6146d8e5a8f07a66007ad89357d",
+        "commit": "20be5ddc39cbc1d98c5953c770bf04f3bb0b8555",
+        "notices": PATCH_WORKSPACE_NOTICES,
+    },
+}
+
+
+def shared_notice_source(name, version):
+    pin = SHARED_FORMATKIT_ARCHIVES[(name, version)]
+    return {"repository": "https://github.com/JidouGhost-TL/formatkit", "commit": pin["commit"],
+            "crate": "formatkit-core", "version": version, "checksum": pin["core_checksum"]}
+
 
 def patch_notice_source(version):
     pin = PATCH_ARCHIVES[version]
@@ -100,6 +127,13 @@ def verify_bundle(root, lock_sha256=None):
                     or package.get("registry_checksum") != pin["patch_checksum"]
                     or notices != pin["notices"] or len(package["licenses"]) != len(pin["notices"])):
                 raise ValueError("Formatkit patch notice provenance differs")
+        elif key in SHARED_FORMATKIT_ARCHIVES:
+            pin = SHARED_FORMATKIT_ARCHIVES[key]
+            notices = {x["source_path"]: x["sha256"] for x in package["licenses"]}
+            if (package.get("notice_source") != shared_notice_source(key[0], key[1])
+                    or package.get("registry_checksum") != pin["checksum"]
+                    or notices != pin["notices"] or len(package["licenses"]) != len(pin["notices"])):
+                raise ValueError("Formatkit shared notice provenance differs")
     actual = set()
     for path in root.rglob("*"):
         if path.is_symlink():
@@ -138,6 +172,27 @@ def patch_notices(cargo_home, patch_archive, patch_checksum, version):
     pairs = ((patch_archive, PATCH_PACKAGE), (core_archive, evidence["crate"]))
     if patch_checksum != pin["patch_checksum"]:
         raise ValueError("Formatkit patch archive identity differs")
+    for members, name in pairs:
+        manifest = tomllib.loads(members["Cargo.toml"].decode())["package"]
+        source = json.loads(members[".cargo_vcs_info.json"])["git"]
+        if (manifest["name"] != name or manifest["version"] != evidence["version"]
+                or manifest.get("repository") != evidence["repository"]
+                or manifest.get("license") != "MIT OR Apache-2.0"
+                or source["sha1"] != evidence["commit"] or source.get("dirty")):
+            raise ValueError("Formatkit shared notice source does not match release commit")
+    files = {name: core_archive[name] for name in pin["notices"]}
+    if {name: sha(raw) for name, raw in files.items()} != pin["notices"]:
+        raise ValueError("Formatkit notice bytes do not match published source")
+    return files
+
+
+def shared_notices(cargo_home, pkg_name, pkg_archive, pkg_checksum, version):
+    pin = SHARED_FORMATKIT_ARCHIVES[(pkg_name, version)]
+    evidence = shared_notice_source(pkg_name, version)
+    core_archive = registry_archive(cargo_home, evidence["crate"], evidence["version"], evidence["checksum"])
+    pairs = ((pkg_archive, pkg_name), (core_archive, evidence["crate"]))
+    if pkg_checksum != pin["checksum"]:
+        raise ValueError("Formatkit shared archive identity differs")
     for members, name in pairs:
         manifest = tomllib.loads(members["Cargo.toml"].decode())["package"]
         source = json.loads(members[".cargo_vcs_info.json"])["git"]
@@ -194,6 +249,11 @@ def collect(metadata, lock_raw, cargo_home, output):
                 raise ValueError("unexpected Formatkit patch license input")
             files = patch_notices(cargo_home, archive_members, checksum, version)
             record["notice_source"] = patch_notice_source(version)
+        elif (name, version) in SHARED_FORMATKIT_ARCHIVES:
+            if archive_members is None or selected:
+                raise ValueError("unexpected Formatkit shared license input")
+            files = shared_notices(cargo_home, name, archive_members, checksum, version)
+            record["notice_source"] = shared_notice_source(name, version)
         else:
             for rel in selected:
                 path = root / rel
