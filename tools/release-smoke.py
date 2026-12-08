@@ -23,28 +23,28 @@ def run(*args, success=True, env=None):
 
 
 def save_definition():
-    constant = lambda v: {"t": "Constant", "value": v}
-    data = {"t": "Name", "id": "data"}
-    field = lambda n: {"t": "Subscript", "value": data, "slice": constant(n)}
-    function = lambda n, args, body: {"t": "FunctionDef", "name": n,
-                  "args": {"args": [{"arg": a} for a in args], "defaults": []}, "body": body}
-    return {"schema": "swankit-save-def/2", "id": "synthetic", "implementation": "generated",
+    return {"schema": "swankit-save-def/2", "id": "synthetic", "implementation": "declarative",
             "media": [{"kind": "cartridge-eeprom", "sizes": [128]}],
             "fields": [{"name": "setting", "medium": "cart EEPROM", "offset": 1, "size": 1,
                         "type": "unsigned", "encoding": "u8", "meaning": "Synthetic setting",
                         "confidence": "synthetic", "evidence": "Synthetic definition",
                         "constraint": {"kind": "unsigned-range", "minimum": 0, "maximum": 9}}],
             "records": [], "blocks": [], "checksums": {}, "primitives": {},
-            "validity": {"policy": "program", "exclude": ["working_copy"]},
-            "entry": {"mode": "direct", "decode": "decode_image", "fix": "fix_image"},
-            "program": {"t": "Module", "type_ignores": [], "body": [
-                function("main", [], [{"t": "Return", "value": constant(None)}]),
-                function("decode_image", ["data", "name"], [{"t": "Return", "value": {"t": "Dict",
-                    "keys": [constant("valid"), constant("setting")],
-                    "values": [{"t": "Compare", "left": field(0), "ops": [{"t": "Eq"}],
-                                "comparators": [constant(165)]}, field(1)]}}]),
-                function("fix_image", ["data"], [{"t": "Assign", "targets": [field(0)], "value": constant(165)},
-                                                   {"t": "Return", "value": data}])]}}
+            "validity": {"policy": "schema", "exclude": ["working_copy"]},
+            "schema_rules": {
+                "outer_guards": [],
+                "checksums": [{
+                    "name": "hdr_magic",
+                    "algorithm": {"kind": "xor8"},
+                    "covered_ranges": [],
+                    "stored_offset": 0,
+                    "stored_width": 1,
+                    "endian": "little",
+                    "seed": 165,
+                }],
+                "repair_supported": True,
+                "tags": [],
+            }}
 
 
 def smoke_server(executable, work):
@@ -130,7 +130,7 @@ def cli_smoke(executable, work):
         "--output", work / "override.eeprom")
     assert (work / "override.eeprom").read_bytes()[1] == 10
     damaged = work / "damaged.eeprom"
-    damaged.write_bytes(bytes(128))
+    damaged.write_bytes(bytes([0, 1]) + bytes(126))
     run(executable, "save", "fix", definition, damaged, "--output", work / "repaired.eeprom")
     assert (work / "repaired.eeprom").read_bytes()[0] == 165
     checks += ["save-decode", "save-edit", "save-constraint-refusal", "save-explicit-override", "save-repair"]

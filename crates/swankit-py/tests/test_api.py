@@ -185,24 +185,26 @@ def test_sound():
 
 
 def save_definition():
-    const = lambda value: {"t": "Constant", "value": value}
-    data = {"t": "Name", "id": "data"}
-    magic = {"t": "Subscript", "value": data, "slice": const(0)}
-    setting = {"t": "Subscript", "value": data, "slice": const(1)}
-    def function(name, args, body):
-        return {"t": "FunctionDef", "name": name, "args": {"args": [{"arg": n} for n in args], "defaults": []}, "body": body}
     return ws.SaveDefinition(json.dumps({
-        "schema": "swankit-save-def/1", "id": "synthetic", "implementation": "generated",
+        "schema": "swankit-save-def/1", "id": "synthetic", "implementation": "declarative",
         "media": [{"kind": "cartridge-eeprom", "sizes": [128]}],
         "fields": [{"name": "setting", "medium": "cart EEPROM", "offset": 1, "size": 1, "encoding": "u8"}],
         "records": [], "blocks": [], "checksums": {}, "primitives": {},
-        "validity": {"policy": "program", "exclude": []},
-        "entry": {"mode": "direct", "decode": "decode_image", "fix": "fix_image"},
-        "program": {"t": "Module", "body": [
-            function("main", [], [{"t": "Return", "value": const(None)}]),
-            function("decode_image", ["data", "name"], [{"t": "Return", "value": {"t": "Dict", "keys": [const("valid"), const("setting")], "values": [{"t": "Compare", "left": magic, "ops": [{"t": "Eq"}], "comparators": [const(165)]}, setting]}}]),
-            function("fix_image", ["data"], [{"t": "Assign", "targets": [magic], "value": const(165)}, {"t": "Return", "value": data}]),
-        ], "type_ignores": []},
+        "validity": {"policy": "schema", "exclude": []},
+        "schema_rules": {
+            "outer_guards": [],
+            "checksums": [{
+                "name": "hdr_magic",
+                "algorithm": {"kind": "xor8"},
+                "covered_ranges": [],
+                "stored_offset": 0,
+                "stored_width": 1,
+                "endian": "little",
+                "seed": 165,
+            }],
+            "repair_supported": True,
+            "tags": [],
+        },
     }))
 
 
@@ -212,7 +214,8 @@ def test_save_transaction_and_write_back(tmp_path):
     assert definition.accepts_size(128) and not definition.accepts_size(127)
     assert definition.id == "synthetic" and definition.to_dict()["schema"] == "swankit-save-def/1"
     assert definition.fields[0]["name"] == "setting"
-    assert definition.decode(original) == {"valid": False, "setting": 12}
+    decoded = definition.decode(original)
+    assert decoded["valid"] is False and decoded["fields"]["setting"] == 12
     assert definition.verify(original) is None
     context = ws.SaveContext('{"schema":"swankit-save-context/1","tables":{},"images":{}}')
     fixed = definition.fix(original, context=context)
@@ -228,7 +231,8 @@ def test_save_transaction_and_write_back(tmp_path):
     assert definition.set_field(fixed, 0, 8, repair=False) == b"\xA5\x08" + original[2:]
     path = tmp_path / "image.dat"
     path.write_bytes(changed)
-    assert definition.decode(path.read_bytes(), name=path.name) == {"valid": True, "setting": 7}
+    decoded_after = definition.decode(path.read_bytes(), name=path.name)
+    assert decoded_after["valid"] is True and decoded_after["fields"]["setting"] == 7
     assert original[0] == 0
     assert ws.detect(fixed, "eep", context=ws.SaveContext()).selected == "ws-save-image"
     for call in (lambda: definition.set_field(original, 0, 256),
