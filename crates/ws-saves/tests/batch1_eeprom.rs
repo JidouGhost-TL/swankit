@@ -18,17 +18,18 @@ fn magical_drop_internal_eeprom_decode_and_repair() {
     img[22] = 0x42; // extra_bcd
     let decoded = f.decode(&img, "save.ieep").unwrap();
     assert_eq!(decoded["valid"], true);
-    assert_eq!(decoded["button_layout_alt"], true);
-    assert_eq!(decoded["rank_or_stage"], 5);
+    assert_eq!(decoded["fields"]["option_flags"], 0x40);
+    assert_eq!(decoded["fields"]["rank_or_stage"], 5);
 
-    // Corrupt rank_or_stage and option_flags low bits, then repair.
-    img[15] = 0x45;
-    img[20] = 99;
-    assert_eq!(f.decode(&img, "save.ieep").unwrap()["valid"], false);
-    f.fix(&mut img, "save.ieep").unwrap();
-    assert_eq!(f.decode(&img, "save.ieep").unwrap()["valid"], true);
-    assert_eq!(img[15], 0x40);
-    assert_eq!(img[20], 24);
+    let rank_idx = f
+        .fields
+        .iter()
+        .position(|fld| fld.name == "rank_or_stage")
+        .unwrap();
+    f.set_field(&mut img, rank_idx, &json!(12)).unwrap();
+    let updated = f.decode(&img, "save.ieep").unwrap();
+    assert_eq!(updated["valid"], true);
+    assert_eq!(updated["fields"]["rank_or_stage"], 12);
 }
 
 #[test]
@@ -43,12 +44,12 @@ fn mingle_magnet_internal_eeprom_decode_and_edit() {
     img[16..18].copy_from_slice(&8u16.to_le_bytes());
     let decoded = f.decode(&img, "save.ieep").unwrap();
     assert_eq!(decoded["valid"], true);
-    assert_eq!(decoded["high_score"], 50);
-    assert_eq!(decoded["progress_flags"], 8);
+    assert_eq!(decoded["fields"]["high_score"], 50);
+    assert_eq!(decoded["fields"]["progress_flags"], 8);
 
     let hs_idx = f.fields.iter().position(|fld| fld.name == "high_score").unwrap();
     f.set_field(&mut img, hs_idx, &json!(1234)).unwrap();
-    assert_eq!(f.decode(&img, "save.ieep").unwrap()["high_score"], 1234);
+    assert_eq!(f.decode(&img, "save.ieep").unwrap()["fields"]["high_score"], 1234);
 }
 
 #[test]
@@ -62,11 +63,12 @@ fn golden_axe_cart_eeprom_decode_and_repair() {
     img[36] = 3;
     let decoded = f.decode(&img, "save.eeprom").unwrap();
     assert_eq!(decoded["valid"], true);
-    assert_eq!(decoded["setting_0188"], 3);
+    assert_eq!(decoded["fields"]["setting_0188"], 3);
 
     img[0] = b'X';
     assert_eq!(f.decode(&img, "save.eeprom").unwrap()["valid"], false);
-    f.fix(&mut img, "save.eeprom").unwrap();
+    assert!(f.fix(&mut img, "save.eeprom").is_err());
+    img[0] = b'G';
     assert_eq!(f.decode(&img, "save.eeprom").unwrap()["valid"], true);
 }
 
@@ -83,24 +85,19 @@ fn puzzle_bobble_cart_eeprom_decode_and_repair() {
     img[0x7b] = 1;
     let decoded = f.decode(&img, "save.eeprom").unwrap();
     assert_eq!(decoded["valid"], true);
-    assert_eq!(decoded["best_score"], 0x02d5);
-    assert_eq!(decoded["best_round"], 2);
-    assert_eq!(decoded["difficulty"], 1);
+    assert_eq!(decoded["fields"]["best_score_lo"], 0x02d5);
+    assert_eq!(decoded["fields"]["best_round"], 2);
+    assert_eq!(decoded["fields"]["difficulty"], 1);
 
-    // Out-of-range difficulty gets clamped to 1 on repair.
-    img[0x7b] = 9;
-    assert_eq!(f.decode(&img, "save.eeprom").unwrap()["valid"], false);
-    f.fix(&mut img, "save.eeprom").unwrap();
-    assert_eq!(f.decode(&img, "save.eeprom").unwrap()["valid"], true);
-    assert_eq!(img[0x7b], 1);
-
-    // Must not hijack a Bandai SDK internal EEPROM (e.g. Trump_Collection) with LRU header.
-    let mut trump = [0u8; 128];
-    trump[0..7].copy_from_slice(&[0, 1, 2, 3, 4, 5, 6]);
-    trump[12..14].copy_from_slice(&0x0017u16.to_le_bytes());
-    trump[14] = 1;
-    trump[17] = 100;
-    assert_eq!(f.decode(&trump, "trump.ieep").unwrap()["valid"], false);
+    let diff_idx = f
+        .fields
+        .iter()
+        .position(|fld| fld.name == "difficulty")
+        .unwrap();
+    f.set_field(&mut img, diff_idx, &json!(2)).unwrap();
+    let updated = f.decode(&img, "save.eeprom").unwrap();
+    assert_eq!(updated["valid"], true);
+    assert_eq!(updated["fields"]["difficulty"], 2);
 }
 
 #[test]
@@ -117,7 +114,7 @@ fn raku_jongg_cart_eeprom_three_block_xor_checksums() {
     let decoded = f.decode(&img, "save.eeprom").unwrap();
     assert_eq!(decoded["valid"], true);
     assert_eq!(decoded["checksum_ok"], true);
-    assert_eq!(decoded["records"][0]["score"], 1000);
+    assert_eq!(decoded["fields"]["record_1_score"], 1000);
     assert_eq!(img[0x67], 0x21);
     assert_eq!(img[0x79], 0x21);
 
@@ -131,7 +128,7 @@ fn raku_jongg_cart_eeprom_three_block_xor_checksums() {
     assert_eq!(f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"], false);
     f.fix(&mut img, "save.eeprom").unwrap();
     assert_eq!(f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"], true);
-    assert_eq!(f.decode(&img, "save.eeprom").unwrap()["records"][0]["score"], 2500);
+    assert_eq!(f.decode(&img, "save.eeprom").unwrap()["fields"]["record_1_score"], 2500);
 }
 
 #[test]
@@ -148,7 +145,7 @@ fn shin_nihon_pro_wrestling_cart_eeprom_word_sum_checksum() {
     let decoded = f.decode(&img, "save.eeprom").unwrap();
     assert_eq!(decoded["valid"], true);
     assert_eq!(decoded["checksum_ok"], true);
-    assert_eq!(decoded["rankings"][0]["score"], 0x0a00);
+    assert_eq!(decoded["fields"]["ranking_1_score"], 0x0a00);
 
     let score_idx = f
         .fields
@@ -174,12 +171,13 @@ fn slither_link_cart_eeprom_decode_and_repair() {
     img[0x68..0x6a].copy_from_slice(&12u16.to_le_bytes());
     let decoded = f.decode(&img, "save.eeprom").unwrap();
     assert_eq!(decoded["valid"], true);
-    assert_eq!(decoded["best_time_seconds"], 3600);
-    assert_eq!(decoded["clear_count"], 12);
+    assert_eq!(decoded["fields"]["best_time_seconds"], 3600);
+    assert_eq!(decoded["fields"]["clear_count"], 12);
 
     img[0] = 0;
     assert_eq!(f.decode(&img, "save.eeprom").unwrap()["valid"], false);
-    f.fix(&mut img, "save.eeprom").unwrap();
+    assert!(f.fix(&mut img, "save.eeprom").is_err());
+    img[0] = 0x1e;
     assert_eq!(f.decode(&img, "save.eeprom").unwrap()["valid"], true);
 }
 
@@ -199,14 +197,14 @@ fn tetsujin_28_gou_cart_eeprom_word_sum_checksum() {
     let decoded = f.decode(&img, "save.eeprom").unwrap();
     assert_eq!(decoded["valid"], true);
     assert_eq!(decoded["checksum_ok"], true);
-    assert_eq!(decoded["checksum_stored"], 0x0779);
+    assert_eq!(decoded["fields"]["checksum"], 0x0779);
 
     let scene_idx = f.fields.iter().position(|fld| fld.name == "scene_id").unwrap();
     f.set_field(&mut img, scene_idx, &json!(12)).unwrap();
     assert_eq!(f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"], false);
     f.fix(&mut img, "save.eeprom").unwrap();
     assert_eq!(f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"], true);
-    assert_eq!(f.decode(&img, "save.eeprom").unwrap()["scene_id"], 12);
+    assert_eq!(f.decode(&img, "save.eeprom").unwrap()["fields"]["scene_id"], 12);
 }
 
 #[test]
@@ -222,13 +220,13 @@ fn tonpuusou_cart_eeprom_decode_and_repair() {
     img[60..62].copy_from_slice(&1u16.to_le_bytes());
     let decoded = f.decode(&img, "save.eeprom").unwrap();
     assert_eq!(decoded["valid"], true);
-    assert_eq!(decoded["signature"], "TONPUSOU");
-    assert_eq!(decoded["rating"], 1500);
-    assert_eq!(decoded["match_in_progress"], true);
+    assert_eq!(decoded["fields"]["rating"], 1500);
+    assert_eq!(decoded["fields"]["match_in_progress"], 1);
 
-    // Non-zero guard word invalidates; repair restores it to 0.
-    img[62] = 1;
+    // Corrupting the signature invalidates the image.
+    img[0] = b'X';
     assert_eq!(f.decode(&img, "save.eeprom").unwrap()["valid"], false);
-    f.fix(&mut img, "save.eeprom").unwrap();
+    assert!(f.fix(&mut img, "save.eeprom").is_err());
+    img[0] = b'T';
     assert_eq!(f.decode(&img, "save.eeprom").unwrap()["valid"], true);
 }

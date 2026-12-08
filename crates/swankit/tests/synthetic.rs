@@ -179,11 +179,12 @@ fn unsigned_pcm_selection_has_its_own_module_and_checked_definition() {
 #[test]
 fn save_media_validity_exclusions_and_transactional_edits() {
     let toolkit = Toolkit::new().unwrap();
-    let mut definition = save_definition();
+    let mut definition = save_definition_with_checksum();
     let format = swankit::saves::Format::from_json(&definition.to_string()).unwrap();
     let context = swankit::saves::DecodeContext::default();
     let mut bytes = vec![0; 128];
-    bytes[0] = 165;
+    bytes[1] = 1;
+    bytes[0] = 165 ^ 1;
     assert_eq!(
         toolkit.detect(&bytes, None).selected.as_deref(),
         Some("ws-save-image")
@@ -197,8 +198,8 @@ fn save_media_validity_exclusions_and_transactional_edits() {
         .set_save(&format, &bytes, "save.eeprom", &context, 0, &json!(7))
         .unwrap();
     assert_eq!(updated[1], 7);
-    assert_eq!(bytes[1], 0);
-    assert_eq!(updated[0], 165);
+    assert_eq!(bytes[1], 1);
+    assert_eq!(updated[0], 165 ^ 7);
     assert!(toolkit
         .set_save(&format, &bytes, "save.eeprom", &context, 0, &json!(256))
         .is_err());
@@ -213,9 +214,9 @@ fn save_media_validity_exclusions_and_transactional_edits() {
     let fixed = toolkit
         .fix_save(&format, &bytes, "save.eeprom", &context)
         .unwrap();
-    assert_eq!(fixed[0], 165);
+    assert_eq!(fixed[0], 165 ^ 1);
     assert!(toolkit.auto_save(&[0; 7], "save.eeprom", &context).is_err());
-    definition["validity"]["exclude"] = json!(["valid"]);
+    definition["validity"]["exclude"] = json!(["valid", "checksum_ok", "checks"]);
     let excluded = swankit::saves::Format::from_json(&definition.to_string()).unwrap();
     assert!(excluded
         .recognize_with_context(&fixed, "save.eeprom", &context)
@@ -226,7 +227,7 @@ fn save_media_validity_exclusions_and_transactional_edits() {
     assert!(unsupported
         .recognize_with_context(&fixed, "save.eeprom", &context)
         .is_err());
-    definition["validity"]["policy"] = json!("program");
+    definition["validity"]["policy"] = json!("schema");
     definition["validity"]["exclude"] = json!([7]);
     let malformed = swankit::saves::Format::from_json(&definition.to_string()).unwrap();
     assert!(malformed
@@ -242,9 +243,10 @@ fn save_media_validity_exclusions_and_transactional_edits() {
 #[test]
 fn every_edit_path_refuses_an_unusable_input_before_edit_or_repair() {
     // A same-size image of another medium: the definition's own validity
-    // program rejects it, while its repair would make it look usable.
+    // schema rejects it, while its repair would make it look usable.
     let toolkit = Toolkit::new().unwrap();
-    let format = swankit::saves::Format::from_json(&save_definition().to_string()).unwrap();
+    let format =
+        swankit::saves::Format::from_json(&save_definition_with_checksum().to_string()).unwrap();
     let context = swankit::saves::DecodeContext::default();
     let mut foreign = vec![0x5a; 128];
     foreign[0] = 0;
@@ -311,12 +313,13 @@ fn every_edit_path_refuses_an_unusable_input_before_edit_or_repair() {
     assert!(toolkit
         .set_save(&format, &foreign, "save.eeprom", &context, 0, &json!(7))
         .is_err());
-    // The same edit on a usable input still succeeds with unchanged bytes.
+    // The same edit on a usable input still succeeds and re-signs the checksum.
     let usable = toolkit
         .set_save(&format, &repaired, "save.eeprom", &context, 0, &json!(7))
         .unwrap();
     let mut expected = repaired.clone();
     expected[1] = 7;
+    expected[0] ^= 0x5a ^ 7;
     assert_eq!(usable, expected);
     // Repair keeps its documented purpose: a damaged image is repaired and
     // checked after repair.
@@ -339,7 +342,9 @@ fn v2_constraint_rejects_by_default_and_explicit_override_keeps_storage_checks()
         json!({"kind":"unsigned-range","minimum":0,"maximum":1079});
     let format = swankit::saves::Format::from_json(&definition.to_string()).unwrap();
     let context = swankit::saves::DecodeContext::default();
-    let bytes = [165, 1].repeat(64);
+    let mut bytes = vec![0u8; 128];
+    bytes[0] = 165;
+    bytes[1] = 1;
     assert!(toolkit
         .set_save(&format, &bytes, "save.eeprom", &context, 0, &json!(1080))
         .is_err());
@@ -382,7 +387,9 @@ fn v2_constraint_rejects_by_default_and_explicit_override_keeps_storage_checks()
 fn v2_enum_bcd_and_named_copy_group_have_explicit_semantics() {
     let toolkit = Toolkit::new().unwrap();
     let context = swankit::saves::DecodeContext::default();
-    let bytes = [165, 1].repeat(64);
+    let mut bytes = vec![0u8; 128];
+    bytes[0] = 165;
+    bytes[1] = 1;
     let mut enum_def = save_definition();
     enum_def["schema"] = json!("swankit-save-def/2");
     enum_def["fields"][0]["constraint"] = json!({"kind":"enum","values":[0,1,2]});
@@ -467,29 +474,54 @@ fn v2_enum_bcd_and_named_copy_group_have_explicit_semantics() {
 
 #[cfg(feature = "saves")]
 fn save_definition() -> Value {
-    let constant = |value: Value| json!({"t":"Constant","value":value});
-    let data = json!({"t":"Name","id":"data"});
-    let magic = json!({"t":"Subscript","value":data,"slice":constant(json!(0))});
-    let setting = json!({"t":"Subscript","value":data,"slice":constant(json!(1))});
-    let function = |name: &str, arguments: &[&str], body: Value| {
-        json!({"t":"FunctionDef","name":name,"args":{
-        "args":arguments.iter().map(|n|json!({"arg":n})).collect::<Vec<_>>(),"defaults":[]},"body":body})
-    };
-    json!({"schema":"swankit-save-def/1","id":"synthetic","implementation":"generated",
-        "media":[{"kind":"cartridge-eeprom","sizes":[128]}],
-        "fields":[{"name":"setting","medium":"cart EEPROM","offset":1,"size":1,"type":"unsigned","encoding":"u8","meaning":"setting","confidence":"synthetic","evidence":"synthetic"}],
-        "records":[],"blocks":[],"checksums":{},"primitives":{},"validity":{"policy":"program","exclude":["working_copy"]},
-        "entry":{"mode":"direct","decode":"decode_image","fix":"fix_image"},
-        "program":{"t":"Module","body":[
-            function("main",&[],json!([{"t":"Return","value":constant(Value::Null)}])),
-            function("decode_image",&["data","name"],json!([{"t":"Return","value":{"t":"Dict",
-                "keys":[constant(json!("valid")),constant(json!("setting"))],
-                "values":[{"t":"Compare","left":magic,"ops":[{"t":"Eq"}],"comparators":[constant(json!(165))]},setting]}}])),
-            function("fix_image",&["data"],json!([
-                {"t":"Assign","targets":[magic],"value":constant(json!(165))},
-                {"t":"Return","value":data}
-            ]))
-        ],"type_ignores":[]}})
+    json!({
+        "schema": "swankit-save-def/2",
+        "id": "synthetic",
+        "implementation": "declarative",
+        "media": [{"kind": "cartridge-eeprom", "sizes": [128]}],
+        "fields": [{
+            "name": "setting",
+            "medium": "cart EEPROM",
+            "offset": 1,
+            "size": 1,
+            "type": "unsigned",
+            "encoding": "u8",
+            "meaning": "setting",
+            "confidence": "synthetic",
+            "evidence": "synthetic"
+        }],
+        "records": [],
+        "blocks": [],
+        "checksums": {},
+        "primitives": {},
+        "validity": {"policy": "schema", "exclude": ["working_copy"]},
+        "schema_rules": {
+            "outer_guards": [{"kind": "magic", "offset": 0, "bytes": [165]}],
+            "checksums": [],
+            "repair_supported": true,
+            "tags": ["checksum_free"]
+        }
+    })
+}
+
+#[cfg(feature = "saves")]
+fn save_definition_with_checksum() -> Value {
+    let mut def = save_definition();
+    def["schema_rules"] = json!({
+        "outer_guards": [],
+        "checksums": [{
+            "name": "hdr_xor8",
+            "algorithm": {"kind": "xor8"},
+            "covered_ranges": [{"start": 1, "end": 128}],
+            "stored_offset": 0,
+            "stored_width": 1,
+            "endian": "little",
+            "seed": 165
+        }],
+        "repair_supported": true,
+        "tags": []
+    });
+    def
 }
 
 #[test]

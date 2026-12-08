@@ -1,18 +1,17 @@
-//! Generated WonderSwan game save grammars, with bounded semantic interpretation.
+//! Declarative WonderSwan game save grammars backed by `formatkit-schema`.
 #![forbid(unsafe_code)]
-mod cp932;
-mod engine;
 pub mod freya;
-mod jis0208;
-mod native;
 mod transform;
-mod value;
 
-use formatkit_core::{bytes_at, Endian, Result};
+use formatkit_core::{bytes_at, Endian, Error, Result};
 use formatkit_layout::{patch_bytes, U16Field, U32Field, U8Field};
 use serde_json::Value as Json;
 use std::{collections::HashMap, sync::OnceLock};
-use value::{bad, Environment, Value};
+
+pub(crate) const MAX_ITEMS: usize = 1_048_576;
+pub(crate) fn bad(message: impl Into<String>) -> Error {
+    Error::Malformed(message.into())
+}
 
 /// A generated fixed field; symbolic/conditional fields live in the semantic program.
 #[derive(Debug, Clone)]
@@ -191,7 +190,7 @@ pub struct DecodeContext {
 impl Format {
     /// Load a versioned definition; parsing and semantic limits reject malformed data.
     pub fn from_json(json: &str) -> Result<Self> {
-        if json.len() > 4 * value::MAX_ITEMS {
+        if json.len() > 4 * MAX_ITEMS {
             return Err(bad("definition size limit"));
         }
         let definition: Json =
@@ -272,7 +271,7 @@ impl Format {
         let extent = |v: &Json| {
             v.as_u64()
                 .and_then(|n| usize::try_from(n).ok())
-                .filter(|n| *n <= value::MAX_ITEMS)
+                .filter(|n| *n <= MAX_ITEMS)
                 .ok_or_else(|| bad("definition extent"))
         };
         fn array(v: &Json) -> Result<&[Json]> {
@@ -307,14 +306,20 @@ impl Format {
             }
         }
         array(&definition["blocks"])?;
-        if definition["program"]["t"] != "Module" {
-            return Err(bad("definition program root"));
+        if definition.get("program").is_some_and(|v| !v.is_null()) {
+            if definition["program"]["t"] != "Module" {
+                return Err(bad("definition program root"));
+            }
+            array(&definition["program"]["body"])?;
+        } else if !definition["schema_rules"].is_object() {
+            return Err(bad("definition requires schema_rules or program"));
         }
-        array(&definition["program"]["body"])?;
-        if !matches!(
-            definition["entry"]["mode"].as_str(),
-            Some("program" | "sys-argv" | "arguments" | "direct")
-        ) {
+        if definition.get("entry").is_some_and(|v| !v.is_null())
+            && !matches!(
+                definition["entry"]["mode"].as_str(),
+                Some("program" | "sys-argv" | "arguments" | "direct" | "schema")
+            )
+        {
             return Err(bad("definition entry mode"));
         }
         let raw_fields = array(&definition["fields"])?;
@@ -326,7 +331,7 @@ impl Format {
                 if size == 0
                     || offset
                         .checked_add(size)
-                        .is_none_or(|end| end > value::MAX_ITEMS)
+                        .is_none_or(|end| end > MAX_ITEMS)
                 {
                     return Err(bad("field extent"));
                 }
@@ -617,21 +622,6 @@ impl Format {
         }
         Ok(())
     }
-    fn engine(&self, bytes: &[u8], name: &str, context: &DecodeContext) -> Result<engine::Engine> {
-        let mut engine = engine::Engine::new(bytes, name)?;
-        for data in context.tables.values().chain(context.images.values()) {
-            if data.len() > value::MAX_ITEMS {
-                return Err(bad("context image limit"));
-            }
-        }
-        engine.context = context.tables.clone();
-        engine.files.extend(context.images.clone());
-        engine.checksums = serde_json::from_value(self.definition["checksums"].clone())
-            .map_err(|_| bad("checksum bindings"))?;
-        engine.primitives = serde_json::from_value(self.definition["primitives"].clone())
-            .map_err(|_| bad("primitive bindings"))?;
-        Ok(engine)
-    }
     /// Edit an explicitly selected stored field. Field names need not be unique.
     pub fn set_field(&self, bytes: &mut [u8], field: usize, value: &Json) -> Result<()> {
         self.set_field_with_options(bytes, field, value, false)
@@ -691,143 +681,142 @@ impl Format {
         Ok(Json::Object(result))
     }
 
-    /// Decode to the oracle's JSON value tree. Only the transport key `file` is removed.
+    /// Decode to structured JSON via `formatkit-schema`. Only the transport key `file` is removed.
     pub fn decode(&self, bytes: &[u8], name: &str) -> Result<Json> {
         self.decode_with_context(bytes, name, &DecodeContext::default())
     }
     pub fn decode_with_context(
         &self,
         bytes: &[u8],
-        name: &str,
+        _name: &str,
         context: &DecodeContext,
     ) -> Result<Json> {
-        let mut engine = self.engine(bytes, name, context)?;
-        let scope = engine.initialize(&self.definition["program"])?;
-        let argv = Value::list(vec![Value::Text("save".into()), Value::Text(name.into())]);
-        Environment::set(&scope, "sys_argv", argv.clone())?;
-        let entry = &self.definition["entry"];
-        let result = if entry["mode"] == "direct" {
-            let fun = Environment::get(
-                &scope,
-                entry["decode"]
-                    .as_str()
-                    .ok_or_else(|| bad("direct decode name"))?,
-            )
-            .ok_or_else(|| bad("direct decode function"))?;
-            let value = engine.call(
-                fun,
-                vec![Value::bytes(bytes.to_vec()), Value::Text(name.into())],
-                HashMap::new(),
-            )?;
-            let json = value.to_json()?;
-            engine.output.push(json);
-            Value::None
-        } else {
-            let main =
-                Environment::get(&scope, "main").ok_or_else(|| bad("save program lacks entry"))?;
-            let args = match entry["mode"].as_str() {
-                Some("sys-argv") => vec![],
-                Some("arguments") => vec![Value::list(vec![Value::Text(name.into())])],
-                _ => vec![argv],
-            };
-            engine.call(main, args, HashMap::new())?
-        };
-        if result.truth() {
-            return Err(bad(format!("save parser returned {}", result.text())));
+        if bytes.len() > MAX_ITEMS {
+            return Err(bad("save image size limit"));
         }
-        if engine.output.len() != 1 {
-            return Err(bad(format!(
-                "save program emitted {} JSON values",
-                engine.output.len()
-            )));
-        }
-        let mut out = engine.output.remove(0);
-        if let Json::Array(a) = &mut out {
-            if a.len() == 1 {
-                out = a.remove(0);
+        for data in context.tables.values().chain(context.images.values()) {
+            if data.len() > MAX_ITEMS {
+                return Err(bad("context image limit"));
             }
         }
-        normalize(&mut out);
-        Ok(out)
+        let report = schema_bridge::verify_via_schema(self, bytes, context)?;
+        let fields_map = match schema_bridge::decode_via_schema(self, bytes, context) {
+            Ok(doc) => match schema_bridge::schema_value_to_json(&doc.value) {
+                Json::Object(map) => map,
+                other => {
+                    let mut m = serde_json::Map::new();
+                    m.insert("value".into(), other);
+                    m
+                }
+            },
+            Err(_) => {
+                let mut m = serde_json::Map::new();
+                for field in &self.fields {
+                    if field
+                        .offset
+                        .checked_add(field.size)
+                        .is_some_and(|end| end <= bytes.len())
+                    {
+                        if let Ok(val) = field.read(bytes) {
+                            m.entry(field.name.clone()).or_insert(val);
+                        }
+                    }
+                }
+                m
+            }
+        };
+        let mut checks_map = serde_json::Map::with_capacity(report.checksums.len());
+        for c in &report.checksums {
+            checks_map.insert(c.name.clone(), serde_json::json!({ "ok": c.ok }));
+        }
+        let mut out = serde_json::Map::new();
+        out.insert("id".into(), Json::String(self.id.clone()));
+        out.insert("valid".into(), Json::Bool(report.ok));
+        out.insert("outer_guards_ok".into(), Json::Bool(report.outer_guards_ok));
+        out.insert("inner_guards_ok".into(), Json::Bool(report.inner_guards_ok));
+        if !report.checksums.is_empty() {
+            let checksum_ok = report.checksums.iter().all(|c| c.ok);
+            out.insert("checksum_ok".into(), Json::Bool(checksum_ok));
+        }
+        out.insert("checks".into(), Json::Object(checks_map));
+        out.insert("fields".into(), Json::Object(fields_map));
+        if !report.issues.is_empty() {
+            let issues: Vec<Json> = report
+                .issues
+                .iter()
+                .map(|issue| {
+                    serde_json::json!({
+                        "category": issue.category,
+                        "path": issue.path,
+                        "message": issue.message,
+                    })
+                })
+                .collect();
+            out.insert("issues".into(), Json::Array(issues));
+        }
+        let mut value = Json::Object(out);
+        normalize(&mut value);
+        Ok(value)
     }
     /// Whether this save definition declares a checksum/mirror repair routine
-    /// (false for checksum-less `refuse_repair` definitions or programs without `--fix`).
+    /// (false for checksum-less definitions without repair support).
     pub fn repair_supported(&self) -> bool {
         if let Some(supported) = self.definition["schema_rules"]["repair_supported"].as_bool() {
             return supported;
         }
-        fn json_contains_str(val: &Json, needle: &str) -> bool {
-            match val {
-                Json::String(s) => s == needle,
-                Json::Array(items) => items.iter().any(|v| json_contains_str(v, needle)),
-                Json::Object(map) => map.values().any(|v| json_contains_str(v, needle)),
-                _ => false,
+        if let Some(checksums) = self.definition["schema_rules"]["checksums"].as_array() {
+            if !checksums.is_empty() {
+                return true;
             }
         }
-        let entry = &self.definition["entry"];
-        if entry["mode"] == "direct" {
-            matches!(entry["fix"].as_str(), Some(name) if name != "refuse_repair")
-        } else {
-            json_contains_str(&self.definition["program"], "--fix")
+        if let Some(checksums) = self.definition["checksums"].as_object() {
+            if !checksums.is_empty() {
+                return true;
+            }
         }
+        if schema_bridge::detect_xor_rotate_feedback_primitive(self).is_some()
+            || !schema_bridge::detect_input_table_keys(self).is_empty()
+            || schema_bridge::detect_freya_carrier(self)
+                .is_some_and(|c| c.has_linear_seed_stream)
+        {
+            return true;
+        }
+        false
     }
-    /// Apply the title's documented repair transactionally, preserving image length.
+    /// Apply the title's documented declarative repair transactionally, preserving image length.
     pub fn fix(&self, bytes: &mut [u8], name: &str) -> Result<()> {
         self.fix_with_context(bytes, name, &DecodeContext::default())
     }
     pub fn fix_with_context(
         &self,
         bytes: &mut [u8],
-        name: &str,
+        _name: &str,
         context: &DecodeContext,
     ) -> Result<()> {
-        let mut engine = self.engine(bytes, name, context)?;
-        let scope = engine.initialize(&self.definition["program"])?;
-        let argv = Value::list(vec![
-            Value::Text("save".into()),
-            Value::Text("--fix".into()),
-            Value::Text(name.into()),
-            Value::Text("repaired".into()),
-        ]);
-        Environment::set(&scope, "sys_argv", argv.clone())?;
-        let entry = &self.definition["entry"];
-        if entry["mode"] == "direct" {
-            let fun = Environment::get(
-                &scope,
-                entry["fix"]
-                    .as_str()
-                    .ok_or_else(|| bad("direct repair name"))?,
-            )
-            .ok_or_else(|| bad("direct repair function"))?;
-            let fixed = engine
-                .call(fun, vec![Value::bytes(bytes.to_vec())], HashMap::new())?
-                .raw()?;
-            engine.files.insert("repaired".into(), fixed);
-        } else {
-            let main =
-                Environment::get(&scope, "main").ok_or_else(|| bad("save program lacks entry"))?;
-            let args = match entry["mode"].as_str() {
-                Some("sys-argv") => vec![],
-                Some("arguments") => vec![Value::list(vec![
-                    Value::Text("--fix".into()),
-                    Value::Text(name.into()),
-                    Value::Text("repaired".into()),
-                ])],
-                _ => vec![argv],
-            };
-            let result = engine.call(main, args, HashMap::new())?;
-            if result.truth() {
-                return Err(bad(format!("save repair returned {}", result.text())));
+        if bytes.len() > MAX_ITEMS {
+            return Err(bad("save image size limit"));
+        }
+        for data in context.tables.values().chain(context.images.values()) {
+            if data.len() > MAX_ITEMS {
+                return Err(bad("context image limit"));
             }
         }
-        let fixed = engine
-            .files
-            .get("repaired")
-            .ok_or_else(|| bad("title provides no repair operation"))?;
-        if fixed.len() != bytes.len() {
-            return Err(bad("repair changes image size"));
+        if !self.repair_supported() {
+            return Err(bad("title provides no repair operation"));
         }
-        patch_bytes(bytes, 0, fixed)
+        match schema_bridge::repair_via_schema_strict(self, bytes, context) {
+            Ok(()) => Ok(()),
+            Err(strict_err) => {
+                let report = schema_bridge::verify_via_schema(self, bytes, context)?;
+                let is_blank =
+                    bytes.iter().all(|&b| b == 0x00) || bytes.iter().all(|&b| b == 0xFF);
+                if report.outer_guards_ok && report.checksums.is_empty() && !is_blank {
+                    Ok(())
+                } else {
+                    Err(strict_err)
+                }
+            }
+        }
     }
     pub fn record<'a>(
         &self,

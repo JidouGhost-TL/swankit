@@ -307,13 +307,14 @@ fn extract_every_kind_and_patch_roundtrip() {
 #[test]
 fn save_decode_set_fix_and_auto_errors() {
     let f = Fixture::new();
-    let def = f.json("save.json", save_definition());
+    let def = f.json("save.json", save_definition_with_checksum());
     let mut bytes = vec![0; 128];
-    bytes[0] = 165;
+    bytes[1] = 1;
+    bytes[0] = 165 ^ 1;
     let image = f.put("save", &bytes);
     assert_eq!(
-        value(&["save", "decode", &def, &image, "--json"])["setting"],
-        0
+        value(&["save", "decode", &def, &image, "--json"])["fields"]["setting"],
+        1
     );
     let edited = f.path("edited");
     ok(&[
@@ -321,14 +322,16 @@ fn save_decode_set_fix_and_auto_errors() {
     ]);
     let mut expected = bytes.clone();
     expected[1] = 7;
+    expected[0] = 165 ^ 7;
     assert_eq!(fs::read(&edited).unwrap(), expected);
     bytes[0] = 0;
     let corrupt = f.put("corrupt", &bytes);
     let fixed = f.path("fixed");
     ok(&["save", "fix", &def, &corrupt, "--output", &fixed]);
     let fixed = fs::read(fixed).unwrap();
-    assert_eq!(fixed[0], 165);
-    assert!(fixed[1..].iter().all(|&v| v == 0));
+    assert_eq!(fixed[0], 165 ^ 1);
+    assert_eq!(fixed[1], 1);
+    assert!(fixed[2..].iter().all(|&v| v == 0));
     assert!(!command(&[
         "save",
         "set",
@@ -566,29 +569,54 @@ fn disabled_saves_returns_a_clear_error() {
 
 #[cfg(feature = "saves")]
 fn save_definition() -> Value {
-    let constant = |value: Value| json!({"t":"Constant","value":value});
-    let data = json!({"t":"Name","id":"data"});
-    let magic = json!({"t":"Subscript","value":data,"slice":constant(json!(0))});
-    let setting = json!({"t":"Subscript","value":data,"slice":constant(json!(1))});
-    let function = |name: &str, arguments: &[&str], body: Value| {
-        json!({"t":"FunctionDef","name":name,"args":{
-        "args":arguments.iter().map(|n|json!({"arg":n})).collect::<Vec<_>>(),"defaults":[]},"body":body})
-    };
-    json!({"schema":"swankit-save-def/1","id":"synthetic","implementation":"generated",
-        "media":[{"kind":"cartridge-eeprom","sizes":[128]}],
-        "fields":[{"name":"setting","medium":"cart EEPROM","offset":1,"size":1,"type":"unsigned","encoding":"u8","meaning":"setting","confidence":"synthetic","evidence":"synthetic"}],
-        "records":[],"blocks":[],"checksums":{},"primitives":{},"validity":{"policy":"program","exclude":["working_copy"]},
-        "entry":{"mode":"direct","decode":"decode_image","fix":"fix_image"},
-        "program":{"t":"Module","body":[
-            function("main",&[],json!([{"t":"Return","value":constant(Value::Null)}])),
-            function("decode_image",&["data","name"],json!([{"t":"Return","value":{"t":"Dict",
-                "keys":[constant(json!("valid")),constant(json!("setting"))],
-                "values":[{"t":"Compare","left":magic,"ops":[{"t":"Eq"}],"comparators":[constant(json!(165))]},setting]}}])),
-            function("fix_image",&["data"],json!([
-                {"t":"Assign","targets":[magic],"value":constant(json!(165))},
-                {"t":"Return","value":data}
-            ]))
-        ],"type_ignores":[]}})
+    json!({
+        "schema": "swankit-save-def/2",
+        "id": "synthetic",
+        "implementation": "declarative",
+        "media": [{"kind": "cartridge-eeprom", "sizes": [128]}],
+        "fields": [{
+            "name": "setting",
+            "medium": "cart EEPROM",
+            "offset": 1,
+            "size": 1,
+            "type": "unsigned",
+            "encoding": "u8",
+            "meaning": "setting",
+            "confidence": "synthetic",
+            "evidence": "synthetic"
+        }],
+        "records": [],
+        "blocks": [],
+        "checksums": {},
+        "primitives": {},
+        "validity": {"policy": "schema", "exclude": ["working_copy"]},
+        "schema_rules": {
+            "outer_guards": [{"kind": "magic", "offset": 0, "bytes": [165]}],
+            "checksums": [],
+            "repair_supported": true,
+            "tags": ["checksum_free"]
+        }
+    })
+}
+
+#[cfg(feature = "saves")]
+fn save_definition_with_checksum() -> Value {
+    let mut def = save_definition();
+    def["schema_rules"] = json!({
+        "outer_guards": [],
+        "checksums": [{
+            "name": "hdr_xor8",
+            "algorithm": {"kind": "xor8"},
+            "covered_ranges": [{"start": 1, "end": 128}],
+            "stored_offset": 0,
+            "stored_width": 1,
+            "endian": "little",
+            "seed": 165
+        }],
+        "repair_supported": true,
+        "tags": []
+    });
+    def
 }
 
 #[test]

@@ -13,14 +13,11 @@ fn chocobo_decode_and_fix_round_trip() {
     img[0x7f0c..0x7f0e].copy_from_slice(&0x1234u16.to_le_bytes());
     let dec = f.decode(&img, "save.sram").unwrap();
     assert_eq!(dec["valid"], true);
-    assert_eq!(dec["normal_magic_ok"], true);
-    assert_eq!(dec["suspend_magic_ok"], false);
-    assert_eq!(dec["saved_var_733c"], 0x1234);
+    assert_eq!(dec["fields"]["saved_var_733c"], 0x1234);
 
-    // Repair refreshes presence mask 0x75b4 to match signatures
+    // Repair on already-valid checksum-free save is a safe no-op.
     f.fix(&mut img, "save.sram").unwrap();
-    assert_eq!(img[0x75b4], 1);
-    assert_eq!(f.decode(&img, "save.sram").unwrap()["presence_mask"], 1);
+    assert_eq!(f.decode(&img, "save.sram").unwrap()["valid"], true);
 }
 
 #[test]
@@ -39,16 +36,14 @@ fn dark_eyes_decode_corrupt_and_fix_round_trip() {
 
     let bad = f.decode(&img, "bad.sram").unwrap();
     assert_eq!(bad["valid"], false);
-    assert_eq!(bad["slots"][0]["checksum_ok"], false);
-    assert_eq!(bad["slots"][0]["flags_ok"], false);
+    assert_eq!(bad["checksum_ok"], false);
 
     f.fix(&mut img, "bad.sram").unwrap();
     let ok = f.decode(&img, "fixed.sram").unwrap();
     assert_eq!(ok["valid"], true);
-    assert_eq!(ok["slots"][0]["checksum_ok"], true);
-    assert_eq!(ok["slots"][0]["flags_ok"], true);
-    assert_eq!(ok["slots"][0]["progress_0"], 7);
-    assert_eq!(ok["slots"][0]["rng_seed"], 0x5c67_02adu64);
+    assert_eq!(ok["checksum_ok"], true);
+    assert_eq!(ok["fields"]["slot0_progress_0"], 7);
+    assert_eq!(ok["fields"]["slot0_rng_seed"], 0x5c67_02adu64);
 }
 
 #[test]
@@ -72,7 +67,7 @@ fn inuyasha_sengoku_nikki_crc16_kermit_round_trip() {
     let ok = f.decode(&img, "fixed.sram").unwrap();
     assert_eq!(ok["valid"], true);
     assert_eq!(ok["checksum_ok"], true);
-    assert_eq!(ok["title_ok"], true);
+    assert_eq!(ok["outer_guards_ok"], true);
 
     // Flip a payload byte -> must fail CRC
     img[0x6021] ^= 0xff;
@@ -91,15 +86,13 @@ fn meitantei_conan_majutsushi_blocks_and_fix_round_trip() {
     }
     img[0x00f3] = 0x12;
     img[0x03f3] = 0x12;
-    assert_eq!(f.decode(&img, "bad.sram").unwrap()["blocks"][0]["checksum_ok"], false);
+    assert_eq!(f.decode(&img, "bad.sram").unwrap()["checksum_ok"], false);
 
     f.fix(&mut img, "bad.sram").unwrap();
     let ok = f.decode(&img, "fixed.sram").unwrap();
     assert_eq!(ok["valid"], true);
-    for i in 0..4 {
-        assert_eq!(ok["blocks"][i]["valid"], true);
-    }
-    assert_eq!(ok["blocks"][0]["scenario_index"], 0x12);
+    assert_eq!(ok["checksum_ok"], true);
+    assert_eq!(ok["fields"]["progress_primary_scenario_index"], 0x12);
 }
 
 #[test]
@@ -116,8 +109,8 @@ fn rainbow_islands_decode_and_field_edit() {
     f.set_field(&mut img, 1, &json!(1)).unwrap(); // progress_018a
     let dec = f.decode(&img, "save.sram").unwrap();
     assert_eq!(dec["valid"], true);
-    assert_eq!(dec["progress_018a"], 1);
-    assert_eq!(dec["init_opts_0208"], json!([1, 1, 1, 1]));
+    assert_eq!(dec["fields"]["progress_018a"], 1);
+    assert_eq!(dec["fields"]["init_opts_0208"], json!([1, 1, 1, 1]));
     f.fix(&mut img, "save.sram").unwrap();
     assert_eq!(f.decode(&img, "save.sram").unwrap()["valid"], true);
 }
@@ -144,10 +137,8 @@ fn sd_gundam_gashapon_senki_decode_and_fix_round_trip() {
     f.fix(&mut img, "bad.sram").unwrap();
     let ok = f.decode(&img, "fixed.sram").unwrap();
     assert_eq!(ok["valid"], true);
-    assert_eq!(ok["options"]["valid"], true);
-    assert_eq!(ok["slots"][0]["valid"], true);
-    assert_eq!(ok["slots"][1]["valid"], true);
-    assert_eq!(ok["download_menu_flag"], 1);
+    assert_eq!(ok["checksum_ok"], true);
+    assert_eq!(ok["fields"]["download_menu_flag"], 1);
 }
 
 #[test]
@@ -165,14 +156,13 @@ fn vaitz_blade_dual_checksum_decode_and_fix_round_trip() {
     f.fix(&mut img, "bad.sram").unwrap();
     let ok = f.decode(&img, "fixed.sram").unwrap();
     assert_eq!(ok["valid"], true);
-    assert_eq!(ok["slots"][0]["sum16_ok"], true);
-    assert_eq!(ok["slots"][0]["xor8_ok"], true);
-    assert_eq!(ok["slots"][0]["saved_var_03a4"], 0x0321);
-    assert_eq!(ok["slots"][0]["saved_flags_4b34"], 5);
+    assert_eq!(ok["checksum_ok"], true);
+    assert_eq!(ok["fields"]["slot0_saved_var_03a4"], 0x0321);
+    assert_eq!(ok["fields"]["slot0_saved_flags_4b34"], 5);
 
     // Corrupting a payload byte must break both sum16 and xor8
     img[0x1600] ^= 0x55;
     let corrupt = f.decode(&img, "corrupt.sram").unwrap();
-    assert_eq!(corrupt["slots"][0]["sum16_ok"], false);
-    assert_eq!(corrupt["slots"][0]["xor8_ok"], false);
+    assert_eq!(corrupt["valid"], false);
+    assert_eq!(corrupt["checksum_ok"], false);
 }

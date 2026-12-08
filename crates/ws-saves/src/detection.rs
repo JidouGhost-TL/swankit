@@ -125,24 +125,24 @@ impl Format {
             return Ok(None);
         }
         let policy = &self.definition()["validity"];
-        if policy["policy"].as_str() != Some("program") {
-            return Err(crate::value::bad("unsupported definition validity policy"));
+        if !matches!(policy["policy"].as_str(), Some("program" | "schema")) {
+            return Err(crate::bad("unsupported definition validity policy"));
         }
         let names = policy["exclude"]
             .as_array()
-            .ok_or_else(|| crate::value::bad("validity exclusions must be an array"))?;
-        if names.len() > crate::value::MAX_ITEMS {
+            .ok_or_else(|| crate::bad("validity exclusions must be an array"))?;
+        if names.len() > crate::MAX_ITEMS {
             return Err(Error::ResourceLimit {
                 resource: "validity exclusion names",
                 requested: names.len() as u64,
-                limit: crate::value::MAX_ITEMS as u64,
+                limit: crate::MAX_ITEMS as u64,
             });
         }
         let excludes: HashSet<&str> = names
             .iter()
             .map(|n| {
                 n.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-                    crate::value::bad("validity exclusions must be nonempty strings")
+                    crate::bad("validity exclusions must be nonempty strings")
                 })
             })
             .collect::<Result<_>>()?;

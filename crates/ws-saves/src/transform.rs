@@ -1,5 +1,5 @@
 //! Parametrised invertible XOR and bit-feedback rotation, selected by JSON.
-use crate::value::bad;
+use crate::bad;
 use formatkit_core::Result;
 
 pub(crate) fn word(value: u64, rounds: usize, params: &serde_json::Value) -> Result<u64> {

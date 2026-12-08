@@ -10,7 +10,7 @@
 //! - [`verify_via_schema`], [`decode_via_schema`], and [`patch_via_schema`]:
 //!   schema-backed verification, decoding, and mirror-synchronized patching.
 
-use crate::value::bad;
+use crate::bad;
 use crate::{Constraint, DecodeContext, Field, Format};
 use formatkit_core::{bytes_at, DigestProvider, Endian, Error as CoreError, Result};
 use formatkit_layout::{Charmap, CharmapEntry, RuntimeFixedRecords};
@@ -2937,39 +2937,59 @@ pub fn repair_via_schema_strict(
     if schema.checksums.is_empty() {
         return Err(bad("schema declares no active checksums for strict repair"));
     }
+    if schema.metadata.validator_hook.as_deref() == Some("ws_non_blank")
+        && (bytes.iter().all(|&b| b == 0x00) || bytes.iter().all(|&b| b == 0xFF))
+    {
+        return Err(bad("refusing to repair blank save image"));
+    }
     let hooks = WsSaveHooks::with_context(context);
     let patched =
         formatkit_schema::patch(&schema, bytes, &[], &hooks).map_err(CoreError::from)?;
     if patched.len() != bytes.len() {
         return Err(bad("repair changes image size"));
     }
+    let report = formatkit_schema::verify(&schema, &patched, &hooks);
+    if report.checksums.is_empty() {
+        return Err(bad("schema declares no active checksums for strict repair"));
+    }
     bytes.copy_from_slice(&patched);
     Ok(())
 }
 
-/// Repair `bytes` via the schema-backed execution path: re-signs declarative
-/// [`ChecksumSpec`]s (honoring [`ChecksumSpec::condition`] and reversible transforms)
-/// via `formatkit_schema::patch` (wrapping Freya SoftFS carriers when present), and
-/// falls back to the definition's documented repair routine when inline program checksums
-/// are present.
+/// Convert a `formatkit_schema::Value` into a clean `serde_json::Value`.
+pub fn schema_value_to_json(value: &SchemaValue) -> Json {
+    match value {
+        SchemaValue::Null => Json::Null,
+        SchemaValue::Bool(b) => Json::Bool(*b),
+        SchemaValue::UInt(u) => Json::from(*u),
+        SchemaValue::Int(i) => Json::from(*i),
+        SchemaValue::Float(f) => serde_json::Number::from_f64(*f)
+            .map(Json::Number)
+            .unwrap_or(Json::Null),
+        SchemaValue::String(s) => Json::String(s.clone()),
+        SchemaValue::Bytes(bs) => Json::Array(bs.iter().map(|&b| Json::from(b)).collect()),
+        SchemaValue::Array(arr) => Json::Array(arr.iter().map(schema_value_to_json).collect()),
+        SchemaValue::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                out.insert(k.clone(), schema_value_to_json(v));
+            }
+            Json::Object(out)
+        }
+        _ => Json::Null,
+    }
+}
+
+/// Repair `bytes` strictly via `formatkit-schema` (zero legacy fallback): re-signs
+/// declarative [`ChecksumSpec`]s (honoring [`ChecksumSpec::condition`] and reversible
+/// transforms) via `formatkit_schema::patch`, wrapping Freya SoftFS carriers when present.
 pub fn repair_via_schema(
     format: &Format,
     bytes: &mut [u8],
-    name: &str,
+    _name: &str,
     context: &DecodeContext,
 ) -> Result<()> {
-    if detect_freya_carrier(format).is_some() {
-        let schema = def_to_schema_doc(format)?;
-        if !schema.checksums.is_empty() {
-            return repair_via_schema_strict(format, bytes, context);
-        }
-        return format.fix_with_context(bytes, name, context);
-    }
-    let schema = def_to_schema_doc_for_len(format, bytes.len())?;
-    if !schema.checksums.is_empty() {
-        return repair_via_schema_strict(format, bytes, context);
-    }
-    format.fix_with_context(bytes, name, context)
+    repair_via_schema_strict(format, bytes, context)
 }
 
 fn parse_packed_bcd_json(

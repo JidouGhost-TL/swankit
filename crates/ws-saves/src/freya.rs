@@ -1,5 +1,5 @@
 //! Read and write files in the observed bank-zero RAM volume described by the bank-three SoftFS directory.
-use crate::value::bad;
+use crate::bad;
 use formatkit_core::{bytes_at, Endian, Result};
 use formatkit_layout::{patch_bytes, FixedRecords, U16Field, U32Field};
 

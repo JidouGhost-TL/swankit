@@ -98,7 +98,7 @@ fn one_piece_mezase_kaizoku_ou_decode_verify_and_repair() {
     fmt.fix(&mut image, "save.eeprom").unwrap();
     let decoded = fmt.decode(&image, "save.eeprom").unwrap();
     assert_eq!(decoded["valid"], true);
-    assert_eq!(decoded["settings_sound"], 2);
+    assert_eq!(decoded["fields"]["settings_sound"], 2);
 }
 
 #[test]
