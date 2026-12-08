@@ -662,8 +662,7 @@ impl<'a> CmdPsgSim<'a> {
         }
         if let Some(penv_tbl) = self.disc.pitch_env_table_offset {
             if pitch_id != 0 {
-                let entry_off =
-                    usize::from(penv_tbl).saturating_add(usize::from(pitch_id - 1) * 2);
+                let entry_off = usize::from(penv_tbl).saturating_add(usize::from(pitch_id - 1) * 2);
                 if let Some(ptr) = read_u16_le(self.seg, entry_off) {
                     self.slots[slot_idx].pitch_env_ptr = ptr;
                 }
@@ -861,10 +860,13 @@ impl<'a> CmdPsgSim<'a> {
 
                 if !claimed[ch] {
                     self.write_ch_vol(cycle, ch, 0);
-                    let note_idx =
-                        usize::from(b.wrapping_sub(0x81).wrapping_add(self.slots[slot_idx].transpose) & 0x7f);
-                    let p_off = usize::from(self.disc.pitch_table_offset)
-                        .saturating_add(note_idx * 2);
+                    let note_idx = usize::from(
+                        b.wrapping_sub(0x81)
+                            .wrapping_add(self.slots[slot_idx].transpose)
+                            & 0x7f,
+                    );
+                    let p_off =
+                        usize::from(self.disc.pitch_table_offset).saturating_add(note_idx * 2);
                     if let Some(period) = read_u16_le(self.seg, p_off) {
                         self.slots[slot_idx].base_pitch = period;
                         self.slots[slot_idx].cur_pitch = period;
@@ -972,8 +974,7 @@ impl<'a> CmdPsgSim<'a> {
                         return Ok(true);
                     }
                     let ch = usize::from(self.slots[slot_idx].hw_channel & 3);
-                    self.wave_ram[ch * 16..ch * 16 + 16]
-                        .copy_from_slice(&self.seg[src..src + 16]);
+                    self.wave_ram[ch * 16..ch * 16 + 16].copy_from_slice(&self.seg[src..src + 16]);
                     self.push_waves(cycle)?;
                     di = di.wrapping_add(16);
                 }
@@ -1318,11 +1319,17 @@ mod tests {
 
         let bgm_wav = render_cmd_psg_track_wav(&rom, &disc, 0, 1.5).expect("render BGM");
         assert_eq!(&bgm_wav[0..4], b"RIFF");
-        assert!(wav_peak_sample(&bgm_wav) > 500, "BGM audio should be non-silent");
+        assert!(
+            wav_peak_sample(&bgm_wav) > 500,
+            "BGM audio should be non-silent"
+        );
 
         let sfx_wav = render_cmd_psg_track_wav(&rom, &disc, 1, 1.0).expect("render SFX");
         assert_eq!(&sfx_wav[0..4], b"RIFF");
-        assert!(wav_peak_sample(&sfx_wav) > 200, "SFX audio should be non-silent");
+        assert!(
+            wav_peak_sample(&sfx_wav) > 200,
+            "SFX audio should be non-silent"
+        );
 
         // Verify top-level preview discovery and synthesis routing.
         let preview = crate::preview::discover_rom_sound(&rom).expect("preview discover");
@@ -1348,7 +1355,8 @@ mod tests {
         assert_eq!(banked_disc.data_segment, 0x3000);
         assert_eq!(banked_disc.segment_file_offset, 0x10000);
         assert!(banked_disc.pitch_env_table_offset.is_none());
-        let wav2 = render_cmd_psg_track_wav(&banked_rom, &banked_disc, 0, 1.0).expect("render banked");
+        let wav2 =
+            render_cmd_psg_track_wav(&banked_rom, &banked_disc, 0, 1.0).expect("render banked");
         assert!(wav_peak_sample(&wav2) > 500);
     }
 

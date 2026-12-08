@@ -10,7 +10,7 @@
 //!     - Copy `length` bytes byte-by-byte from `out.len() - distance` (overlap allowed).
 use crate::{input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
-    decode_flag_lzss_actions, FlagAction, BitOrder, FlagLzssConfig, FlagPolarity, FlagWidth,
+    decode_flag_lzss_actions, BitOrder, FlagAction, FlagLzssConfig, FlagPolarity, FlagWidth,
 };
 use formatkit_codec::sliding_window::HashMatcher;
 use formatkit_core::{u16_at, Error, Result, Writer};
@@ -75,8 +75,8 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     let mut i = 0usize;
     while i < src.len() {
         // `len == 3 && dist == 4096` would encode as `0x0000` (the EOF terminator).
-        let matched =
-            matcher.find_longest_match_filtered(src, i, 1, 3, 18, |dist, len| !(dist == 4096 && len == 3));
+        let matched = matcher
+            .find_longest_match_filtered(src, i, 1, 3, 18, |dist, len| !(dist == 4096 && len == 3));
 
         if let Some((dist, len)) = matched {
             let token = (((len - 3) as u16) << 12) | ((4096 - dist) as u16);

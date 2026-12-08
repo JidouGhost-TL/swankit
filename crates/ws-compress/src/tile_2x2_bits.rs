@@ -175,7 +175,11 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 }
 
 /// Decode with history (unused by this bitstream codec; delegates to [`decode`]).
-pub fn decode_with_history(src: &[u8], _history: &[u8], max_output: usize) -> Result<DecodeOutcome> {
+pub fn decode_with_history(
+    src: &[u8],
+    _history: &[u8],
+    max_output: usize,
+) -> Result<DecodeOutcome> {
     decode(src, max_output)
 }
 
@@ -268,13 +272,7 @@ mod tests {
         let ones_32 = [0xffu8; 32];
         let ramp_64: Vec<u8> = (0u8..64).collect();
 
-        for sample in [
-            b"".as_slice(),
-            &mixed_8,
-            &zeros_32,
-            &ones_32,
-            &ramp_64,
-        ] {
+        for sample in [b"".as_slice(), &mixed_8, &zeros_32, &ones_32, &ramp_64] {
             let enc = encode(sample).unwrap();
             let mut padded = enc.clone();
             padded.extend_from_slice(&[0xaa, 0xbb, 0xcc]);

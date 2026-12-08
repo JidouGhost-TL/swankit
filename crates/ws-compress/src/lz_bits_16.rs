@@ -2,8 +2,8 @@
 //! The next word is fetched immediately after bit 16, before token operands.
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_core::{
-    BitOrder, Error, InterleavedWordReader, InterleavedWordWidth, RefillPolicy, Result,
-    InterleavedWordWriter,
+    BitOrder, Error, InterleavedWordReader, InterleavedWordWidth, InterleavedWordWriter,
+    RefillPolicy, Result,
 };
 
 fn trunc(r: &InterleavedWordReader<'_>, needed: usize) -> Error {

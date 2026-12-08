@@ -179,6 +179,9 @@ mod tests {
             decode(&[0x80, 0x00], 2, 16),
             Err(Error::InvalidField { .. })
         ));
-        assert!(matches!(decode(&[0x05, 1, 2], 6, 16), Err(Error::Truncated { .. })));
+        assert!(matches!(
+            decode(&[0x05, 1, 2], 6, 16),
+            Err(Error::Truncated { .. })
+        ));
     }
 }

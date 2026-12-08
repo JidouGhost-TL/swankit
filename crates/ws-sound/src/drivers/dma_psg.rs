@@ -126,7 +126,9 @@ fn read_vlq(rom: &[u8], seg: u16, off: u16) -> Option<(u16, u16)> {
 /// Auto-detect a VLQ PSG+DMA sound driver and enumerate its BGM and SFX tracks.
 pub fn discover_dma_psg(rom: &[u8]) -> Result<DmaPsgDiscovery> {
     if rom.len() < 0x10000 {
-        return Err(Error::Malformed("ROM too small for VLQ PSG+DMA driver".into()));
+        return Err(Error::Malformed(
+            "ROM too small for VLQ PSG+DMA driver".into(),
+        ));
     }
 
     // 1. Locate the 108-word pitch table (try all signature hits in case of earlier coincidental bytes).
@@ -192,7 +194,11 @@ pub fn discover_dma_psg(rom: &[u8]) -> Result<DmaPsgDiscovery> {
     let mut bgm_tracks = Vec::new();
     let mut sfx_tracks = Vec::new();
     for idx in 0..count {
-        let Some(hdr_off) = read_u16_far(rom, data_segment, table_offset.wrapping_add((idx * 2) as u16)) else {
+        let Some(hdr_off) = read_u16_far(
+            rom,
+            data_segment,
+            table_offset.wrapping_add((idx * 2) as u16),
+        ) else {
             continue;
         };
         let Some(header_rom) = seg_off_to_rom(rom.len(), data_segment, hdr_off) else {
@@ -624,8 +630,8 @@ fn fetch_next(
                 return;
             }
             let note_signed = i32::from(op) + i32::from(ch.transpose);
-            let idx = (PITCH_BASE_INDEX as i32 + note_signed)
-                .clamp(0, (PITCH_TABLE_LEN - 1) as i32) as usize;
+            let idx = (PITCH_BASE_INDEX as i32 + note_signed).clamp(0, (PITCH_TABLE_LEN - 1) as i32)
+                as usize;
             let base_pitch = pitch_table[idx];
             let pitch = base_pitch.wrapping_add(ch.detune as i16 as u16);
 
@@ -1034,7 +1040,8 @@ fn step_envelope(rom: &[u8], ch: &mut ChannelState) {
                     return;
                 }
                 ch.env_vol = val.min(max_vol);
-                ch.env_timer = i16::from(read_u8_far(rom, ch.env_seg, p2.wrapping_add(1)).unwrap_or(1));
+                ch.env_timer =
+                    i16::from(read_u8_far(rom, ch.env_seg, p2.wrapping_add(1)).unwrap_or(1));
                 ch.env_idx = ch.env_idx.wrapping_add(2);
                 return;
             }

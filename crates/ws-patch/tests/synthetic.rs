@@ -18,7 +18,11 @@ fn literal_rle_and_eof_truncation_fixture() {
     assert_eq!(patch.truncate_to, Some(8));
     assert_eq!(
         patch
-            .apply(b"0123456789", ApplyOptions::default(), DEFAULT_MAX_OUTPUT_SIZE)
+            .apply(
+                b"0123456789",
+                ApplyOptions::default(),
+                DEFAULT_MAX_OUTPUT_SIZE
+            )
             .unwrap(),
         b"01ab45zz"
     );

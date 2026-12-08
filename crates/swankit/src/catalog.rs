@@ -105,7 +105,11 @@ pub static MODULES: &[FormatModule] = &[
     compress_row(ws_compress::catalog::LZ_U8_ZERO_ID),
     compress_row(ws_compress::catalog::LZ_WORD16_MSB_ID),
     compress_row(ws_compress::catalog::LZ_WORD_COUNTED_ID),
-    embedded_row(ws_gfx::catalog::TILE_2BPP, "ws-gfx", ws_gfx::catalog::EMBEDDED),
+    embedded_row(
+        ws_gfx::catalog::TILE_2BPP,
+        "ws-gfx",
+        ws_gfx::catalog::EMBEDDED,
+    ),
     embedded_row(
         ws_gfx::catalog::TILE_4BPP_PLANAR,
         "ws-gfx",

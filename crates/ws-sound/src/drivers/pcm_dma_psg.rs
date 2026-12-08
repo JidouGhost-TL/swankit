@@ -855,8 +855,9 @@ pub fn render_pcm_dma_psg_track_wav(
 
                     if ch.wave_seg >= 0x4000 && (ch.wave_seg, ch.wave_off) != ch.wave_loaded {
                         if let Some(pos) = seg_off_to_rom(rom.len(), ch.wave_seg, ch.wave_off) {
-                            if let Some(wave) =
-                                rom.get(pos..pos + 16).and_then(|s| <[u8; 16]>::try_from(s).ok())
+                            if let Some(wave) = rom
+                                .get(pos..pos + 16)
+                                .and_then(|s| <[u8; 16]>::try_from(s).ok())
                             {
                                 sink.load_wave(cycle, ch.hw_ch, &wave);
                             }
@@ -968,12 +969,24 @@ mod tests {
 
         // Song table: entry 0 = PSG BGM at 0x0220, entry 1 = Direct DMA at 0x0240,
         // entry 2 = Ch4 noise SFX with raw 11-bit period at 0x0280.
-        rom[seg_off + 0x200..seg_off + 0x204]
-            .copy_from_slice(&[0x20, 0x02, seg as u8, (seg >> 8) as u8]);
-        rom[seg_off + 0x204..seg_off + 0x208]
-            .copy_from_slice(&[0x40, 0x02, seg as u8, (seg >> 8) as u8]);
-        rom[seg_off + 0x208..seg_off + 0x20c]
-            .copy_from_slice(&[0x80, 0x02, seg as u8, (seg >> 8) as u8]);
+        rom[seg_off + 0x200..seg_off + 0x204].copy_from_slice(&[
+            0x20,
+            0x02,
+            seg as u8,
+            (seg >> 8) as u8,
+        ]);
+        rom[seg_off + 0x204..seg_off + 0x208].copy_from_slice(&[
+            0x40,
+            0x02,
+            seg as u8,
+            (seg >> 8) as u8,
+        ]);
+        rom[seg_off + 0x208..seg_off + 0x20c].copy_from_slice(&[
+            0x80,
+            0x02,
+            seg as u8,
+            (seg >> 8) as u8,
+        ]);
 
         // Entry 0 header: ch_mask=0x10 (BGM ch0), prio=8, bank=0, seq_seg=0xF000, ch0=0x0260.
         rom[seg_off + 0x220..seg_off + 0x227].copy_from_slice(&[

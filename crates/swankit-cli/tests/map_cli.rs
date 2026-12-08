@@ -224,7 +224,9 @@ fn map_verify_and_extract_new_pcm_s8_and_rle_codecs() {
     let s8_pcm = [0x80u8, 0xc0, 0x00, 0x40, 0x7f, 0xff];
     rom[0x100..0x100 + s8_pcm.len()].copy_from_slice(&s8_pcm);
 
-    let rle77_raw = [0x00u8, 0x00, 0x00, 0x00, 0x77, 0xaa, 0xee, 0x12, 0x34, 0x12, 0x34];
+    let rle77_raw = [
+        0x00u8, 0x00, 0x00, 0x00, 0x77, 0xaa, 0xee, 0x12, 0x34, 0x12, 0x34,
+    ];
     let rle77_enc = swankit::compress::rle_77ee::encode(&rle77_raw).unwrap();
     rom[0x200..0x200 + rle77_enc.len()].copy_from_slice(&rle77_enc);
 
@@ -352,10 +354,7 @@ fn map_verify_and_extract_new_pcm_s8_and_rle_codecs() {
 
 #[test]
 fn map_convert_round_trips_between_v1_and_formatkit_v1() {
-    let dir = std::env::temp_dir().join(format!(
-        "swankit-map-convert-test-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("swankit-map-convert-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -432,8 +431,7 @@ fn map_convert_round_trips_between_v1_and_formatkit_v1() {
         "map convert formatkit-v1 -> v1 failed: {}",
         String::from_utf8_lossy(&out2.stderr)
     );
-    let back_json: Value =
-        serde_json::from_slice(&std::fs::read(&v1_back_path).unwrap()).unwrap();
+    let back_json: Value = serde_json::from_slice(&std::fs::read(&v1_back_path).unwrap()).unwrap();
     assert_eq!(back_json["schema"], "swankit-asset-map/1");
 
     // 3) Rewriting existing output without --force fails, with --force and --rom succeeds

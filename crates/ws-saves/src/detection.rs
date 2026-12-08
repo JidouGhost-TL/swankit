@@ -141,9 +141,9 @@ impl Format {
         let excludes: HashSet<&str> = names
             .iter()
             .map(|n| {
-                n.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-                    crate::bad("validity exclusions must be nonempty strings")
-                })
+                n.as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| crate::bad("validity exclusions must be nonempty strings"))
             })
             .collect::<Result<_>>()?;
         let value = self.decode_with_context(bytes, name, context)?;

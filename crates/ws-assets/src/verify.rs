@@ -266,7 +266,11 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
             );
             continue;
         }
-        if let Some(a) = sorted.iter().take_while(|a| a.0 < end).find(|a| start < a.1) {
+        if let Some(a) = sorted
+            .iter()
+            .take_while(|a| a.0 < end)
+            .find(|a| start < a.1)
+        {
             err(
                 "free_space",
                 format!("{start:#x}..{end:#x} overlaps asset {}", a.2),

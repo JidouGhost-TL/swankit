@@ -28,12 +28,14 @@ const SILENCE_TAIL_TICKS: usize = 15;
 /// `push bx; push cx; push dx; push si; push di; push bp; push ds; mov bx, 0x17ec; mov ds, bx;`
 /// `mov byte ptr [0x12b], 1; add ax, ax; cmp byte ptr [0x127], 0; je +6`
 const START_SIG: &[u8] = &[
-    0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x1e, 0xbb, 0xec, 0x17, 0x8e, 0xdb, 0xc6, 0x06, 0x2b,
-    0x01, 0x01, 0x03, 0xc0, 0x80, 0x3e, 0x27, 0x01, 0x00, 0x74, 0x06,
+    0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x1e, 0xbb, 0xec, 0x17, 0x8e, 0xdb, 0xc6, 0x06, 0x2b, 0x01,
+    0x01, 0x03, 0xc0, 0x80, 0x3e, 0x27, 0x01, 0x00, 0x74, 0x06,
 ];
 
 /// Signature for the 96-entry u16 pitch table lookup (`mov ax, cs:[bx + pitch_table]`).
-const PITCH_SIG: &[u8] = &[0x02, 0x44, 0x03, 0x32, 0xe4, 0x03, 0xc0, 0x8b, 0xd8, 0x2e, 0x8b, 0x87];
+const PITCH_SIG: &[u8] = &[
+    0x02, 0x44, 0x03, 0x32, 0xe4, 0x03, 0xc0, 0x8b, 0xd8, 0x2e, 0x8b, 0x87,
+];
 
 /// One discovered BGM or SFX entry.
 #[derive(Debug, Clone)]
@@ -120,12 +122,7 @@ fn is_immediate_stop_stub(seg: &[u8], seq_off: u16) -> bool {
     false
 }
 
-fn scan_pointer_table(
-    seg: &[u8],
-    table_off: u16,
-    is_sfx_table: bool,
-    out: &mut Vec<Dual4Song>,
-) {
+fn scan_pointer_table(seg: &[u8], table_off: u16, is_sfx_table: bool, out: &mut Vec<Dual4Song>) {
     let base = usize::from(table_off);
     let mut min_hdr = usize::MAX;
     for idx in 0..MAX_SONGS_PER_TABLE {
@@ -164,9 +161,7 @@ fn scan_pointer_table(
                 valid = false;
                 break;
             };
-            let seq_off = (p as u16)
-                .wrapping_add(3)
-                .wrapping_add(rel_raw);
+            let seq_off = (p as u16).wrapping_add(3).wrapping_add(rel_raw);
             if usize::from(seq_off) >= seg.len() {
                 valid = false;
                 break;
@@ -255,7 +250,9 @@ pub fn discover_dual4_psg(rom: &[u8]) -> Result<Dual4Discovery> {
         });
     }
 
-    Err(Error::Malformed("dual 4-channel PSG driver not found".into()))
+    Err(Error::Malformed(
+        "dual 4-channel PSG driver not found".into(),
+    ))
 }
 
 #[derive(Clone)]
@@ -414,8 +411,8 @@ impl ChanState {
                 0xf5 => {
                     let idx = seg.get(arg_pos).copied().unwrap_or(0);
                     self.seq_ptr = self.seq_ptr.wrapping_add(1);
-                    let off = usize::from(disc.pitch_env_table)
-                        .saturating_add(usize::from(idx) * 2);
+                    let off =
+                        usize::from(disc.pitch_env_table).saturating_add(usize::from(idx) * 2);
                     if let Some(rel) = read_u16_le(seg, off) {
                         self.pitch_env_start = (off as u16).wrapping_add(2).wrapping_add(rel);
                     }
@@ -430,8 +427,7 @@ impl ChanState {
                 0xf7 => {
                     let idx = seg.get(arg_pos).copied().unwrap_or(0);
                     self.seq_ptr = self.seq_ptr.wrapping_add(1);
-                    let off = usize::from(disc.vol_env_table)
-                        .saturating_add(usize::from(idx) * 2);
+                    let off = usize::from(disc.vol_env_table).saturating_add(usize::from(idx) * 2);
                     if let Some(rel) = read_u16_le(seg, off) {
                         self.vol_env_start = (off as u16).wrapping_add(2).wrapping_add(rel);
                     }
@@ -591,7 +587,10 @@ pub fn render_dual4_track_wav(
         what: "sound track index",
         value: track_index as u64,
     })?;
-    let seg_end = disc.segment_file_offset.saturating_add(0x10000).min(rom.len());
+    let seg_end = disc
+        .segment_file_offset
+        .saturating_add(0x10000)
+        .min(rom.len());
     let seg = rom
         .get(disc.segment_file_offset..seg_end)
         .ok_or_else(|| Error::Malformed("dual 4-channel PSG segment out of bounds".into()))?;
@@ -655,7 +654,8 @@ mod tests {
         // Place START_SIG at 0xdbe0 + sfx_table=0x021a, bgm_table=0x031f
         rom[0xdbe0..0xdbe0 + START_SIG.len()].copy_from_slice(START_SIG);
         let p = 0xdbe0 + START_SIG.len();
-        rom[p..p + 10].copy_from_slice(&[0x8d, 0x3e, 0x1a, 0x02, 0xeb, 0x04, 0x8d, 0x3e, 0x1f, 0x03]);
+        rom[p..p + 10]
+            .copy_from_slice(&[0x8d, 0x3e, 0x1a, 0x02, 0xeb, 0x04, 0x8d, 0x3e, 0x1f, 0x03]);
 
         // Place PITCH_SIG at 0xe030 -> pitch_table = 0xe081
         rom[0xe030..0xe030 + PITCH_SIG.len()].copy_from_slice(PITCH_SIG);

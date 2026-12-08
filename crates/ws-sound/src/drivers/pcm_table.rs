@@ -165,7 +165,9 @@ pub fn discover_pcm_table(rom: &[u8]) -> Option<PcmTableDiscovery> {
             let file_offset = (usize::from(entry_bank) % bank_count)
                 .saturating_mul(0x10000)
                 .saturating_add(full_off);
-            let Some(sample_slice) = rom.get(file_offset..file_offset.saturating_add(length).min(rom.len())) else {
+            let Some(sample_slice) =
+                rom.get(file_offset..file_offset.saturating_add(length).min(rom.len()))
+            else {
                 continue;
             };
             if is_silent_pcm(sample_slice) {
@@ -204,14 +206,17 @@ pub fn render_pcm_table_track_wav(
         what: "sound track index",
         value: track_index as u64,
     })?;
-    let end = entry.file_offset.saturating_add(entry.length).min(rom.len());
+    let end = entry
+        .file_offset
+        .saturating_add(entry.length)
+        .min(rom.len());
     let sample = rom
         .get(entry.file_offset..end)
         .ok_or_else(|| Error::Malformed("pcm-table sample out of bounds".into()))?;
 
     let clamped_secs = clamp_render_seconds(max_seconds);
-    let max_samples = ((f64::from(clamped_secs) * f64::from(CPU_HZ)) / CYCLES_PER_SAMPLE as f64)
-        .round() as usize;
+    let max_samples =
+        ((f64::from(clamped_secs) * f64::from(CPU_HZ)) / CYCLES_PER_SAMPLE as f64).round() as usize;
     let count = sample.len().min(max_samples);
 
     let mut sink = PsgEventSink::new();

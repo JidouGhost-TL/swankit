@@ -31,18 +31,25 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
         BitOrder::LsbFirst,
         FlagPolarity::LiteralIsOne,
     );
-    let outcome = decode_flag_lzss(&src[header_len..], &[], declared, limit, config, |buf, pos| {
-        let w = u16_at(buf, pos)?;
-        let length = usize::from((w >> 8) & 0x1f) + MIN_MATCH;
-        let distance = (usize::from(w >> 13) << 8) | usize::from(w & 0xff);
-        if distance == 0 {
-            return Err(Error::InvalidField {
-                what: "back-reference distance beyond available history",
-                value: 0,
-            });
-        }
-        Ok((FlagLzssMatch { distance, length }, 2))
-    })?;
+    let outcome = decode_flag_lzss(
+        &src[header_len..],
+        &[],
+        declared,
+        limit,
+        config,
+        |buf, pos| {
+            let w = u16_at(buf, pos)?;
+            let length = usize::from((w >> 8) & 0x1f) + MIN_MATCH;
+            let distance = (usize::from(w >> 13) << 8) | usize::from(w & 0xff);
+            if distance == 0 {
+                return Err(Error::InvalidField {
+                    what: "back-reference distance beyond available history",
+                    value: 0,
+                });
+            }
+            Ok((FlagLzssMatch { distance, length }, 2))
+        },
+    )?;
     Ok(DecodeOutcome {
         bytes: outcome.output,
         consumed: header_len + outcome.bytes_consumed,
@@ -126,13 +133,13 @@ mod tests {
         assert!(matches!(decode(&overshoot, 64), Err(Error::Malformed(_))));
 
         // Truncated header rejected
-        assert!(matches!(decode(&[0x04, 0x00], 64), Err(Error::Truncated { .. })));
+        assert!(matches!(
+            decode(&[0x04, 0x00], 64),
+            Err(Error::Truncated { .. })
+        ));
 
         // max_output cap rejected
         let enc = encode(b"0123456789ABCDEF").unwrap();
-        assert!(matches!(
-            decode(&enc, 8),
-            Err(Error::ResourceLimit { .. })
-        ));
+        assert!(matches!(decode(&enc, 8), Err(Error::ResourceLimit { .. })));
     }
 }

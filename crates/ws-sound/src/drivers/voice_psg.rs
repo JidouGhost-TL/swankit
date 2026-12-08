@@ -20,8 +20,8 @@ use formatkit_core::{Error, Result};
 
 /// Driver init prologue: `push ax..es; mov ax, 0; mov ds, ax; mov al, 0xf; mov [ram], al`.
 const INIT_SIG: [u8; 17] = [
-    0x50, 0x55, 0x53, 0x51, 0x52, 0x56, 0x57, 0x1e, 0x06, 0xb8, 0x00, 0x00, 0x8e, 0xd8, 0xb0,
-    0x0f, 0xa2,
+    0x50, 0x55, 0x53, 0x51, 0x52, 0x56, 0x57, 0x1e, 0x06, 0xb8, 0x00, 0x00, 0x8e, 0xd8, 0xb0, 0x0f,
+    0xa2,
 ];
 
 /// Song-table far-pointer loader: `shl bx, 2; mov si, imm16; mov di, es:[bx+si]; add bx, 2; mov ax, es:[bx+si]; mov es, ax`.
@@ -487,8 +487,8 @@ fn step_envelope(rom: &[u8], disc: &VoicePsgDiscovery, st: &mut SlotState) {
             .attack_env_table_off
             .wrapping_add(u16::from(st.l_atk_idx) * 2);
         let env_base = read_drv_u16(rom, disc, ptr_off).unwrap_or(0);
-        let val = read_drv_u8(rom, disc, env_base.wrapping_add(u16::from(st.l_env_pos)))
-            .unwrap_or(0xff);
+        let val =
+            read_drv_u8(rom, disc, env_base.wrapping_add(u16::from(st.l_env_pos))).unwrap_or(0xff);
         if val == 0xff {
             st.l_env_pos = 0;
             st.l_env_stage = 1;
@@ -504,8 +504,8 @@ fn step_envelope(rom: &[u8], disc: &VoicePsgDiscovery, st: &mut SlotState) {
             .decay_env_table_off
             .wrapping_add(u16::from(st.l_dec_idx) * 2);
         let env_base = read_drv_u16(rom, disc, ptr_off).unwrap_or(0);
-        let val = read_drv_u8(rom, disc, env_base.wrapping_add(u16::from(st.l_env_pos)))
-            .unwrap_or(0xff);
+        let val =
+            read_drv_u8(rom, disc, env_base.wrapping_add(u16::from(st.l_env_pos))).unwrap_or(0xff);
         if val == 0xff {
             st.l_env_pos = 0;
             st.l_env_stage = 2;
@@ -532,8 +532,8 @@ fn step_envelope(rom: &[u8], disc: &VoicePsgDiscovery, st: &mut SlotState) {
             .attack_env_table_off
             .wrapping_add(u16::from(st.r_atk_idx) * 2);
         let env_base = read_drv_u16(rom, disc, ptr_off).unwrap_or(0);
-        let val = read_drv_u8(rom, disc, env_base.wrapping_add(u16::from(st.r_env_pos)))
-            .unwrap_or(0xff);
+        let val =
+            read_drv_u8(rom, disc, env_base.wrapping_add(u16::from(st.r_env_pos))).unwrap_or(0xff);
         if val == 0xff {
             st.r_env_pos = 0;
             st.r_env_stage = 1;
@@ -549,8 +549,8 @@ fn step_envelope(rom: &[u8], disc: &VoicePsgDiscovery, st: &mut SlotState) {
             .decay_env_table_off
             .wrapping_add(u16::from(st.r_dec_idx) * 2);
         let env_base = read_drv_u16(rom, disc, ptr_off).unwrap_or(0);
-        let val = read_drv_u8(rom, disc, env_base.wrapping_add(u16::from(st.r_env_pos)))
-            .unwrap_or(0xff);
+        let val =
+            read_drv_u8(rom, disc, env_base.wrapping_add(u16::from(st.r_env_pos))).unwrap_or(0xff);
         if val == 0xff {
             st.r_env_pos = 0;
             st.r_env_stage = 2;
@@ -839,9 +839,12 @@ pub fn render_voice_psg_track_wav(
                     _ => 3,
                 };
                 let tbl_base = disc.vib_table_offs[tbl_idx];
-                let mut v =
-                    read_drv_u16(rom, disc, tbl_base.wrapping_add(u16::from(slots[ch].vib_pos)))
-                        .unwrap_or(0);
+                let mut v = read_drv_u16(
+                    rom,
+                    disc,
+                    tbl_base.wrapping_add(u16::from(slots[ch].vib_pos)),
+                )
+                .unwrap_or(0);
                 if v == 3 {
                     slots[ch].vib_pos = 0;
                     v = read_drv_u16(rom, disc, tbl_base).unwrap_or(0);

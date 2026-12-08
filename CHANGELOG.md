@@ -2,6 +2,12 @@
 
 All notable changes to `swankit` are documented in this file.
 
+## [0.2.5] - 2026-12-08
+
+### Changed
+- **Declarative Save Schemas (`ws-saves`)**: Migrated all 193 WonderSwan save-game titles onto `formatkit-schema` `=0.2.2` with declarative `schema_rules`, retiring `generated/records.rs` and the Python-AST save interpreter while maintaining 193/193 differential parity.
+- **Asset Maps & WASM (`ws-assets`, `swankit-wasm`)**: Upgraded workspace dependencies to `formatkit` `=0.2.2` and added `ws.data.schema` support.
+
 ## [0.2.4] - 2026-12-05
 
 ### Added

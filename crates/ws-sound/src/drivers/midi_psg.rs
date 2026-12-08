@@ -304,13 +304,7 @@ fn load_midi_wave(
     }
 }
 
-fn apply_env_node(
-    tbl: &[u8],
-    ch: u8,
-    st: &mut MidiChan,
-    cycle: u64,
-    sink: &mut PsgEventSink,
-) {
+fn apply_env_node(tbl: &[u8], ch: u8, st: &mut MidiChan, cycle: u64, sink: &mut PsgEventSink) {
     let off = usize::from(st.env_node);
     if off + 8 > tbl.len() {
         return;
@@ -402,7 +396,8 @@ pub fn render_midi_psg_track_wav(
                     if next == 0 {
                         break;
                     }
-                    let next_dur = read_u16_le(tbl, usize::from(next).saturating_add(2)).unwrap_or(0);
+                    let next_dur =
+                        read_u16_le(tbl, usize::from(next).saturating_add(2)).unwrap_or(0);
                     st.env_dur = next_dur;
                     if next_dur != 0 {
                         break;
@@ -468,7 +463,8 @@ pub fn render_midi_psg_track_wav(
                             sink.write_port(cycle, 0x88 + ch, vol_lr);
 
                             if node != 0 {
-                                if let Some(&wave_idx) = tbl.get(usize::from(node).saturating_add(4))
+                                if let Some(&wave_idx) =
+                                    tbl.get(usize::from(node).saturating_add(4))
                                 {
                                     load_midi_wave(tbl, ch, wave_idx, st, cycle, &mut sink);
                                 }

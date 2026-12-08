@@ -22,16 +22,10 @@ fn main() {
         let parsed: serde_json::Value =
             serde_json::from_str(&raw).expect("parse save definition json");
 
-        let id = parsed["id"]
-            .as_str()
-            .expect("save definition string id");
-        let field_count = parsed["fields"]
-            .as_array()
-            .map_or(0, Vec::len);
+        let id = parsed["id"].as_str().expect("save definition string id");
+        let field_count = parsed["fields"].as_array().map_or(0, Vec::len);
 
-        summaries_code.push_str(&format!(
-            "    FormatSummary {{ id: {id:?}, media: &["
-        ));
+        summaries_code.push_str(&format!("    FormatSummary {{ id: {id:?}, media: &["));
         if let Some(media) = parsed["media"].as_array() {
             for m in media {
                 let kind = m["kind"].as_str().unwrap_or("unknown");

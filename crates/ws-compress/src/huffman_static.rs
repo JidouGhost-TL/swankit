@@ -311,7 +311,12 @@ mod tests {
         let enc = encode(payload, &tree).unwrap();
         // Truncated stream when exact decoded_length is requested
         assert!(matches!(
-            decode(&enc[..enc.len() - 2], &tree, Some(payload.len()), MAX_DECODED),
+            decode(
+                &enc[..enc.len() - 2],
+                &tree,
+                Some(payload.len()),
+                MAX_DECODED
+            ),
             Err(Error::Truncated { .. })
         ));
         // max_output cap exceeded (both explicit length and carrier-bounded)

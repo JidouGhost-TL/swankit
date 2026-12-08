@@ -187,9 +187,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
 
         // 2. Incrementing run length (max 256, mod-256 wrap)
         let mut inc_len = 1usize;
-        while i + inc_len < n
-            && inc_len < 256
-            && src[i + inc_len] == v.wrapping_add(inc_len as u8)
+        while i + inc_len < n && inc_len < 256 && src[i + inc_len] == v.wrapping_add(inc_len as u8)
         {
             inc_len += 1;
         }

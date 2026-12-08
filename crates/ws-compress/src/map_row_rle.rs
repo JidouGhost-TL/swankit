@@ -24,12 +24,7 @@ use std::collections::HashMap;
 
 const HEADER_BYTES: usize = 4;
 
-fn decode_packbits_row(
-    src: &[u8],
-    start: usize,
-    width: usize,
-    out: &mut Vec<u8>,
-) -> Result<usize> {
+fn decode_packbits_row(src: &[u8], start: usize, width: usize, out: &mut Vec<u8>) -> Result<usize> {
     let mut pos = start;
     let mut row_len = 0usize;
     while row_len < width {
@@ -162,7 +157,11 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 }
 
 /// Decode with history (unused by this row-RLE codec; delegates to [`decode`]).
-pub fn decode_with_history(src: &[u8], _history: &[u8], max_output: usize) -> Result<DecodeOutcome> {
+pub fn decode_with_history(
+    src: &[u8],
+    _history: &[u8],
+    max_output: usize,
+) -> Result<DecodeOutcome> {
     decode(src, max_output)
 }
 
@@ -292,7 +291,9 @@ mod tests {
         let row_a = vec![0x11u8; 32];
         let mut row_b = (0..32u8).collect::<Vec<_>>();
         row_b[10..15].fill(0xaa);
-        let row_c: Vec<u8> = (0..32u8).map(|i| if i % 4 < 2 { 0x55 } else { i }).collect();
+        let row_c: Vec<u8> = (0..32u8)
+            .map(|i| if i % 4 < 2 { 0x55 } else { i })
+            .collect();
         let small = pack_map(
             32,
             5,

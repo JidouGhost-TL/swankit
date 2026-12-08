@@ -124,7 +124,13 @@ mod tests {
             *b = match i % 4 {
                 0 => 0xaa,
                 1 => (i / 4) as u8,
-                2 => if i < 32 { 0x11 } else { 0x22 },
+                2 => {
+                    if i < 32 {
+                        0x11
+                    } else {
+                        0x22
+                    }
+                }
                 _ => ((i * 7) & 0xff) as u8,
             };
         }
@@ -135,7 +141,9 @@ mod tests {
         assert_eq!(dec4.bytes, tile4);
         assert_eq!(dec4.consumed, enc4.len());
 
-        let tile2: Vec<u8> = (0..32).map(|i| if i % 2 == 0 { 0x55 } else { i as u8 }).collect();
+        let tile2: Vec<u8> = (0..32)
+            .map(|i| if i % 2 == 0 { 0x55 } else { i as u8 })
+            .collect();
         let enc2 = encode(&tile2, 2).unwrap();
         let dec2 = decode(&enc2, 2, 256).unwrap();
         assert_eq!(dec2.bytes, tile2);

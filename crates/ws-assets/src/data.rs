@@ -6,16 +6,15 @@ use formatkit_core::{bytes_at, Result};
 use ws_compress::{
     byte_lzss_ring8, counted_word_lz, dict16_rle, dpcm_4bit_nibble, dpcm_4bit_sm, dpcm_6bit,
     flag16_distance11, huffman_lsb_table256, huffman_static, lz16_cmd_neg16, lz44, lz77_var8_msb,
-    lz_bit8_msb, lz_bits_16, lz_cmd8_d12_zero, lz_command16_lsb, lz_rle_7f, lz_rle_pat,
-    lz_tile_7b, lz_u8_zero, lz_word16_msb, lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct,
-    lzss_12, lzss_12_4_msb, lzss_12_ext, lzss_bandai_g, lzss_be_units, lzss_msb_distance12,
-    lzss_ring16, lzss_token_be, lzss_token_be_msb11, lzss_u16_zero, lzss_u8_neg12_zero,
-    map_pair24_rle, map_row_rle, map_word16_rle, mask16_fill, nibble_eg1_rle, nibble_lzss_ring8,
-    nibble_word_rle, okumura, planar_rle, planar_rle_len16, rle16_bit15, rle2_double_byte,
-    rle_77ee, rle_bit7_ff, rle_lz4_cmd, rle_pcm_00, rle_word_7b,
-    rowdict_rle, strided_rle, tile_2x2_bits, tile_xor_pack, tiledict_rle, tilemap_2bit,
-    tilemap_word_rle, unary16_lz_rle_inc, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16,
-    BitOrder, MAX_DECODED,
+    lz_bit8_msb, lz_bits_16, lz_cmd8_d12_zero, lz_command16_lsb, lz_rle_7f, lz_rle_pat, lz_tile_7b,
+    lz_u8_zero, lz_word16_msb, lz_word_counted, lzs2, lzss_11_5, lzss_11_5_direct, lzss_12,
+    lzss_12_4_msb, lzss_12_ext, lzss_bandai_g, lzss_be_units, lzss_msb_distance12, lzss_ring16,
+    lzss_token_be, lzss_token_be_msb11, lzss_u16_zero, lzss_u8_neg12_zero, map_pair24_rle,
+    map_row_rle, map_word16_rle, mask16_fill, nibble_eg1_rle, nibble_lzss_ring8, nibble_word_rle,
+    okumura, planar_rle, planar_rle_len16, rle16_bit15, rle2_double_byte, rle_77ee, rle_bit7_ff,
+    rle_lz4_cmd, rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle, tile_2x2_bits, tile_xor_pack,
+    tiledict_rle, tilemap_2bit, tilemap_word_rle, unary16_lz_rle_inc, wave_4bit_packed,
+    word_rle_00, word_rle_flag, zero_rle16, BitOrder, MAX_DECODED,
 };
 
 /// Upper bound on the decoded bytes of one asset.
@@ -166,10 +165,7 @@ fn lzss_bandai_g_params(asset: &Asset) -> Result<(u8, usize)> {
             None => 0,
         };
         if header_bytes > 16 {
-            return Err(malformed(format!(
-                "{}: header_bytes exceeds 16",
-                asset.id
-            )));
+            return Err(malformed(format!("{}: header_bytes exceeds 16", asset.id)));
         }
         Ok((planes, header_bytes))
     } else {
@@ -521,15 +517,24 @@ pub(crate) fn validate_codec_params(asset: &Asset) -> Result<()> {
             lzss_bandai_g_params(asset)?;
         }
         Codec::HuffmanStatic => {
-            check_allowed_params(asset, &["tree", "tree_offset", "tree_length", "decoded_length"])?;
+            check_allowed_params(
+                asset,
+                &["tree", "tree_offset", "tree_length", "decoded_length"],
+            )?;
             huffman_static_params(asset)?;
         }
         Codec::RowdictRle => {
-            check_allowed_params(asset, &["dict", "dict_offset", "dict_length", "decoded_length"])?;
+            check_allowed_params(
+                asset,
+                &["dict", "dict_offset", "dict_length", "decoded_length"],
+            )?;
             dict_codec_params(asset, "ws-rowdict-rle", 4)?;
         }
         Codec::TiledictRle => {
-            check_allowed_params(asset, &["dict", "dict_offset", "dict_length", "decoded_length"])?;
+            check_allowed_params(
+                asset,
+                &["dict", "dict_offset", "dict_length", "decoded_length"],
+            )?;
             dict_codec_params(asset, "ws-tiledict-rle", 32)?;
         }
         Codec::HuffmanLsbTable256 => {
@@ -887,14 +892,8 @@ pub(crate) fn decode_asset_with_framing(
                         "{id}: ws-rowdict-rle asset needs a length or decoded_length"
                     )));
                 }
-                let dict_slice = resolve_dict_slice(
-                    asset,
-                    rom,
-                    "ws-rowdict-rle",
-                    4,
-                    dict_offset,
-                    dict_length,
-                )?;
+                let dict_slice =
+                    resolve_dict_slice(asset, rom, "ws-rowdict-rle", 4, dict_offset, dict_length)?;
                 rowdict_rle::decode_with_dict(window, dict_slice, decoded_length, MAX_DECODED)?
             }
             Codec::TiledictRle => {
@@ -1236,10 +1235,7 @@ fn strip_header(asset: &Asset, mut bytes: Vec<u8>) -> Result<Vec<u8>> {
                 )));
             }
             let total = w.checked_mul(h).ok_or_else(|| {
-                malformed(format!(
-                    "{}: header dimensions {w}x{h} overflow",
-                    asset.id
-                ))
+                malformed(format!("{}: header dimensions {w}x{h} overflow", asset.id))
             })?;
             (2, total)
         }
@@ -1256,10 +1252,7 @@ fn strip_header(asset: &Asset, mut bytes: Vec<u8>) -> Result<Vec<u8>> {
                 )));
             }
             let total = w.checked_mul(h).ok_or_else(|| {
-                malformed(format!(
-                    "{}: header dimensions {w}x{h} overflow",
-                    asset.id
-                ))
+                malformed(format!("{}: header dimensions {w}x{h} overflow", asset.id))
             })?;
             (4, total)
         }
@@ -1993,8 +1986,7 @@ mod tests {
         // Encoding with explicit trailer re-appends the original trailing bytes verbatim.
         let asset = map.asset("tiles_with_trailer").unwrap();
         let new_tiles = vec![0xaa; 32];
-        let reencoded =
-            encode_payload_with_framing(asset, &new_tiles, Some(&framing)).unwrap();
+        let reencoded = encode_payload_with_framing(asset, &new_tiles, Some(&framing)).unwrap();
         let raw_dec = ws_compress::lz_word16_msb::decode(&reencoded, MAX_DECODED).unwrap();
         assert_eq!(raw_dec.bytes.len(), 34);
         assert_eq!(&raw_dec.bytes[..32], &new_tiles[..]);

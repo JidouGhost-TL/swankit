@@ -98,6 +98,8 @@ dependencies = [
 [[package]]
 name = "formatkit-audio"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c170843d0cbac1ad7d18738a3a8af8328f11d3df013dad14b08e681d38bdad0"
 dependencies = [
  "formatkit-core",
 ]
@@ -105,6 +107,8 @@ dependencies = [
 [[package]]
 name = "formatkit-catalog"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dcb9b4236fe95e709c552c5d0d0a17044ec5c6931e8f4c17d831705c316923d1"
 dependencies = [
  "formatkit-core",
 ]
@@ -112,6 +116,8 @@ dependencies = [
 [[package]]
 name = "formatkit-codec"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eacac3cb397129daba8430d81500656564c7f72a0aa96d05a8e46c41508ac48f"
 dependencies = [
  "formatkit-core",
 ]
@@ -119,6 +125,8 @@ dependencies = [
 [[package]]
 name = "formatkit-core"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b45168b1c929d92da8f8bc9d83f98de6848a6146d8e5a8f07a66007ad89357d"
 dependencies = [
  "sha2",
  "thiserror",
@@ -128,10 +136,14 @@ dependencies = [
 [[package]]
 name = "formatkit-corpus"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e262986ff370ae1c5f814795d2038861c91ec0cfea7b0812714bce0e2ac4a11c"
 
 [[package]]
 name = "formatkit-corpus-test"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67b48c2cfc5ee3bd8c96735227dd460d7702898fce80273a0f5ed8ad5cd7f4e7"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus",
@@ -144,6 +156,8 @@ dependencies = [
 [[package]]
 name = "formatkit-image"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b545f26ac20603b63d705561e0f95a80d547a8fd36a319bad878f0f608d36e7f"
 dependencies = [
  "formatkit-codec",
  "formatkit-core",
@@ -153,6 +167,8 @@ dependencies = [
 [[package]]
 name = "formatkit-layout"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00cc0b3e7cb96ca72e3a77b44571eacb48b82d663f6164974d8ee5cf5b9ef963"
 dependencies = [
  "formatkit-core",
 ]
@@ -160,6 +176,8 @@ dependencies = [
 [[package]]
 name = "formatkit-patch"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ed948b8c140809c00b53538e56c8f6aba43d6293cd612884014b60c1cd75dbe"
 dependencies = [
  "formatkit-core",
 ]
@@ -167,6 +185,8 @@ dependencies = [
 [[package]]
 name = "formatkit-pixel"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cb220542eac642cc76a2e85d64264e97c9de2c71c850b5da695457809e3eab9"
 dependencies = [
  "formatkit-core",
 ]
@@ -174,6 +194,8 @@ dependencies = [
 [[package]]
 name = "formatkit-runtime"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f9a0cf9e21c305cea263726a9b3fed5ad08d2a0b2bdefcd1d85adc360f60d52"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -182,6 +204,8 @@ dependencies = [
 [[package]]
 name = "formatkit-schema"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c9bf41d68d3b8a94bbfacc629430c679b6a88fdb52bf74c15eacda8bd29dba1"
 dependencies = [
  "formatkit-core",
  "formatkit-layout",
@@ -481,7 +505,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "swankit"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -504,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "swankit-cli"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "crc",
  "formatkit-audio",
@@ -529,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "swankit-ffi"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
@@ -542,7 +566,7 @@ dependencies = [
 
 [[package]]
 name = "swankit-py"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
@@ -554,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "swankit-wasm"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-core",
  "formatkit-image",
@@ -718,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "ws-assets"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-audio",
  "formatkit-core",
@@ -739,7 +763,7 @@ dependencies = [
 
 [[package]]
 name = "ws-compress"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-catalog",
  "formatkit-codec",
@@ -751,7 +775,7 @@ dependencies = [
 
 [[package]]
 name = "ws-discover"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
@@ -764,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "ws-gfx"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -776,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "ws-link"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
@@ -787,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "ws-patch"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -798,14 +822,14 @@ dependencies = [
 
 [[package]]
 name = "ws-platform"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "windows-sys",
 ]
 
 [[package]]
 name = "ws-rom"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -816,7 +840,7 @@ dependencies = [
 
 [[package]]
 name = "ws-save"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -825,7 +849,7 @@ dependencies = [
 
 [[package]]
 name = "ws-saves"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -842,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "ws-sound"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-audio",
  "formatkit-catalog",
@@ -856,7 +880,7 @@ dependencies = [
 
 [[package]]
 name = "ws-text"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -870,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "ws-wondergate"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
@@ -879,7 +903,7 @@ dependencies = [
 
 [[package]]
 name = "ws-wondergate-server"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",

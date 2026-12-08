@@ -868,13 +868,8 @@ fn new_pcm_s8_rle_77ee_and_rle_pcm_00_round_trip() {
         &ReplaceOptions::default(),
     )
     .unwrap();
-    let decoded_after = ws_assets::decode_asset(
-        &replaced.map,
-        &charmaps,
-        &replaced.rom,
-        "blob_rle77",
-    )
-    .unwrap();
+    let decoded_after =
+        ws_assets::decode_asset(&replaced.map, &charmaps, &replaced.rom, "blob_rle77").unwrap();
     assert_eq!(decoded_after.decoded, new_blob);
 }
 
@@ -891,9 +886,7 @@ fn round2_codecs_and_oversize_rle_round_trip_through_formatkit_v1() {
         .collect();
     let dpcm_enc = ws_compress::dpcm_6bit::encode(&dpcm_raw).unwrap();
     // Use a small clip inside the 64 KiB synthetic ROM and test oversize with a separate ROM below.
-    let dpcm_small_raw: Vec<u8> = (0..128)
-        .map(|i| (128i32 + ((i % 20) - 10)) as u8)
-        .collect();
+    let dpcm_small_raw: Vec<u8> = (0..128).map(|i| (128i32 + ((i % 20) - 10)) as u8).collect();
     let dpcm_small_enc = ws_compress::dpcm_6bit::encode(&dpcm_small_raw).unwrap();
     rom[0x200..0x200 + dpcm_small_enc.len()].copy_from_slice(&dpcm_small_enc);
 
@@ -1227,7 +1220,9 @@ fn round4_and_remaining_wired_codecs_round_trip_through_formatkit_v1() {
     rom[0x600..0x600 + bg1_enc.len()].copy_from_slice(&bg1_enc);
 
     // 6b. ws-lzss-bandai-g (2-plane with 2-byte prefix header)
-    let bg2_raw: Vec<u8> = (0..64u8).map(|i| if i % 2 == 0 { i & 7 } else { 0xc0 | (i & 3) }).collect();
+    let bg2_raw: Vec<u8> = (0..64u8)
+        .map(|i| if i % 2 == 0 { i & 7 } else { 0xc0 | (i & 3) })
+        .collect();
     let mut bg2_enc = vec![0xaa, 0x55];
     bg2_enc.extend_from_slice(&ws_compress::lzss_bandai_g::encode_2plane(&bg2_raw).unwrap());
     rom[0x700..0x700 + bg2_enc.len()].copy_from_slice(&bg2_enc);
@@ -1425,7 +1420,9 @@ fn round5_to_7_codecs_round_trip() {
     rom[0x500..0x500 + rle_lz4_enc.len()].copy_from_slice(&rle_lz4_enc);
 
     // 4. ws.codec.word-rle-00 (carrier-bounded and explicit decoded_length)
-    let wrle_words: [u16; 8] = [0x0123, 0x0000, 0x0000, 0x0000, 0x8042, 0x1234, 0x1234, 0x00ff];
+    let wrle_words: [u16; 8] = [
+        0x0123, 0x0000, 0x0000, 0x0000, 0x8042, 0x1234, 0x1234, 0x00ff,
+    ];
     let mut wrle_raw = Vec::new();
     for w in wrle_words {
         wrle_raw.extend_from_slice(&w.to_le_bytes());
@@ -1603,11 +1600,15 @@ fn round10_codecs_and_clamped_lzss_round_trip_through_formatkit_v1() {
     rom[0x500..0x500 + msb_enc.len()].copy_from_slice(&msb_enc);
 
     // 6. ws.codec.strided-rle (4 planes and 2 planes)
-    let srle4_raw: Vec<u8> = (0..64).map(|i| ((i / 4 + (i % 4) * 17) & 0xff) as u8).collect();
+    let srle4_raw: Vec<u8> = (0..64)
+        .map(|i| ((i / 4 + (i % 4) * 17) & 0xff) as u8)
+        .collect();
     let srle4_enc = ws_compress::strided_rle::encode(&srle4_raw, 4).unwrap();
     rom[0x700..0x700 + srle4_enc.len()].copy_from_slice(&srle4_enc);
 
-    let srle2_raw: Vec<u8> = (0..32).map(|i| if i % 2 == 0 { 0xaa } else { i as u8 }).collect();
+    let srle2_raw: Vec<u8> = (0..32)
+        .map(|i| if i % 2 == 0 { 0xaa } else { i as u8 })
+        .collect();
     let srle2_enc = ws_compress::strided_rle::encode(&srle2_raw, 2).unwrap();
     rom[0x800..0x800 + srle2_enc.len()].copy_from_slice(&srle2_enc);
 
@@ -1815,7 +1816,9 @@ fn round11_tail_codecs_round_trip_through_formatkit_v1() {
 
     // 3. ws.codec.rle-word-7b
     let mut rw7_raw = Vec::new();
-    for w in [0x0010u16, 0x0011, 0x0012, 0x0040, 0x0040, 0x0040, 0x0040, 0x8123] {
+    for w in [
+        0x0010u16, 0x0011, 0x0012, 0x0040, 0x0040, 0x0040, 0x0040, 0x8123,
+    ] {
         rw7_raw.extend_from_slice(&w.to_le_bytes());
     }
     let rw7_enc = ws_compress::rle_word_7b::encode(&rw7_raw).unwrap();
@@ -1922,66 +1925,427 @@ fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
     use ws_assets::{decode_asset, encode_payload};
 
     let huff_tree: Vec<u8> = vec![0, b'A', 1, 0, b'B', 1, 0, b'C', 0, b'D'];
-    let make_asset = |id: &str, codec: &str, format: serde_json::Value, codec_params: serde_json::Value| {
-        let mut obj = serde_json::json!({
-            "id": id,
-            "kind": "other",
-            "offset": 0,
-            "length": 1,
-            "codec": codec,
-            "format": format,
-            "codec_params": codec_params,
-        });
-        if codec == "ws-dpcm-4bit-sm" || codec == "ws-wave-4bit-packed" || codec == "ws-dpcm-6bit" || codec == "ws-dpcm-4bit-nibble" {
-            obj["kind"] = serde_json::json!("pcm");
-        }
-        obj
-    };
+    let make_asset =
+        |id: &str, codec: &str, format: serde_json::Value, codec_params: serde_json::Value| {
+            let mut obj = serde_json::json!({
+                "id": id,
+                "kind": "other",
+                "offset": 0,
+                "length": 1,
+                "codec": codec,
+                "format": format,
+                "codec_params": codec_params,
+            });
+            if codec == "ws-dpcm-4bit-sm"
+                || codec == "ws-wave-4bit-packed"
+                || codec == "ws-dpcm-6bit"
+                || codec == "ws-dpcm-4bit-nibble"
+            {
+                obj["kind"] = serde_json::json!("pcm");
+            }
+            obj
+        };
 
     // Lossless Round 2-11 codecs: encode_payload -> decode_asset must round-trip exact bytes.
     let lossless_cases: Vec<(serde_json::Value, Vec<u8>)> = vec![
-        (make_asset("cw", "ws-counted-word-lz", serde_json::json!({}), serde_json::json!({})), (0..64u8).map(|i| i / 3).collect()),
-        (make_asset("l115", "ws-lzss-11-5", serde_json::json!({}), serde_json::json!({})), b"ABABABAB_01234567_ABABABAB".to_vec()),
-        (make_asset("prle", "ws-planar-rle", serde_json::json!({ "bpp": 4, "width": 2, "height": 1 }), serde_json::json!({})), vec![0x3c; 64]),
-        (make_asset("ltbe", "ws-lzss-token-be", serde_json::json!({}), serde_json::json!({})), b"HELLO_HELLO_HELLO_WORLD".to_vec()),
-        (make_asset("nlz", "ws-nibble-lzss-ring8", serde_json::json!({}), serde_json::json!({})), b"AABBCCAABBCC1234".to_vec()),
-        (make_asset("blz", "ws-byte-lzss-ring8", serde_json::json!({}), serde_json::json!({})), b"XYZXYZXYZXYZ1234".to_vec()),
-        (make_asset("zr16", "ws-zero-rle16", serde_json::json!({}), serde_json::json!({})), vec![0, 0, 0, 0, 1, 2, 0, 0]),
-        (make_asset("lt7b", "ws-lz-tile-7b", serde_json::json!({}), serde_json::json!({})), vec![0x55; 64]),
-        (make_asset("lrp", "ws-lz-rle-pat", serde_json::json!({}), serde_json::json!({ "decoded_length": 24 })), b"AAAABBBBCCCCAAAABBBBCCCC".to_vec()),
-        (make_asset("lbg1", "ws-lzss-bandai-g", serde_json::json!({}), serde_json::json!({})), b"BAND_BAND_01234567_BAND".to_vec()),
-        (make_asset("lbg2", "ws-lzss-bandai-g", serde_json::json!({}), serde_json::json!({ "planes": 2 })), (0..64u8).collect()),
-        (make_asset("r16b", "ws-rle16-bit15", serde_json::json!({}), serde_json::json!({})), vec![1, 2, 1, 2, 1, 2, 3, 4]),
-        (make_asset("txp", "ws-tile-xor-pack", serde_json::json!({}), serde_json::json!({})), vec![0xaa; 64]),
-        (make_asset("l115d", "ws-lzss-11-5-direct", serde_json::json!({}), serde_json::json!({})), b"DIRECT_DIRECT_DIRECT".to_vec()),
-        (make_asset("huff", "ws-huffman-static", serde_json::json!({}), serde_json::json!({ "tree": huff_tree, "decoded_length": 12 })), b"ABACADABBAAB".to_vec()),
-        (make_asset("rlz4", "ws-rle-lz4-cmd", serde_json::json!({}), serde_json::json!({})), b"HEADER_0123_HEADER_0123".to_vec()),
-        (make_asset("wr00", "ws-word-rle-00", serde_json::json!({}), serde_json::json!({ "decoded_length": 12 })), vec![1, 2, 1, 2, 1, 2, 3, 4, 5, 6, 7, 8]),
-        (make_asset("tm2", "ws-tilemap-2bit", serde_json::json!({ "width": 4, "height": 2 }), serde_json::json!({})), vec![0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x03, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00]),
-        (make_asset("l124", "ws-lzss-12-4-msb", serde_json::json!({}), serde_json::json!({})), b"MSB_MSB_MSB_01234567".to_vec()),
-        (make_asset("srle", "ws-strided-rle", serde_json::json!({}), serde_json::json!({ "planes": 4 })), (0..64u8).map(|i| i & 3).collect()),
-        (make_asset("d16", "ws-dict16-rle", serde_json::json!({}), serde_json::json!({})), b"DICT_DICT_000011112222".to_vec()),
-        (make_asset("lz44", "ws-lz44", serde_json::json!({}), serde_json::json!({ "decoded_length": 16 })), b"01230123ABCDABCD".to_vec()),
-        (make_asset("rle2", "ws-rle2-double-byte", serde_json::json!({}), serde_json::json!({ "planes": 2 })), vec![1, 2, 1, 2, 1, 2, 3, 4]),
-        (make_asset("rw7", "ws-rle-word-7b", serde_json::json!({}), serde_json::json!({})), vec![0x10, 0x20, 0x10, 0x20, 0x30, 0x40]),
-        (make_asset("wrf", "ws-word-rle-flag", serde_json::json!({}), serde_json::json!({})), vec![0x01, 0x02, 0x02, 0x02, 0x03, 0x02, 0x99]),
-        (make_asset("neg12", "ws-lzss-u8-neg12-zero", serde_json::json!({}), serde_json::json!({})), b"ABCDABCDABCD0123456789ABCDABCD".to_vec()),
-        (make_asset("var8", "ws-lz77-var8-msb", serde_json::json!({}), serde_json::json!({})), b"0123456701234567ABCDEFGHABCDEFGH".to_vec()),
-        (make_asset("bit8", "ws-lz-bit8-msb", serde_json::json!({}), serde_json::json!({})), b"BIT8_BIT8_BIT8_0123456789".to_vec()),
-        (make_asset("cmd16", "ws-lz16-cmd-neg16", serde_json::json!({}), serde_json::json!({})), b"CMD16_CMD16_CMD16_0123456789".to_vec()),
-        (make_asset("ring16", "ws-lzss-ring16", serde_json::json!({}), serde_json::json!({ "decoded_length": 24 })), b"\x00\x00\x00\x00ABCDABCD01230123ABCD".to_vec()),
-        (make_asset("cmd8d12", "ws-lz-cmd8-d12-zero", serde_json::json!({}), serde_json::json!({})), b"CMD8D12_CMD8D12_00000000000012345678".to_vec()),
-        (make_asset("nibeg1", "ws-nibble-eg1-rle", serde_json::json!({}), serde_json::json!({})), vec![0x00, 0x00, 0x11, 0x12, 0x22, 0x23, 0xff, 0xff, 0xaa, 0x55]),
-        (make_asset("t2x2", "ws-tile-2x2-bits", serde_json::json!({}), serde_json::json!({})), vec![0x00, 0x77, 0x35, 0x12, 0x00, 0x77, 0x53, 0x34, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]),
-        (make_asset("mp24", "ws-map-pair24-rle", serde_json::json!({}), serde_json::json!({})), (0u16..256).flat_map(|i| ((i * 3) & 0x03ff).to_le_bytes()).collect()),
-        (make_asset("mw16", "ws-map-word16-rle", serde_json::json!({}), serde_json::json!({})), (0u16..256).flat_map(|i| ((i / 4) & 0x03ff).to_le_bytes()).collect()),
-        (make_asset("tmwrle", "ws-tilemap-word-rle", serde_json::json!({}), serde_json::json!({})), vec![0x63, 0xc0, 0x05, 0x00, 0x05, 0x00, 0x05, 0x00, 0x0a, 0x00, 0x0b, 0x00, 0x0c, 0x00, 0x0d, 0x00, 0x34, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00]),
-        (make_asset("u16lri", "ws-unary16-lz-rle-inc", serde_json::json!({}), serde_json::json!({})), vec![0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0x10, 0x11, 0x12, 0x13, 0x42]),
-        (make_asset("nibwrle", "ws-nibble-word-rle", serde_json::json!({}), serde_json::json!({})), vec![0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x34, 0x12, 0x34, 0x12, 0x34, 0x12, 0x05, 0x00, 0xaa, 0xaa, 0xbc, 0x0a, 0xc0, 0xab, 0xef, 0x9d]),
-        (make_asset("maprowrle", "ws-map-row-rle", serde_json::json!({}), serde_json::json!({})), vec![4, 0, 3, 0, 1, 1, 1, 1, 2, 3, 4, 5, 1, 1, 1, 1]),
-        (make_asset("rlebit7ff", "ws-rle-bit7-ff", serde_json::json!({}), serde_json::json!({})), vec![0x00, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33, 0xff, 0xff, 0xff]),
-        (make_asset("lzsstokmsb11", "ws-lzss-token-be-msb11", serde_json::json!({}), serde_json::json!({})), b"ABCDABCDABCD0123456789ABCDABCD".to_vec()),
-        (make_asset("planarrle16", "ws-planar-rle-len16", serde_json::json!({}), serde_json::json!({})), (0..32u8).map(|i| i.wrapping_mul(7)).collect()),
+        (
+            make_asset(
+                "cw",
+                "ws-counted-word-lz",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            (0..64u8).map(|i| i / 3).collect(),
+        ),
+        (
+            make_asset(
+                "l115",
+                "ws-lzss-11-5",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"ABABABAB_01234567_ABABABAB".to_vec(),
+        ),
+        (
+            make_asset(
+                "prle",
+                "ws-planar-rle",
+                serde_json::json!({ "bpp": 4, "width": 2, "height": 1 }),
+                serde_json::json!({}),
+            ),
+            vec![0x3c; 64],
+        ),
+        (
+            make_asset(
+                "ltbe",
+                "ws-lzss-token-be",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"HELLO_HELLO_HELLO_WORLD".to_vec(),
+        ),
+        (
+            make_asset(
+                "nlz",
+                "ws-nibble-lzss-ring8",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"AABBCCAABBCC1234".to_vec(),
+        ),
+        (
+            make_asset(
+                "blz",
+                "ws-byte-lzss-ring8",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"XYZXYZXYZXYZ1234".to_vec(),
+        ),
+        (
+            make_asset(
+                "zr16",
+                "ws-zero-rle16",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![0, 0, 0, 0, 1, 2, 0, 0],
+        ),
+        (
+            make_asset(
+                "lt7b",
+                "ws-lz-tile-7b",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![0x55; 64],
+        ),
+        (
+            make_asset(
+                "lrp",
+                "ws-lz-rle-pat",
+                serde_json::json!({}),
+                serde_json::json!({ "decoded_length": 24 }),
+            ),
+            b"AAAABBBBCCCCAAAABBBBCCCC".to_vec(),
+        ),
+        (
+            make_asset(
+                "lbg1",
+                "ws-lzss-bandai-g",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"BAND_BAND_01234567_BAND".to_vec(),
+        ),
+        (
+            make_asset(
+                "lbg2",
+                "ws-lzss-bandai-g",
+                serde_json::json!({}),
+                serde_json::json!({ "planes": 2 }),
+            ),
+            (0..64u8).collect(),
+        ),
+        (
+            make_asset(
+                "r16b",
+                "ws-rle16-bit15",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![1, 2, 1, 2, 1, 2, 3, 4],
+        ),
+        (
+            make_asset(
+                "txp",
+                "ws-tile-xor-pack",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![0xaa; 64],
+        ),
+        (
+            make_asset(
+                "l115d",
+                "ws-lzss-11-5-direct",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"DIRECT_DIRECT_DIRECT".to_vec(),
+        ),
+        (
+            make_asset(
+                "huff",
+                "ws-huffman-static",
+                serde_json::json!({}),
+                serde_json::json!({ "tree": huff_tree, "decoded_length": 12 }),
+            ),
+            b"ABACADABBAAB".to_vec(),
+        ),
+        (
+            make_asset(
+                "rlz4",
+                "ws-rle-lz4-cmd",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"HEADER_0123_HEADER_0123".to_vec(),
+        ),
+        (
+            make_asset(
+                "wr00",
+                "ws-word-rle-00",
+                serde_json::json!({}),
+                serde_json::json!({ "decoded_length": 12 }),
+            ),
+            vec![1, 2, 1, 2, 1, 2, 3, 4, 5, 6, 7, 8],
+        ),
+        (
+            make_asset(
+                "tm2",
+                "ws-tilemap-2bit",
+                serde_json::json!({ "width": 4, "height": 2 }),
+                serde_json::json!({}),
+            ),
+            vec![
+                0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x03, 0x00, 0x02, 0x00, 0x01, 0x00,
+                0x00, 0x00,
+            ],
+        ),
+        (
+            make_asset(
+                "l124",
+                "ws-lzss-12-4-msb",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"MSB_MSB_MSB_01234567".to_vec(),
+        ),
+        (
+            make_asset(
+                "srle",
+                "ws-strided-rle",
+                serde_json::json!({}),
+                serde_json::json!({ "planes": 4 }),
+            ),
+            (0..64u8).map(|i| i & 3).collect(),
+        ),
+        (
+            make_asset(
+                "d16",
+                "ws-dict16-rle",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"DICT_DICT_000011112222".to_vec(),
+        ),
+        (
+            make_asset(
+                "lz44",
+                "ws-lz44",
+                serde_json::json!({}),
+                serde_json::json!({ "decoded_length": 16 }),
+            ),
+            b"01230123ABCDABCD".to_vec(),
+        ),
+        (
+            make_asset(
+                "rle2",
+                "ws-rle2-double-byte",
+                serde_json::json!({}),
+                serde_json::json!({ "planes": 2 }),
+            ),
+            vec![1, 2, 1, 2, 1, 2, 3, 4],
+        ),
+        (
+            make_asset(
+                "rw7",
+                "ws-rle-word-7b",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![0x10, 0x20, 0x10, 0x20, 0x30, 0x40],
+        ),
+        (
+            make_asset(
+                "wrf",
+                "ws-word-rle-flag",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![0x01, 0x02, 0x02, 0x02, 0x03, 0x02, 0x99],
+        ),
+        (
+            make_asset(
+                "neg12",
+                "ws-lzss-u8-neg12-zero",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"ABCDABCDABCD0123456789ABCDABCD".to_vec(),
+        ),
+        (
+            make_asset(
+                "var8",
+                "ws-lz77-var8-msb",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"0123456701234567ABCDEFGHABCDEFGH".to_vec(),
+        ),
+        (
+            make_asset(
+                "bit8",
+                "ws-lz-bit8-msb",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"BIT8_BIT8_BIT8_0123456789".to_vec(),
+        ),
+        (
+            make_asset(
+                "cmd16",
+                "ws-lz16-cmd-neg16",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"CMD16_CMD16_CMD16_0123456789".to_vec(),
+        ),
+        (
+            make_asset(
+                "ring16",
+                "ws-lzss-ring16",
+                serde_json::json!({}),
+                serde_json::json!({ "decoded_length": 24 }),
+            ),
+            b"\x00\x00\x00\x00ABCDABCD01230123ABCD".to_vec(),
+        ),
+        (
+            make_asset(
+                "cmd8d12",
+                "ws-lz-cmd8-d12-zero",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"CMD8D12_CMD8D12_00000000000012345678".to_vec(),
+        ),
+        (
+            make_asset(
+                "nibeg1",
+                "ws-nibble-eg1-rle",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![0x00, 0x00, 0x11, 0x12, 0x22, 0x23, 0xff, 0xff, 0xaa, 0x55],
+        ),
+        (
+            make_asset(
+                "t2x2",
+                "ws-tile-2x2-bits",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![
+                0x00, 0x77, 0x35, 0x12, 0x00, 0x77, 0x53, 0x34, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+                0x77, 0x88,
+            ],
+        ),
+        (
+            make_asset(
+                "mp24",
+                "ws-map-pair24-rle",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            (0u16..256)
+                .flat_map(|i| ((i * 3) & 0x03ff).to_le_bytes())
+                .collect(),
+        ),
+        (
+            make_asset(
+                "mw16",
+                "ws-map-word16-rle",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            (0u16..256)
+                .flat_map(|i| ((i / 4) & 0x03ff).to_le_bytes())
+                .collect(),
+        ),
+        (
+            make_asset(
+                "tmwrle",
+                "ws-tilemap-word-rle",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![
+                0x63, 0xc0, 0x05, 0x00, 0x05, 0x00, 0x05, 0x00, 0x0a, 0x00, 0x0b, 0x00, 0x0c, 0x00,
+                0x0d, 0x00, 0x34, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+                0x02, 0x00, 0x03, 0x00, 0x04, 0x00,
+            ],
+        ),
+        (
+            make_asset(
+                "u16lri",
+                "ws-unary16-lz-rle-inc",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![
+                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0x10, 0x11, 0x12,
+                0x13, 0x42,
+            ],
+        ),
+        (
+            make_asset(
+                "nibwrle",
+                "ws-nibble-word-rle",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![
+                0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x34, 0x12, 0x34, 0x12, 0x34, 0x12,
+                0x05, 0x00, 0xaa, 0xaa, 0xbc, 0x0a, 0xc0, 0xab, 0xef, 0x9d,
+            ],
+        ),
+        (
+            make_asset(
+                "maprowrle",
+                "ws-map-row-rle",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![4, 0, 3, 0, 1, 1, 1, 1, 2, 3, 4, 5, 1, 1, 1, 1],
+        ),
+        (
+            make_asset(
+                "rlebit7ff",
+                "ws-rle-bit7-ff",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            vec![0x00, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33, 0xff, 0xff, 0xff],
+        ),
+        (
+            make_asset(
+                "lzsstokmsb11",
+                "ws-lzss-token-be-msb11",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            b"ABCDABCDABCD0123456789ABCDABCD".to_vec(),
+        ),
+        (
+            make_asset(
+                "planarrle16",
+                "ws-planar-rle-len16",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            ),
+            (0..32u8).map(|i| i.wrapping_mul(7)).collect(),
+        ),
         (
             make_asset(
                 "huff256",
@@ -2003,7 +2367,9 @@ fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
                     "decoded_length": 20
                 }),
             ),
-            vec![1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+            vec![
+                1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+            ],
         ),
         (
             make_asset(
@@ -2041,15 +2407,28 @@ fn round2_to_round11_encode_payload_round_trip_and_param_validation() {
         let map2 = ws_assets::AssetMap::from_json(doc2.to_string().as_bytes()).unwrap();
         let stored = decode_asset(&map2, &Charmaps::default(), &rom, &asset.id)
             .unwrap_or_else(|e| panic!("decode {}: {e}", asset.id));
-        assert_eq!(stored.decoded, payload, "round-trip mismatch for {}", asset.id);
+        assert_eq!(
+            stored.decoded, payload,
+            "round-trip mismatch for {}",
+            asset.id
+        );
     }
 
     // Validate decoded_length mismatch rejection for HuffmanStatic, WordRle00, and Lz44.
     for (codec, params) in [
-        ("ws-huffman-static", serde_json::json!({ "tree": huff_tree, "decoded_length": 10 })),
-        ("ws-word-rle-00", serde_json::json!({ "decoded_length": 10 })),
+        (
+            "ws-huffman-static",
+            serde_json::json!({ "tree": huff_tree, "decoded_length": 10 }),
+        ),
+        (
+            "ws-word-rle-00",
+            serde_json::json!({ "decoded_length": 10 }),
+        ),
         ("ws-lz44", serde_json::json!({ "decoded_length": 10 })),
-        ("ws-lzss-ring16", serde_json::json!({ "decoded_length": 10 })),
+        (
+            "ws-lzss-ring16",
+            serde_json::json!({ "decoded_length": 10 }),
+        ),
     ] {
         let rom = vec![0u8; 64];
         let doc = serde_json::json!({
@@ -2256,7 +2635,10 @@ fn formatkit_v1_script_sjis_verify_extract_replace_and_reject_garbage() {
     let bad_map = bad_loaded.to_asset_map().unwrap();
     let bad_cm = Charmaps::load(&bad_map, |_| unreachable!()).unwrap();
     let bad_report = bad_loaded.verify(&bad_cm, &rom).unwrap();
-    assert!(!bad_report.ok(), "garbage binary must fail ws.text.script-sjis verify");
+    assert!(
+        !bad_report.ok(),
+        "garbage binary must fail ws.text.script-sjis verify"
+    );
 }
 
 #[test]
@@ -2399,7 +2781,10 @@ fn formatkit_v1_rgb444_4color_palette_verify_extract_tiles_and_replace() {
     let bad_map = bad_loaded.to_asset_map().unwrap();
     let bad_cm = Charmaps::load(&bad_map, |_| unreachable!()).unwrap();
     let bad_report = bad_loaded.verify(&bad_cm, &rom).unwrap();
-    assert!(!bad_report.ok(), "12-byte rgb444-4color palette must fail verify");
+    assert!(
+        !bad_report.ok(),
+        "12-byte rgb444-4color palette must fail verify"
+    );
 }
 
 #[test]
@@ -2529,7 +2914,11 @@ fn verify_enforces_p0_palette_and_free_space_gates() {
         ]),
         serde_json::json!([{ "offset": 0x1000, "size": 0x100 }]),
     );
-    assert!(ok_report.ok(), "valid baseline failed: {:?}", ok_report.errors);
+    assert!(
+        ok_report.ok(),
+        "valid baseline failed: {:?}",
+        ok_report.errors
+    );
 
     // P0-A1: dangling relations.palette pointing to inline_palettes only (not in entries).
     let p0a_inline = run_verify(
@@ -2728,7 +3117,8 @@ fn verify_enforces_p0_palette_and_free_space_gates() {
         p0e_bpp
             .errors
             .iter()
-            .any(|e| e.id == "tiles.4bpp_mono" && e.message.contains("4bpp tileset cannot reference")),
+            .any(|e| e.id == "tiles.4bpp_mono"
+                && e.message.contains("4bpp tileset cannot reference")),
         "expected P0-E 4bpp+mono-lut error, got: {:?}",
         p0e_bpp.errors
     );
@@ -2783,11 +3173,9 @@ fn formatkit_v1_dict_codecs_decode_from_rom_dict_offset_and_length() {
         &rom[dict_off + 32..dict_off + 64],
     ]
     .concat();
-    let tile_enc = ws_compress::tiledict_rle::encode_with_dict(
-        &tile_raw,
-        &rom[dict_off..dict_off + dict_len],
-    )
-    .unwrap();
+    let tile_enc =
+        ws_compress::tiledict_rle::encode_with_dict(&tile_raw, &rom[dict_off..dict_off + dict_len])
+            .unwrap();
     rom[0x200..0x200 + tile_enc.len()].copy_from_slice(&tile_enc);
 
     let doc = serde_json::json!({
@@ -3055,7 +3443,11 @@ fn formatkit_v1_header_bytes_across_tiles_tilemap_palettes_verify_and_replace() 
     assert_eq!(&outcome.rom[t4_off..t4_off + 2], &[0xDE, 0xAD]);
     assert_eq!(&outcome.rom[t4_off + 2..t4_off + 66], &new_tiles[..]);
     let post_report = ws_assets::verify(&outcome.map, &cm, &outcome.rom).unwrap();
-    assert!(post_report.ok(), "post-replace errors: {:?}", post_report.errors);
+    assert!(
+        post_report.ok(),
+        "post-replace errors: {:?}",
+        post_report.errors
+    );
 
     // Replace round-trip on pal_rgb444_hdr2 preserves header_bytes [0xFF, 0xFF] verbatim.
     let mut new_pal = vec![0u8; 64];
@@ -3224,11 +3616,16 @@ fn formatkit_v1_typed_headers_u16_tile_count_word_count_byte_length_and_u8_wh() 
     )
     .unwrap();
     let post_report = ws_assets::verify(&outcome.map, &cm, &outcome.rom).unwrap();
-    assert!(post_report.ok(), "post-replace errors: {:?}", post_report.errors);
+    assert!(
+        post_report.ok(),
+        "post-replace errors: {:?}",
+        post_report.errors
+    );
 
     let updated = outcome.map.asset("tiles_counted").unwrap();
     let raw_dec = ws_compress::lz_rle_7f::decode(
-        &outcome.rom[updated.offset.0 as usize..updated.offset.0 as usize + updated.length.unwrap().0 as usize],
+        &outcome.rom[updated.offset.0 as usize
+            ..updated.offset.0 as usize + updated.length.unwrap().0 as usize],
         1024,
     )
     .unwrap();
@@ -3355,20 +3752,36 @@ fn formatkit_v1_codec_header_and_trailer_bytes_mapping_and_replace() {
     )
     .unwrap();
     let post_report = ws_assets::verify(&outcome.map, &cm, &outcome.rom).unwrap();
-    assert!(post_report.ok(), "post-replace errors: {:?}", post_report.errors);
+    assert!(
+        post_report.ok(),
+        "post-replace errors: {:?}",
+        post_report.errors
+    );
 
     let updated = outcome.map.asset("tiles_dual_framed").unwrap();
     let off = updated.offset.0 as usize;
     let len = updated.length.unwrap().0 as usize;
     let slice = &outcome.rom[off..off + len];
-    assert_eq!(&slice[..4], &outer_hdr, "outer codec_header_bytes preserved");
+    assert_eq!(
+        &slice[..4],
+        &outer_hdr,
+        "outer codec_header_bytes preserved"
+    );
     assert_eq!(
         &slice[len - 2..],
         &outer_trl,
         "outer codec_trailer_bytes preserved"
     );
     let inner_dec = ws_compress::lz_rle_7f::decode(&slice[4..len - 2], 1024).unwrap();
-    assert_eq!(&inner_dec.bytes[..2], &[0x99, 0x88], "inner format.header_bytes preserved");
+    assert_eq!(
+        &inner_dec.bytes[..2],
+        &[0x99, 0x88],
+        "inner format.header_bytes preserved"
+    );
     assert_eq!(&inner_dec.bytes[2..34], &new_tiles[..]);
-    assert_eq!(&inner_dec.bytes[34..36], &[0x34, 0x12], "inner format.trailer_bytes preserved");
+    assert_eq!(
+        &inner_dec.bytes[34..36],
+        &[0x34, 0x12],
+        "inner format.trailer_bytes preserved"
+    );
 }

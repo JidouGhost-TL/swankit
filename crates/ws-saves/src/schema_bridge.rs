@@ -506,7 +506,9 @@ fn param_u64(params: Option<&SchemaValue>, key: &str) -> std::result::Result<Opt
             .map(Some)
             .map_err(|_| format!("invalid integer parameter `{key}`: {s}"));
     }
-    Err(format!("checksum parameter `{key}` must be an unsigned integer"))
+    Err(format!(
+        "checksum parameter `{key}` must be an unsigned integer"
+    ))
 }
 
 fn param_str<'a>(params: Option<&'a SchemaValue>, key: &str) -> Option<&'a str> {
@@ -646,22 +648,15 @@ impl SchemaHooks for WsSaveHooks<'_> {
             "ws_rolling_pair" | "rolling_pair" => {
                 Ok(u64::from(ws_save::checksum::rolling_pair(data)))
             }
-            "ws_rotate_sum_right" | "rotate_sum_right" => {
-                ws_save::checksum::rotate_sum_right(data)
-                    .map(u64::from)
-                    .map_err(|e| SchemaError::HookFailed {
-                        kind: "checksum",
-                        name: name.to_owned(),
-                        detail: e.to_string(),
-                    })
-            }
-            "ws_fold"
-            | "fold"
-            | "ws_weighted_offset"
-            | "weighted_offset"
-            | "ws_rotate_then_sum"
-            | "rotate_then_sum"
-            | "ws_sum_then_rotate"
+            "ws_rotate_sum_right" | "rotate_sum_right" => ws_save::checksum::rotate_sum_right(data)
+                .map(u64::from)
+                .map_err(|e| SchemaError::HookFailed {
+                    kind: "checksum",
+                    name: name.to_owned(),
+                    detail: e.to_string(),
+                }),
+            "ws_fold" | "fold" | "ws_weighted_offset" | "weighted_offset"
+            | "ws_rotate_then_sum" | "rotate_then_sum" | "ws_sum_then_rotate"
             | "sum_then_rotate" => {
                 compute_ws_fold_hook(name, params, data).map_err(|detail| SchemaError::HookFailed {
                     kind: "checksum",
@@ -1530,12 +1525,9 @@ fn ast_find_len_compare(val: &Json, var_name: &str) -> Option<usize> {
                     }
                 }
             }
-            map.values()
-                .find_map(|v| ast_find_len_compare(v, var_name))
+            map.values().find_map(|v| ast_find_len_compare(v, var_name))
         }
-        Json::Array(items) => items
-            .iter()
-            .find_map(|v| ast_find_len_compare(v, var_name)),
+        Json::Array(items) => items.iter().find_map(|v| ast_find_len_compare(v, var_name)),
         _ => None,
     }
 }
@@ -1645,9 +1637,7 @@ fn detect_tier5_slotted_layout(format: &Format) -> Option<SlottedRecordLayout> {
     })?;
     let fn_body = decode_fn["body"].as_array()?;
     let for_node = fn_body.iter().find(|n| n["t"].as_str() == Some("For"))?;
-    let slot_count = for_node["iter"]["args"]
-        .as_array()?
-        .first()?["value"]
+    let slot_count = for_node["iter"]["args"].as_array()?.first()?["value"]
         .as_u64()
         .and_then(|v| usize::try_from(v).ok())?;
     let loop_body = for_node["body"].as_array()?;
@@ -1747,10 +1737,7 @@ fn detect_tier7_sum16_checksum(format: &Format) -> Option<ChecksumSpec> {
         {
             if let Some(elts) = stmt["value"]["elts"].as_array() {
                 for elt in elts {
-                    if let Some(off) = elt["value"]
-                        .as_u64()
-                        .and_then(|v| usize::try_from(v).ok())
-                    {
+                    if let Some(off) = elt["value"].as_u64().and_then(|v| usize::try_from(v).ok()) {
                         char_ranges.push(ByteRange::new(off, off + 10));
                     }
                 }
@@ -1835,8 +1822,12 @@ fn parse_declarative_schema_rules(format: &Format) -> Result<Option<DeclarativeS
     if raw.is_null() {
         return Ok(None);
     }
-    let parsed: DeclarativeSchemaRules = serde_json::from_value(raw.clone())
-        .map_err(|e| bad(format!("invalid declarative schema_rules for {}: {e}", format.id)))?;
+    let parsed: DeclarativeSchemaRules = serde_json::from_value(raw.clone()).map_err(|e| {
+        bad(format!(
+            "invalid declarative schema_rules for {}: {e}",
+            format.id
+        ))
+    })?;
     Ok(Some(parsed))
 }
 
@@ -1847,9 +1838,9 @@ fn guard_fits_len(guard: &GuardSpec, len: usize) -> bool {
         }
         GuardSpec::ExactSize { bytes } => *bytes == len,
         GuardSpec::MinSize { bytes } => *bytes <= len,
-        GuardSpec::Version { offset, width, .. } => {
-            offset.checked_add(width.byte_len()).is_some_and(|e| e <= len)
-        }
+        GuardSpec::Version { offset, width, .. } => offset
+            .checked_add(width.byte_len())
+            .is_some_and(|e| e <= len),
         _ => true,
     }
 }
@@ -2553,12 +2544,12 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
     }
 
     if validator_hook.is_none() {
-        let rejects_zero = outer_guards.iter().any(|g| {
-            matches!(g, GuardSpec::Magic { bytes, .. } if bytes.iter().any(|&b| b != 0))
-        });
-        let rejects_ff = outer_guards.iter().any(|g| {
-            matches!(g, GuardSpec::Magic { bytes, .. } if bytes.iter().any(|&b| b != 0xFF))
-        });
+        let rejects_zero = outer_guards
+            .iter()
+            .any(|g| matches!(g, GuardSpec::Magic { bytes, .. } if bytes.iter().any(|&b| b != 0)));
+        let rejects_ff = outer_guards.iter().any(
+            |g| matches!(g, GuardSpec::Magic { bytes, .. } if bytes.iter().any(|&b| b != 0xFF)),
+        );
         if !(rejects_zero && rejects_ff) {
             validator_hook = Some("ws_non_blank".to_owned());
         }
@@ -2600,12 +2591,7 @@ pub fn def_to_schema_doc_for_len(format: &Format, image_len: usize) -> Result<Sc
 
 /// Read a single fixed-stride record slice at `start + index * width` using
 /// `formatkit_layout::RuntimeFixedRecords`, replacing the legacy static width dispatcher.
-pub fn read_record_slice(
-    bytes: &[u8],
-    start: usize,
-    width: usize,
-    index: usize,
-) -> Result<&[u8]> {
+pub fn read_record_slice(bytes: &[u8], start: usize, width: usize, index: usize) -> Result<&[u8]> {
     if width == 0 {
         return Err(CoreError::Malformed("record width must be nonzero".into()));
     }
@@ -2616,8 +2602,8 @@ pub fn read_record_slice(
         .checked_mul(width)
         .ok_or_else(|| CoreError::Malformed("record offset overflow".into()))?;
     let region = bytes_at(bytes, start, span)?;
-    let table = RuntimeFixedRecords::new(region, width)
-        .map_err(|e| CoreError::Malformed(e.to_string()))?;
+    let table =
+        RuntimeFixedRecords::new(region, width).map_err(|e| CoreError::Malformed(e.to_string()))?;
     table
         .get(index)
         .ok_or_else(|| CoreError::Malformed("record index out of bounds".into()))
@@ -2943,8 +2929,7 @@ pub fn repair_via_schema_strict(
         return Err(bad("refusing to repair blank save image"));
     }
     let hooks = WsSaveHooks::with_context(context);
-    let patched =
-        formatkit_schema::patch(&schema, bytes, &[], &hooks).map_err(CoreError::from)?;
+    let patched = formatkit_schema::patch(&schema, bytes, &[], &hooks).map_err(CoreError::from)?;
     if patched.len() != bytes.len() {
         return Err(bad("repair changes image size"));
     }

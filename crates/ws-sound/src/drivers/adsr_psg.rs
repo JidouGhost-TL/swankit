@@ -120,9 +120,7 @@ pub fn discover_adsr_psg(rom: &[u8]) -> Result<AdsrPsgDiscovery> {
 
         // Expect `mov si, data_seg; mov es, si; mov di, pitch_off` at sig_pos + 0x25
         let p = sig_pos + 0x25;
-        if rom.get(p) != Some(&0xbe)
-            || rom.get(p + 3..p + 6) != Some(&[0x8e, 0xc6, 0xbf])
-        {
+        if rom.get(p) != Some(&0xbe) || rom.get(p + 3..p + 6) != Some(&[0x8e, 0xc6, 0xbf]) {
             continue;
         }
         let Some(data_segment) = read_u16_le(rom, p + 1) else {
@@ -560,8 +558,7 @@ pub fn render_adsr_psg_track_wav(
             } else {
                 if ch.loaded_wave != ch.wave_idx {
                     ch.loaded_wave = ch.wave_idx;
-                    let wptr_off =
-                        usize::from(disc.wave_table_off) + usize::from(ch.wave_idx) * 2;
+                    let wptr_off = usize::from(disc.wave_table_off) + usize::from(ch.wave_idx) * 2;
                     if let Some(wptr) = read_u16_le(data, wptr_off) {
                         let wp = usize::from(wptr);
                         if let Some(slice) = data.get(wp..wp + 16) {

@@ -48,10 +48,7 @@ pub fn params_for_asset(asset: &Asset) -> ScriptSjisParams<'_> {
     ScriptSjisParams {
         line_break: asset.format.line_break.as_deref(),
         terminators: asset.format.terminators.as_deref(),
-        min_run: asset
-            .format
-            .min_run
-            .map_or(DEFAULT_MIN_RUN, |n| n as usize),
+        min_run: asset.format.min_run.map_or(DEFAULT_MIN_RUN, |n| n as usize),
     }
 }
 
@@ -167,7 +164,12 @@ struct RunStats {
     valid_ascii_alpha_chars: usize,
 }
 
-fn flush_run(run_bytes: &mut usize, run_chars: &mut Vec<char>, min_run: usize, stats: &mut RunStats) {
+fn flush_run(
+    run_bytes: &mut usize,
+    run_chars: &mut Vec<char>,
+    min_run: usize,
+    stats: &mut RunStats,
+) {
     let is_ascii_only = !run_chars.is_empty() && run_chars.iter().all(|c| c.is_ascii());
     let effective_min = if is_ascii_only {
         min_run.min(3)
@@ -212,12 +214,7 @@ fn is_genuine_dialogue_run(chars: &[char]) -> bool {
         return false;
     }
     // Reject alternating 2-character fill patterns (e.g., "ABABABAB...").
-    if chars.len() >= 8
-        && chars
-            .iter()
-            .enumerate()
-            .all(|(i, &c)| c == chars[i % 2])
-    {
+    if chars.len() >= 8 && chars.iter().enumerate().all(|(i, &c)| c == chars[i % 2]) {
         return false;
     }
     if chars.len() >= 6 {
@@ -256,8 +253,22 @@ fn is_genuine_dialogue_run(chars: &[char]) -> bool {
                     && c != ' '
                     && !matches!(
                         c,
-                        '.' | ',' | '!' | '?' | '\'' | '"' | '-' | ':' | ';' | '(' | ')' | '/'
-                            | '#' | '&' | '+' | '%' | '$'
+                        '.' | ','
+                            | '!'
+                            | '?'
+                            | '\''
+                            | '"'
+                            | '-'
+                            | ':'
+                            | ';'
+                            | '('
+                            | ')'
+                            | '/'
+                            | '#'
+                            | '&'
+                            | '+'
+                            | '%'
+                            | '$'
                     )
             })
             .count();
@@ -265,9 +276,9 @@ fn is_genuine_dialogue_run(chars: &[char]) -> bool {
             && ascii_alpha.saturating_mul(100) >= chars.len().saturating_mul(50)
             && weird_symbols.saturating_mul(100) <= chars.len().saturating_mul(15)
             && (ascii_alpha < 3
-                || chars.iter().any(|&c| {
-                    matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u' | 'y')
-                }))
+                || chars
+                    .iter()
+                    .any(|&c| matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u' | 'y')))
         {
             return true;
         }
@@ -514,7 +525,10 @@ mod tests {
             min_run: 4,
         };
         let decoded = decode_script_sjis(&raw, &params).expect("decode");
-        assert_eq!(decoded.text, "<0x01><0x05>こんにちは\n世界！<0x1A><0x1A><0xFE><0x02>");
+        assert_eq!(
+            decoded.text,
+            "<0x01><0x05>こんにちは\n世界！<0x1A><0x1A><0xFE><0x02>"
+        );
         assert_eq!(decoded.consumed, raw.len());
         assert!(decoded.terminated);
 
@@ -662,9 +676,9 @@ mod tests {
         use crate::extract::{extract, ExtractedFile};
         use crate::map::{Asset, AssetMap, Format, Num, RomIdentity};
         use crate::replace::{fix_checksum, replace, ReplaceInput, Replacement};
+        use crate::sha256_hex;
         use crate::text::Charmaps;
         use crate::verify::verify;
-        use crate::sha256_hex;
 
         // Build a minimal valid 64 KiB synthetic ROM with a Japanese script-sjis block.
         let mut rom = vec![0xFFu8; 64 * 1024];
@@ -768,7 +782,8 @@ mod tests {
         assert_eq!(extracted_str.trim_end_matches('\n'), en_text);
 
         // 4) Second replace (growing back within reserved_capacity) succeeds cleanly.
-        let en_text_2 = "<0x01><0x05>Hello, brave adventurer!\nWelcome back to the starting town!<0x00>";
+        let en_text_2 =
+            "<0x01><0x05>Hello, brave adventurer!\nWelcome back to the starting town!<0x00>";
         let out2 = replace(
             &out1.map,
             &charmaps,

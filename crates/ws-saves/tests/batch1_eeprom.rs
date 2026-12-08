@@ -47,9 +47,16 @@ fn mingle_magnet_internal_eeprom_decode_and_edit() {
     assert_eq!(decoded["fields"]["high_score"], 50);
     assert_eq!(decoded["fields"]["progress_flags"], 8);
 
-    let hs_idx = f.fields.iter().position(|fld| fld.name == "high_score").unwrap();
+    let hs_idx = f
+        .fields
+        .iter()
+        .position(|fld| fld.name == "high_score")
+        .unwrap();
     f.set_field(&mut img, hs_idx, &json!(1234)).unwrap();
-    assert_eq!(f.decode(&img, "save.ieep").unwrap()["fields"]["high_score"], 1234);
+    assert_eq!(
+        f.decode(&img, "save.ieep").unwrap()["fields"]["high_score"],
+        1234
+    );
 }
 
 #[test]
@@ -75,8 +82,14 @@ fn golden_axe_cart_eeprom_decode_and_repair() {
 #[test]
 fn puzzle_bobble_cart_eeprom_decode_and_repair() {
     let f = format("Puzzle_Bobble_Japan").unwrap();
-    assert_eq!(f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"], false);
-    assert_eq!(f.decode(&[0xffu8; 128], "blank.eeprom").unwrap()["valid"], false);
+    assert_eq!(
+        f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"],
+        false
+    );
+    assert_eq!(
+        f.decode(&[0xffu8; 128], "blank.eeprom").unwrap()["valid"],
+        false
+    );
 
     let mut img = [0u8; 128];
     img[0x12..0x14].copy_from_slice(&0x02d5u16.to_le_bytes());
@@ -103,7 +116,10 @@ fn puzzle_bobble_cart_eeprom_decode_and_repair() {
 #[test]
 fn raku_jongg_cart_eeprom_three_block_xor_checksums() {
     let f = format("Raku_Jongg_Japan").unwrap();
-    assert_eq!(f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"], false);
+    assert_eq!(
+        f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"],
+        false
+    );
 
     let mut img = [0u8; 128];
     img[20..24].copy_from_slice(&1000u32.to_le_bytes());
@@ -125,16 +141,25 @@ fn raku_jongg_cart_eeprom_three_block_xor_checksums() {
         .position(|fld| fld.name == "record_1_score")
         .unwrap();
     f.set_field(&mut img, score_idx, &json!(2500)).unwrap();
-    assert_eq!(f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"], false);
+    assert_eq!(
+        f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"],
+        false
+    );
     f.fix(&mut img, "save.eeprom").unwrap();
     assert_eq!(f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"], true);
-    assert_eq!(f.decode(&img, "save.eeprom").unwrap()["fields"]["record_1_score"], 2500);
+    assert_eq!(
+        f.decode(&img, "save.eeprom").unwrap()["fields"]["record_1_score"],
+        2500
+    );
 }
 
 #[test]
 fn shin_nihon_pro_wrestling_cart_eeprom_word_sum_checksum() {
     let f = format("Shin_Nihon_Pro_Wrestling_-_Toukon_Retsuden_Japan_Rev_1").unwrap();
-    assert_eq!(f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"], false);
+    assert_eq!(
+        f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"],
+        false
+    );
 
     let mut img = [0u8; 128];
     img[0..2].copy_from_slice(&1u16.to_le_bytes());
@@ -153,7 +178,10 @@ fn shin_nihon_pro_wrestling_cart_eeprom_word_sum_checksum() {
         .position(|fld| fld.name == "ranking_1_score")
         .unwrap();
     f.set_field(&mut img, score_idx, &json!(0x1234)).unwrap();
-    assert_eq!(f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"], false);
+    assert_eq!(
+        f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"],
+        false
+    );
     f.fix(&mut img, "save.eeprom").unwrap();
     assert_eq!(f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"], true);
 }
@@ -161,7 +189,10 @@ fn shin_nihon_pro_wrestling_cart_eeprom_word_sum_checksum() {
 #[test]
 fn slither_link_cart_eeprom_decode_and_repair() {
     let f = format("Slither_Link_Japan").unwrap();
-    assert_eq!(f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"], false);
+    assert_eq!(
+        f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"],
+        false
+    );
 
     let mut img = [0u8; 128];
     img[0..12].copy_from_slice(&[
@@ -184,7 +215,10 @@ fn slither_link_cart_eeprom_decode_and_repair() {
 #[test]
 fn tetsujin_28_gou_cart_eeprom_word_sum_checksum() {
     let f = format("Tetsujin_28_Gou_Japan").unwrap();
-    assert_eq!(f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"], false);
+    assert_eq!(
+        f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"],
+        false
+    );
 
     let mut img = [0u8; 128];
     for w in 0u16..8 {
@@ -199,18 +233,31 @@ fn tetsujin_28_gou_cart_eeprom_word_sum_checksum() {
     assert_eq!(decoded["checksum_ok"], true);
     assert_eq!(decoded["fields"]["checksum"], 0x0779);
 
-    let scene_idx = f.fields.iter().position(|fld| fld.name == "scene_id").unwrap();
+    let scene_idx = f
+        .fields
+        .iter()
+        .position(|fld| fld.name == "scene_id")
+        .unwrap();
     f.set_field(&mut img, scene_idx, &json!(12)).unwrap();
-    assert_eq!(f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"], false);
+    assert_eq!(
+        f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"],
+        false
+    );
     f.fix(&mut img, "save.eeprom").unwrap();
     assert_eq!(f.verify(&img, "save.eeprom").unwrap()["/checksum_ok"], true);
-    assert_eq!(f.decode(&img, "save.eeprom").unwrap()["fields"]["scene_id"], 12);
+    assert_eq!(
+        f.decode(&img, "save.eeprom").unwrap()["fields"]["scene_id"],
+        12
+    );
 }
 
 #[test]
 fn tonpuusou_cart_eeprom_decode_and_repair() {
     let f = format("Tonpuusou_Japan").unwrap();
-    assert_eq!(f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"], false);
+    assert_eq!(
+        f.decode(&[0u8; 128], "boot.eeprom").unwrap()["valid"],
+        false
+    );
 
     let mut img = [0u8; 128];
     for (i, ch) in b"TONPUSOU".iter().enumerate() {

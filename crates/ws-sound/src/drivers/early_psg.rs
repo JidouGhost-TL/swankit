@@ -133,7 +133,9 @@ fn has_playable_note_step(rom: &[u8], data_off: usize, start_off: u16) -> bool {
 /// Attempt to discover an interleaved channel-mask PSG driver in `rom`.
 pub fn discover_early_psg(rom: &[u8]) -> Result<EarlyPsgDiscovery> {
     if rom.len() < 0x10000 {
-        return Err(Error::Malformed("ROM too small for early PSG driver".into()));
+        return Err(Error::Malformed(
+            "ROM too small for early PSG driver".into(),
+        ));
     }
     let mut search_pos = 0usize;
     while search_pos + INIT_SIG.len() + 32 <= rom.len() {
@@ -150,14 +152,12 @@ pub fn discover_early_psg(rom: &[u8]) -> Result<EarlyPsgDiscovery> {
         let init_rel = init_hit - drv_base;
 
         // Locate `B8 <data_seg> + WAVE_COPY_PREFIX + [0xFC]? + WAVE_COPY_TAIL` within 24 bytes after INIT_SIG.
-        let win_end = init_rel
-            .saturating_add(INIT_SIG.len() + 44)
-            .min(seg.len());
+        let win_end = init_rel.saturating_add(INIT_SIG.len() + 44).min(seg.len());
         let mut data_seg = None;
-        for p in init_rel + INIT_SIG.len()..win_end.saturating_sub(3 + WAVE_COPY_PREFIX.len() + WAVE_COPY_TAIL.len()) {
-            if seg[p] == 0xb8
-                && seg[p + 3..p + 3 + WAVE_COPY_PREFIX.len()] == WAVE_COPY_PREFIX
-            {
+        for p in init_rel + INIT_SIG.len()
+            ..win_end.saturating_sub(3 + WAVE_COPY_PREFIX.len() + WAVE_COPY_TAIL.len())
+        {
+            if seg[p] == 0xb8 && seg[p + 3..p + 3 + WAVE_COPY_PREFIX.len()] == WAVE_COPY_PREFIX {
                 let after = p + 3 + WAVE_COPY_PREFIX.len();
                 let tail_off = if seg.get(after) == Some(&0xfc) {
                     after + 1
@@ -317,12 +317,7 @@ fn read_data_u16(rom: &[u8], disc: &EarlyPsgDiscovery, off: u16) -> Option<u16> 
     read_u16_le(rom, disc.data_file_offset.saturating_add(usize::from(off)))
 }
 
-fn compute_env_vol(
-    rom: &[u8],
-    disc: &EarlyPsgDiscovery,
-    ch: &mut ChParam,
-    in_release: bool,
-) -> u8 {
+fn compute_env_vol(rom: &[u8], disc: &EarlyPsgDiscovery, ch: &mut ChParam, in_release: bool) -> u8 {
     let mut level = ch.env_level;
     let mut releasing = in_release;
     if !releasing && ch.gate_len != 0 {
@@ -654,12 +649,10 @@ pub fn render_early_psg_track_wav(
                                 read_data_u16(rom, disc, v_off.wrapping_add(3)),
                                 read_data_u8(rom, disc, v_off.wrapping_add(5)),
                             ) {
-                                let start_seg = u16::from(
-                                    ((disc.data_seg >> 8) as u8).wrapping_add(ss),
-                                ) << 8;
-                                let end_seg = u16::from(
-                                    ((disc.data_seg >> 8) as u8).wrapping_add(es),
-                                ) << 8;
+                                let start_seg =
+                                    u16::from(((disc.data_seg >> 8) as u8).wrapping_add(ss)) << 8;
+                                let end_seg =
+                                    u16::from(((disc.data_seg >> 8) as u8).wrapping_add(es)) << 8;
                                 let start_f = linear_seg_to_file_offset(rom.len(), start_seg)
                                     .map(|b| b.saturating_add(usize::from(so)));
                                 let end_f = linear_seg_to_file_offset(rom.len(), end_seg)
@@ -681,11 +674,14 @@ pub fn render_early_psg_track_wav(
                         let mut period =
                             (u16::from(ch.note) << 3).wrapping_add(u16::from(ch.detune));
                         if ch.vib_idx != 0 {
-                            let vb_ptr =
-                                disc.vib_tbl_off.wrapping_add(u16::from(ch.vib_idx) * 2);
+                            let vb_ptr = disc.vib_tbl_off.wrapping_add(u16::from(ch.vib_idx) * 2);
                             let vb_base = read_data_u16(rom, disc, vb_ptr).unwrap_or(0);
-                            let b = read_data_u8(rom, disc, vb_base.wrapping_add(u16::from(ch.vib_pos)))
-                                .unwrap_or(0x80);
+                            let b = read_data_u8(
+                                rom,
+                                disc,
+                                vb_base.wrapping_add(u16::from(ch.vib_pos)),
+                            )
+                            .unwrap_or(0x80);
                             if b != 0x80 {
                                 let d = (b as i8) as i16 * 8;
                                 period = period.wrapping_add(d as u16);
@@ -841,7 +837,8 @@ mod tests {
         rom[d + 0x74..d + 0x78].copy_from_slice(&[0x00, 0x00, 0xff, 0x20]);
 
         // Sequence @ 0x0100: mask 0x80 (ch0), dur=1, tempo=30, note ch0=24, stop (0x70)
-        rom[d + 0x100..d + 0x109].copy_from_slice(&[0x80, 0x80, 0x00, 0x01, 0x10, 30, 0x8e, 24, 0x70]);
+        rom[d + 0x100..d + 0x109]
+            .copy_from_slice(&[0x80, 0x80, 0x00, 0x01, 0x10, 30, 0x8e, 24, 0x70]);
         rom
     }
 

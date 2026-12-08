@@ -133,7 +133,13 @@ fn encode_plane(plane: &[u8], w: &mut Writer) {
 }
 
 /// Deterministic encoder for bitplane-split RLE tile blocks.
-pub fn encode(src: &[u8], flags: u16, width_tiles: u8, height_tiles: u8, bpp: u8) -> Result<Vec<u8>> {
+pub fn encode(
+    src: &[u8],
+    flags: u16,
+    width_tiles: u8,
+    height_tiles: u8,
+    bpp: u8,
+) -> Result<Vec<u8>> {
     if !(1..=64).contains(&width_tiles) {
         return Err(Error::InvalidField {
             what: "planar-rle width_tiles",
@@ -215,9 +221,17 @@ mod tests {
         // mismatched word_count
         assert!(decode(&[0, 0, 1, 1, 9, 0, 0xff, 0xff, 0xff, 0xff], 64).is_err());
         // plane too short before 0xff 0xff
-        assert!(decode(&[0, 0, 1, 1, 8, 0, 4, 0xaa, 0xff, 0xff, 8, 0xbb, 0xff, 0xff], 64).is_err());
+        assert!(decode(
+            &[0, 0, 1, 1, 8, 0, 4, 0xaa, 0xff, 0xff, 8, 0xbb, 0xff, 0xff],
+            64
+        )
+        .is_err());
         // output limit too small
-        assert!(decode(&[0, 0, 1, 1, 8, 0, 8, 0xaa, 0xff, 0xff, 8, 0xbb, 0xff, 0xff], 8).is_err());
+        assert!(decode(
+            &[0, 0, 1, 1, 8, 0, 8, 0xaa, 0xff, 0xff, 8, 0xbb, 0xff, 0xff],
+            8
+        )
+        .is_err());
         // truncated mid-plane stream
         let raw_2bpp = vec![0x55u8; 32];
         let enc = encode(&raw_2bpp, 0, 2, 1, 2).unwrap();

@@ -108,9 +108,7 @@ pub fn decode(
             let rle = r.u8()?;
             let cnt = usize::from(rle & 0x3f);
             if cnt == 0 {
-                return Err(Error::Malformed(
-                    "rowdict-rle run has zero count".into(),
-                ));
+                return Err(Error::Malformed("rowdict-rle run has zero count".into()));
             }
             let add_bytes = cnt * ROW_BYTES;
             if decoded_size.is_some_and(|target| out.len() + add_bytes > target) {
@@ -181,7 +179,8 @@ pub fn encode(decoded: &[u8], dict: &[u8]) -> Result<Vec<u8>> {
 
     let max_dict_bytes = dict.len().min(256 * 0x10000);
     let dict_rows = max_dict_bytes / ROW_BYTES;
-    let mut index: HashMap<[u8; ROW_BYTES], (u8, u16)> = HashMap::with_capacity(dict_rows.min(65536));
+    let mut index: HashMap<[u8; ROW_BYTES], (u8, u16)> =
+        HashMap::with_capacity(dict_rows.min(65536));
     for slot in 0..dict_rows {
         let off = slot * ROW_BYTES;
         let key = [dict[off], dict[off + 1], dict[off + 2], dict[off + 3]];
@@ -233,8 +232,7 @@ pub fn encode_refs(refs: &[(u8, u16)]) -> Vec<u8> {
         while i + inc < n
             && inc < MAX_RUN_LEN
             && refs[i + inc].0 == bk
-            && (refs[i + inc].1 & ROW_INDEX_MASK)
-                == (idx.wrapping_add(inc as u16) & ROW_INDEX_MASK)
+            && (refs[i + inc].1 & ROW_INDEX_MASK) == (idx.wrapping_add(inc as u16) & ROW_INDEX_MASK)
         {
             inc += 1;
         }

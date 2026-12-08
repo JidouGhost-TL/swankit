@@ -248,11 +248,11 @@ struct ChanState {
     active: bool,
     slot_idx: u8, // 0->Ch1, 1->Ch3, 2->Ch4, 3->Ch2 PCM
     seq_ptr: u16,
-    note_mode: u8,   // di[2]: 0 = 2-byte note, 1 = 1-byte table note
+    note_mode: u8,    // di[2]: 0 = 2-byte note, 1 = 1-byte table note
     tempo_reload: u8, // di[3]
-    tempo_cnt: u8,   // di[4]
-    dur_cnt: u8,     // di[5]
-    vol: u8,         // 0..15 + bit7 mute flag
+    tempo_cnt: u8,    // di[4]
+    dur_cnt: u8,      // di[5]
+    vol: u8,          // 0..15 + bit7 mute flag
     loop1_addr: u16,
     loop1_cnt: u8,
     loop2_addr: u16,
@@ -546,7 +546,10 @@ pub fn render_quad_record_track_wav(
         what: "sound track index",
         value: track_index as u64,
     })?;
-    let seg_end = disc.segment_file_offset.saturating_add(0x10000).min(rom.len());
+    let seg_end = disc
+        .segment_file_offset
+        .saturating_add(0x10000)
+        .min(rom.len());
     let seg = rom.get(disc.segment_file_offset..seg_end).ok_or_else(|| {
         Error::Malformed("4-channel fixed-record PSG segment out of bounds".into())
     })?;
@@ -624,7 +627,12 @@ mod tests {
         rom[0x679b + 0x24 * 2..0x679b + 0x24 * 2 + 2].copy_from_slice(&1800u16.to_le_bytes());
 
         // Song 0 at 0x62f0: 4 channels
-        let seqs: [(u16, u8); 4] = [(0x7000, 0x82), (0x7020, 0x82), (0x7020, 0x82), (0x7020, 0x82)];
+        let seqs: [(u16, u8); 4] = [
+            (0x7000, 0x82),
+            (0x7020, 0x82),
+            (0x7020, 0x82),
+            (0x7020, 0x82),
+        ];
         for (i, &(ptr, tempo)) in seqs.iter().enumerate() {
             let off = 0x62f0 + i * 4;
             rom[off..off + 2].copy_from_slice(&ptr.to_le_bytes());

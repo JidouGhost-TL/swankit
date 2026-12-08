@@ -18,7 +18,9 @@ fn oversized_image_and_context_tables_return_errors_without_panicking() {
 
     let mut ctx = DecodeContext::default();
     ctx.tables.insert("T".into(), huge);
-    assert!(fmt.decode_with_context(&[0xa5; 128], "ok.eeprom", &ctx).is_err());
+    assert!(fmt
+        .decode_with_context(&[0xa5; 128], "ok.eeprom", &ctx)
+        .is_err());
     let mut img = [0xa5; 128];
     assert!(fmt.fix_with_context(&mut img, "ok.eeprom", &ctx).is_err());
     assert_eq!(img, [0xa5; 128]);
@@ -85,7 +87,10 @@ fn conflicting_edits_and_constraint_violations_do_not_mutate_bytes() {
         .patch_schema(&img, &[FieldEdit::new("setting", SchemaValue::UInt(7))])
         .unwrap();
     assert_eq!(patched[1], 7);
-    assert_eq!(fmt.decode(&patched, "sample.eeprom").unwrap()["valid"], true);
+    assert_eq!(
+        fmt.decode(&patched, "sample.eeprom").unwrap()["valid"],
+        true
+    );
 }
 
 #[test]

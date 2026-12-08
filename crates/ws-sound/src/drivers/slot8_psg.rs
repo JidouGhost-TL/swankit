@@ -569,8 +569,8 @@ pub fn render_slot8_psg_track_wav(
                             // Select envelope
                             slots[slot_idx].pc = slots[slot_idx].pc.wrapping_add(1);
                             if let Some(&arg) = ds.get(usize::from(slots[slot_idx].pc)) {
-                                let e_off =
-                                    usize::from(disc.env_tbl_ds).saturating_add(usize::from(arg) * 2);
+                                let e_off = usize::from(disc.env_tbl_ds)
+                                    .saturating_add(usize::from(arg) * 2);
                                 if let Some(ptr) = read_u16_le(ds, e_off) {
                                     slots[slot_idx].env_start = ptr;
                                 }

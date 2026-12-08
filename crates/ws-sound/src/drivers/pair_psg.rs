@@ -159,8 +159,7 @@ pub fn discover_pair_psg(rom: &[u8]) -> Option<PairPsgDiscovery> {
         let Some(p_rel) = find_subslice(&rom[p_win_start..p_win_end], &PITCH_TBL_SIG) else {
             continue;
         };
-        let Some(pitch_tbl_ds) = read_u16_le(rom, p_win_start + p_rel + PITCH_TBL_SIG.len())
-        else {
+        let Some(pitch_tbl_ds) = read_u16_le(rom, p_win_start + p_rel + PITCH_TBL_SIG.len()) else {
             continue;
         };
 
@@ -403,7 +402,8 @@ pub fn render_pair_psg_track_wav(
                                 decay_vol = true;
                             } else {
                                 let p_idx = usize::from(note.wrapping_sub(0x58)).min(63);
-                                let p_off = usize::from(disc.pitch_tbl_ds).saturating_add(p_idx * 2);
+                                let p_off =
+                                    usize::from(disc.pitch_tbl_ds).saturating_add(p_idx * 2);
                                 st.pitch = read_u16_le(ds, p_off).unwrap_or(0) & 0x07ff;
                                 st.wait = u16::from(dur.wrapping_sub(1));
 

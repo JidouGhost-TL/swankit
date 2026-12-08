@@ -277,7 +277,10 @@ mod tests {
             }
             let dec = decode(&lit_stream, MAX_DECODED).unwrap();
             assert_eq!(dec.consumed, lit_stream.len());
-            assert_eq!(dec.bytes, (0..k).map(|i| 0x10 + i as u8).collect::<Vec<_>>());
+            assert_eq!(
+                dec.bytes,
+                (0..k).map(|i| 0x10 + i as u8).collect::<Vec<_>>()
+            );
 
             // Non-zero unused low bit in final flag byte must be rejected.
             let mut bad_stream = lit_stream.clone();

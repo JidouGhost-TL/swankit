@@ -175,7 +175,11 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 }
 
 /// Decode with history (unused by this RLE codec; delegates to [`decode`]).
-pub fn decode_with_history(src: &[u8], _history: &[u8], max_output: usize) -> Result<DecodeOutcome> {
+pub fn decode_with_history(
+    src: &[u8],
+    _history: &[u8],
+    max_output: usize,
+) -> Result<DecodeOutcome> {
     decode(src, max_output)
 }
 
@@ -221,7 +225,9 @@ mod tests {
     fn round_trips_empty_single_odd_runs_and_patterns() {
         let zeroes = vec![0x00u8; 512];
         let ones = vec![0xffu8; 512];
-        let nib_alt: Vec<u8> = (0..256).map(|i| if i % 2 == 0 { 0x12 } else { 0x34 }).collect();
+        let nib_alt: Vec<u8> = (0..256)
+            .map(|i| if i % 2 == 0 { 0x12 } else { 0x34 })
+            .collect();
         let long_run = vec![0x77u8; 1024];
 
         for sample in [

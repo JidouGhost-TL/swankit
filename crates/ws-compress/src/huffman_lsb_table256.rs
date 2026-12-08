@@ -300,10 +300,10 @@ mod tests {
     fn roundtrips_variable_codes_escapes_and_exact_padding() {
         let dict = variable_table();
         for sample in [
-            vec![0xff],                                       // 4 bits -> 1 byte
-            vec![0x00, 0x01, 0x02, 0xff],                     // 19 bits -> 3 bytes
-            vec![0x00, 0x01, 0x02, 0x03, 0xff],               // 24 bits (%8==0) -> 4 bytes (trailing 0x00)
-            vec![0xd0, 0xff, 0xef, 0xff, 0xf6, 0xff, 0xff],   // escaped 0xFF payloads + final terminator
+            vec![0xff],                                     // 4 bits -> 1 byte
+            vec![0x00, 0x01, 0x02, 0xff],                   // 19 bits -> 3 bytes
+            vec![0x00, 0x01, 0x02, 0x03, 0xff], // 24 bits (%8==0) -> 4 bytes (trailing 0x00)
+            vec![0xd0, 0xff, 0xef, 0xff, 0xf6, 0xff, 0xff], // escaped 0xFF payloads + final terminator
             vec![0x01, 0x20, 0xd5, 0x42, 0xf0, 0xf6, 0x00, 0xff],
         ] {
             let enc = encode_with_dict(&sample, &dict).unwrap();

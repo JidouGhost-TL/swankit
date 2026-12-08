@@ -172,8 +172,12 @@ pub fn discover_note_dma_psg(rom: &[u8]) -> Result<NoteDmaDiscovery> {
         // PSG start is at `sig_pos + 0x96`, SDMA start is at `sig_pos - 0x227`.
         let psg_start_fo = sig_pos.saturating_add(0x96);
         let sdma_start_fo = sig_pos.saturating_sub(0x227);
-        let psg_off = psg_start_fo.checked_sub(call_seg_fo).and_then(|d| u16::try_from(d).ok());
-        let sdma_off = sdma_start_fo.checked_sub(call_seg_fo).and_then(|d| u16::try_from(d).ok());
+        let psg_off = psg_start_fo
+            .checked_sub(call_seg_fo)
+            .and_then(|d| u16::try_from(d).ok());
+        let sdma_off = sdma_start_fo
+            .checked_sub(call_seg_fo)
+            .and_then(|d| u16::try_from(d).ok());
 
         let mut tracks = Vec::new();
         let mut seen_offsets = HashSet::new();

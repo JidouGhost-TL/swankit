@@ -213,7 +213,9 @@ mod tests {
 
         // > 64 KiB stream
         let n = 80 * 1024 + 1;
-        let large: Vec<u8> = (0..n).map(|i| 128u8.wrapping_add(((i % 5) * 2) as u8)).collect();
+        let large: Vec<u8> = (0..n)
+            .map(|i| 128u8.wrapping_add(((i % 5) * 2) as u8))
+            .collect();
         let enc_large = encode_with_params(&large, 1, 2).unwrap();
         let dec_large = decode(&enc_large, n).unwrap();
         assert_eq!(dec_large.bytes.len(), n);

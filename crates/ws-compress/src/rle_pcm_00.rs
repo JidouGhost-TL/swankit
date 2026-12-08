@@ -99,7 +99,13 @@ mod tests {
             assert_eq!(encode(&raw).unwrap(), encoded);
         }
         let wave: Vec<u8> = (0..0x18000)
-            .map(|i| if i % 17 == 0 { 0 } else { (128 + (i % 9)) as u8 })
+            .map(|i| {
+                if i % 17 == 0 {
+                    0
+                } else {
+                    (128 + (i % 9)) as u8
+                }
+            })
             .collect();
         let encoded = encode(&wave).unwrap();
         let got = decode(&encoded, wave.len()).unwrap();

@@ -243,7 +243,8 @@ fn resolve_sample<'a>(
         .checked_add(usize::from(sample_id).checked_mul(3)?)?;
     let ptr = read_u16_le(rom, dir_pos)?;
     let bank = *rom.get(dir_pos + 2)?;
-    let len_pos = usize::from(disc.len_tbl_cs).checked_add(usize::from(sample_id).checked_mul(2)?)?;
+    let len_pos =
+        usize::from(disc.len_tbl_cs).checked_add(usize::from(sample_id).checked_mul(2)?)?;
     let len = usize::from(read_u16_le(cs, len_pos)?);
     if len == 0 {
         return None;
@@ -379,7 +380,8 @@ pub fn render_stream_psg_track_wav(
                         st.pc = st.pc.wrapping_add(2);
                         match op {
                             0xfd => {
-                                let off = usize::from(disc.inst_tbl_cs).saturating_add(usize::from(arg));
+                                let off =
+                                    usize::from(disc.inst_tbl_cs).saturating_add(usize::from(arg));
                                 st.sample_id = read_u16_le(cs, off).unwrap_or(0);
                                 st.penalty = st.penalty.saturating_add(1);
                                 st.ticks_left = 1;
@@ -390,7 +392,8 @@ pub fn render_stream_psg_track_wav(
                                 sink.write_port(cycle, 0x88 + hw_ch, 0);
                             }
                             0xfe => {
-                                let off = usize::from(disc.dur_tbl_cs).saturating_add(usize::from(arg));
+                                let off =
+                                    usize::from(disc.dur_tbl_cs).saturating_add(usize::from(arg));
                                 let dur = read_u16_le(cs, off).unwrap_or(10);
                                 st.ticks_left = dur.saturating_sub(st.penalty).max(1);
                                 st.penalty = 0;
@@ -424,8 +427,9 @@ pub fn render_stream_psg_track_wav(
                             let foff = st.stream_pos + (frame as usize) * 16;
                             let mut wave = [0u8; 16];
                             wave.copy_from_slice(&sample[foff..foff + 16]);
-                            let fcycle = cycle
-                                .saturating_add(frame * WAVE_ROTATE_SCANLINES * CYCLES_PER_SCANLINE);
+                            let fcycle = cycle.saturating_add(
+                                frame * WAVE_ROTATE_SCANLINES * CYCLES_PER_SCANLINE,
+                            );
                             sink.load_wave(fcycle, hw_ch, &wave);
                         }
                         st.stream_pos += 48;
@@ -455,7 +459,8 @@ pub fn render_stream_psg_track_wav(
                     ch1.pc = ch1.pc.wrapping_add(2);
                     match op {
                         0xfd => {
-                            let off = usize::from(disc.inst_tbl_cs).saturating_add(usize::from(arg));
+                            let off =
+                                usize::from(disc.inst_tbl_cs).saturating_add(usize::from(arg));
                             ch1.sample_id = read_u16_le(cs, off).unwrap_or(0);
                             ch1.penalty = ch1.penalty.saturating_add(1);
                             ch1.ticks_left = 1;

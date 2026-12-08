@@ -32,8 +32,8 @@ const MAX_DISCOVERED_TRACKS: usize = 128;
 /// `mov ax, 0x3000; mov ds, ax; mov al, 0; out 0xc3, al; mov bx, ss:[0x0c40];`
 /// `mov ax, cs:[bx + id_table]; cmp ax, 0xffff`
 const LOADER_SIG_PREFIX: &[u8] = &[
-    0xb8, 0x00, 0x30, 0x8e, 0xd8, 0xb0, 0x00, 0xe6, 0xc3, 0x36, 0x8b, 0x1e, 0x40, 0x0c, 0x2e,
-    0x8b, 0x87,
+    0xb8, 0x00, 0x30, 0x8e, 0xd8, 0xb0, 0x00, 0xe6, 0xc3, 0x36, 0x8b, 0x1e, 0x40, 0x0c, 0x2e, 0x8b,
+    0x87,
 ];
 const LOADER_SIG_SUFFIX: &[u8] = &[0x3d, 0xff, 0xff];
 
@@ -131,12 +131,7 @@ pub fn discover_stream_pcm(rom: &[u8]) -> Result<StreamPcmDiscovery> {
         let win = &drv_seg[local..local.saturating_add(64).min(drv_seg.len())];
         let mut luts = Vec::new();
         for w in win.windows(7) {
-            if w[0] == 0x36
-                && w[1] == 0xc7
-                && w[2] == 0x06
-                && w[3] == 0x58
-                && w[4] == 0x0c
-            {
+            if w[0] == 0x36 && w[1] == 0xc7 && w[2] == 0x06 && w[3] == 0x58 && w[4] == 0x0c {
                 luts.push(u16::from_le_bytes([w[5], w[6]]));
             }
         }
@@ -163,7 +158,9 @@ pub fn discover_stream_pcm(rom: &[u8]) -> Result<StreamPcmDiscovery> {
             continue;
         };
         let dir_bank = usize::from(rom[2]);
-        let dir_file_offset = dir_bank.saturating_mul(0x10000).saturating_add(usize::from(dir_off));
+        let dir_file_offset = dir_bank
+            .saturating_mul(0x10000)
+            .saturating_add(usize::from(dir_off));
         let Some(raw_count) = read_u16_le(rom, dir_file_offset) else {
             continue;
         };
@@ -253,8 +250,12 @@ pub fn render_stream_pcm_track_wav(
         value: track_index as u64,
     })?;
     let clamped = clamp_render_seconds(max_seconds);
-    let max_out_frames = ((f64::from(clamped) * f64::from(OUTPUT_HZ)).round() as usize)
-        .clamp(1, (OUTPUT_HZ as usize).saturating_mul(MAX_RENDER_SECONDS as usize).min(MAX_FRAMES));
+    let max_out_frames = ((f64::from(clamped) * f64::from(OUTPUT_HZ)).round() as usize).clamp(
+        1,
+        (OUTPUT_HZ as usize)
+            .saturating_mul(MAX_RENDER_SECONDS as usize)
+            .min(MAX_FRAMES),
+    );
     let max_in_samples = (max_out_frames / 2).max(1);
 
     let payload_end = tr

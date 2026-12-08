@@ -29,11 +29,7 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 }
 
 /// Decode with an explicit pre-output history buffer.
-pub fn decode_with_history(
-    src: &[u8],
-    history: &[u8],
-    max_output: usize,
-) -> Result<DecodeOutcome> {
+pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     let limit = max_output.min(MAX_DECODED);
     let mut r = Reader::new(src);
     let reserved = r.u16_be()?;

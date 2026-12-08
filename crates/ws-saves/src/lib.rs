@@ -328,11 +328,7 @@ impl Format {
             .map(|f| {
                 let offset = extent(&f["offset"])?;
                 let size = extent(&f["size"])?;
-                if size == 0
-                    || offset
-                        .checked_add(size)
-                        .is_none_or(|end| end > MAX_ITEMS)
-                {
+                if size == 0 || offset.checked_add(size).is_none_or(|end| end > MAX_ITEMS) {
                     return Err(bad("field extent"));
                 }
                 Ok(Field {
@@ -776,8 +772,7 @@ impl Format {
         }
         if schema_bridge::detect_xor_rotate_feedback_primitive(self).is_some()
             || !schema_bridge::detect_input_table_keys(self).is_empty()
-            || schema_bridge::detect_freya_carrier(self)
-                .is_some_and(|c| c.has_linear_seed_stream)
+            || schema_bridge::detect_freya_carrier(self).is_some_and(|c| c.has_linear_seed_stream)
         {
             return true;
         }
@@ -808,8 +803,7 @@ impl Format {
             Ok(()) => Ok(()),
             Err(strict_err) => {
                 let report = schema_bridge::verify_via_schema(self, bytes, context)?;
-                let is_blank =
-                    bytes.iter().all(|&b| b == 0x00) || bytes.iter().all(|&b| b == 0xFF);
+                let is_blank = bytes.iter().all(|&b| b == 0x00) || bytes.iter().all(|&b| b == 0xFF);
                 if report.outer_guards_ok && report.checksums.is_empty() && !is_blank {
                     Ok(())
                 } else {

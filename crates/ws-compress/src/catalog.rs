@@ -283,21 +283,13 @@ pub const FORMATS: &[FormatDescriptor] = &[
         "ws-lz77-var8-msb",
         Confidence::CorpusBacked,
     ),
-    descriptor(
-        LZ_BIT8_MSB_ID,
-        "ws-lz-bit8-msb",
-        Confidence::CorpusBacked,
-    ),
+    descriptor(LZ_BIT8_MSB_ID, "ws-lz-bit8-msb", Confidence::CorpusBacked),
     descriptor(
         LZ16_CMD_NEG16_ID,
         "ws-lz16-cmd-neg16",
         Confidence::CorpusBacked,
     ),
-    descriptor(
-        LZSS_RING16_ID,
-        "ws-lzss-ring16",
-        Confidence::CorpusBacked,
-    ),
+    descriptor(LZSS_RING16_ID, "ws-lzss-ring16", Confidence::CorpusBacked),
     descriptor(
         LZ_CMD8_D12_ZERO_ID,
         "ws-lz-cmd8-d12-zero",
@@ -328,16 +320,8 @@ pub const FORMATS: &[FormatDescriptor] = &[
         "ws-tilemap-word-rle",
         Confidence::CorpusBacked,
     ),
-    descriptor(
-        ROWDICT_RLE_ID,
-        "ws-rowdict-rle",
-        Confidence::CorpusBacked,
-    ),
-    descriptor(
-        TILEDICT_RLE_ID,
-        "ws-tiledict-rle",
-        Confidence::CorpusBacked,
-    ),
+    descriptor(ROWDICT_RLE_ID, "ws-rowdict-rle", Confidence::CorpusBacked),
+    descriptor(TILEDICT_RLE_ID, "ws-tiledict-rle", Confidence::CorpusBacked),
     descriptor(
         UNARY16_LZ_RLE_INC_ID,
         "ws-unary16-lz-rle-inc",

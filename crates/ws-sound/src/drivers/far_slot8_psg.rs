@@ -31,8 +31,8 @@ const SILENCE_TAIL_TICKS: usize = 15;
 /// `push bx; push cx; push si; push di; push ds; push es; push ax; mov ax, 0; mov ds, ax;`
 /// `mov ax, 0x2e00; mov es, ax; pop ax; mov byte ptr [0x2127], 0x10; cmp al, 0xf0`
 const LOADER_SIG: &[u8] = &[
-    0x53, 0x51, 0x56, 0x57, 0x1e, 0x06, 0x50, 0xb8, 0x00, 0x00, 0x8e, 0xd8, 0xb8, 0x00, 0x2e,
-    0x8e, 0xc0, 0x58, 0xc6, 0x06, 0x27, 0x21, 0x10, 0x3c, 0xf0,
+    0x53, 0x51, 0x56, 0x57, 0x1e, 0x06, 0x50, 0xb8, 0x00, 0x00, 0x8e, 0xd8, 0xb8, 0x00, 0x2e, 0x8e,
+    0xc0, 0x58, 0xc6, 0x06, 0x27, 0x21, 0x10, 0x3c, 0xf0,
 ];
 
 /// One discovered BGM or SFX song.
@@ -316,7 +316,8 @@ impl SlotState {
 
     fn step_vol_env(&mut self, drv: &[u8], disc: &FarSlot8Discovery) {
         if self.env_phase == 0 {
-            let off = usize::from(disc.attack_table).saturating_add(usize::from(self.attack_id) * 2);
+            let off =
+                usize::from(disc.attack_table).saturating_add(usize::from(self.attack_id) * 2);
             if let Some(tbl) = read_u16_le(drv, off) {
                 let b = drv
                     .get(usize::from(tbl).saturating_add(usize::from(self.env_pos)))
@@ -480,8 +481,10 @@ pub fn render_far_slot8_track_wav(
     let drv = rom
         .get(disc.driver_base..disc.driver_base.saturating_add(0x2000).min(rom.len()))
         .ok_or_else(|| Error::Malformed("far-pointer 8-slot PSG driver out of bounds".into()))?;
-    let seg_file_off = linear_seg_to_file_offset(rom.len(), song.data_segment)
-        .ok_or_else(|| Error::Malformed("far-pointer 8-slot PSG data segment out of bounds".into()))?;
+    let seg_file_off =
+        linear_seg_to_file_offset(rom.len(), song.data_segment).ok_or_else(|| {
+            Error::Malformed("far-pointer 8-slot PSG data segment out of bounds".into())
+        })?;
     let data_seg = &rom[seg_file_off..seg_file_off.saturating_add(0x10000).min(rom.len())];
 
     let max_ticks = vblank_max_ticks(max_seconds);
@@ -530,8 +533,8 @@ pub fn render_far_slot8_track_wav(
             }
             if slot.wave_id < 0x80 && loaded_wave[hw_i] != slot.wave_id {
                 loaded_wave[hw_i] = slot.wave_id;
-                let woff = usize::from(disc.wave_table)
-                    .saturating_add(usize::from(slot.wave_id) * 16);
+                let woff =
+                    usize::from(disc.wave_table).saturating_add(usize::from(slot.wave_id) * 16);
                 if let Some(wave) = drv.get(woff..woff + 16) {
                     let mut buf = [0u8; 16];
                     buf.copy_from_slice(wave);

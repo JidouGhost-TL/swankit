@@ -11,11 +11,7 @@ use crate::{grow, DecodeOutcome, MAX_STREAM_DECODED};
 use formatkit_core::{Error, Reader, Result, Writer};
 
 /// Decode a 16-bit word-RLE stream (bit 15 literal, bit 15 clear repeat run).
-pub fn decode(
-    src: &[u8],
-    decoded_size: Option<usize>,
-    max_output: usize,
-) -> Result<DecodeOutcome> {
+pub fn decode(src: &[u8], decoded_size: Option<usize>, max_output: usize) -> Result<DecodeOutcome> {
     let limit = max_output.min(MAX_STREAM_DECODED);
     if let Some(target) = decoded_size {
         if target % 2 != 0 {

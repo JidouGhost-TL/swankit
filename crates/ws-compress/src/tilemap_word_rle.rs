@@ -95,7 +95,11 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
 }
 
 /// Decode with history (unused by this RLE codec; delegates to [`decode`]).
-pub fn decode_with_history(src: &[u8], _history: &[u8], max_output: usize) -> Result<DecodeOutcome> {
+pub fn decode_with_history(
+    src: &[u8],
+    _history: &[u8],
+    max_output: usize,
+) -> Result<DecodeOutcome> {
     decode(src, max_output)
 }
 

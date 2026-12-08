@@ -275,11 +275,13 @@ fn render(mut a: Args, json_mode: bool) -> Result<()> {
     };
     io::write(&out_wav, &wav_bytes, force)?;
     let rendered_seconds = wav_rendered_seconds(&wav_bytes);
-    let reported_fade = fade_opt.unwrap_or(if seconds >= 10.0 && rendered_seconds >= f64::from(seconds) - 0.5 {
-        2.0
-    } else {
-        0.0
-    });
+    let reported_fade = fade_opt.unwrap_or(
+        if seconds >= 10.0 && rendered_seconds >= f64::from(seconds) - 0.5 {
+            2.0
+        } else {
+            0.0
+        },
+    );
 
     if json_mode {
         println!(
@@ -346,7 +348,13 @@ fn render_all(mut a: Args, json_mode: bool) -> Result<()> {
         .map(|t| {
             let file_name = sanitize_track_filename(t.index, &t.name, &t.kind);
             let full_path = out_dir_path.join(&file_name);
-            (t.index, t.name.clone(), t.kind.clone(), file_name, full_path)
+            (
+                t.index,
+                t.name.clone(),
+                t.kind.clone(),
+                file_name,
+                full_path,
+            )
         })
         .collect();
 
@@ -434,10 +442,7 @@ fn render_all(mut a: Args, json_mode: bool) -> Result<()> {
     } else {
         println!(
             "Rendered {}/{} track(s) ({}, {}) -> {out_dir}",
-            summary["rendered"],
-            summary["total_tracks"],
-            discovery.driver,
-            discovery.driver_label
+            summary["rendered"], summary["total_tracks"], discovery.driver, discovery.driver_label
         );
         if !errors.is_empty() {
             println!("Failed: {} track(s)", errors.len());

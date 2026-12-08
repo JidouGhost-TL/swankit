@@ -354,7 +354,10 @@ fn sound_render_fade_channels_and_render_all_cli() {
         .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
         .max()
         .unwrap_or(0);
-    assert_eq!(peak_ch2, 0, "expected silent output when active channel is muted");
+    assert_eq!(
+        peak_ch2, 0,
+        "expected silent output when active channel is muted"
+    );
 
     // 3. Invalid --channels and --fade-seconds fail cleanly
     let bad_ch = command(&[

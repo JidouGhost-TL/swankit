@@ -239,9 +239,6 @@ mod tests {
         ));
         // max_output cap rejected
         let enc = encode(&[0x11, 0x22, 0x11, 0x22, 0x33, 0x44]).unwrap();
-        assert!(matches!(
-            decode(&enc, 4),
-            Err(Error::ResourceLimit { .. })
-        ));
+        assert!(matches!(decode(&enc, 4), Err(Error::ResourceLimit { .. })));
     }
 }

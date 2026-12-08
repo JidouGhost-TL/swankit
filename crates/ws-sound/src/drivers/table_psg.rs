@@ -202,9 +202,7 @@ pub fn discover_table_psg(rom: &[u8]) -> Result<TablePsgDiscovery> {
         let drv_seg = &rom[driver_file_offset..drv_end];
 
         // 1. Locate wave table pointer (`mov si, imm16; add si, ax` = `BE lo hi 03 F0`).
-        let wave_search_start = tick_file_off
-            .saturating_sub(0x800)
-            .max(driver_file_offset);
+        let wave_search_start = tick_file_off.saturating_sub(0x800).max(driver_file_offset);
         let mut wave_table_offset = None;
         for k in wave_search_start..tick_file_off.saturating_sub(4) {
             if rom[k] == 0xbe && rom[k + 3] == 0x03 && rom[k + 4] == 0xf0 {
@@ -217,9 +215,7 @@ pub fn discover_table_psg(rom: &[u8]) -> Result<TablePsgDiscovery> {
         };
 
         // 2. Locate bank segment dispatch table via `cmp ax, 0x8003` -> `mov ax, cs:[bx+imm16]`.
-        let voice_search_start = tick_file_off
-            .saturating_sub(0x1000)
-            .max(driver_file_offset);
+        let voice_search_start = tick_file_off.saturating_sub(0x1000).max(driver_file_offset);
         let Some(vrel) = rfind_subslice(&rom[voice_search_start..tick_file_off], &VOICE_CHECK_SIG)
         else {
             continue;
@@ -386,9 +382,7 @@ pub fn discover_table_psg(rom: &[u8]) -> Result<TablePsgDiscovery> {
         }
     }
 
-    Err(Error::Malformed(
-        "no table PSG sound driver found".into(),
-    ))
+    Err(Error::Malformed("no table PSG sound driver found".into()))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -659,9 +653,7 @@ impl<'a> DriverSim<'a> {
             if b1 == 0x80 && !(b0 == 0xff && b1 == 0xff) {
                 match b0 {
                     0x02 => {
-                        let env_off = self
-                            .env_table_offset
-                            .wrapping_add(w2.wrapping_mul(16));
+                        let env_off = self.env_table_offset.wrapping_add(w2.wrapping_mul(16));
                         self.channels[ch].env_ptr = Some(env_off);
                     }
                     0x05 => {
@@ -728,9 +720,15 @@ pub fn render_table_psg_track_wav(
         ));
     }
     let drv_seg = &rom[disc.driver_file_offset
-        ..disc.driver_file_offset.saturating_add(0x10000).min(rom.len())];
+        ..disc
+            .driver_file_offset
+            .saturating_add(0x10000)
+            .min(rom.len())];
     let bank_seg = &rom[track.bank_file_offset
-        ..track.bank_file_offset.saturating_add(0x10000).min(rom.len())];
+        ..track
+            .bank_file_offset
+            .saturating_add(0x10000)
+            .min(rom.len())];
 
     let max_ticks = vblank_max_ticks(max_seconds) as u32;
 
@@ -924,11 +922,7 @@ mod tests {
                 .chunks_exact(2)
                 .map(|c| i16::from_le_bytes([c[0], c[1]]))
                 .collect();
-            let peak = samples
-                .iter()
-                .map(|&s| s.unsigned_abs())
-                .max()
-                .unwrap_or(0);
+            let peak = samples.iter().map(|&s| s.unsigned_abs()).max().unwrap_or(0);
             assert!(
                 peak > 500,
                 "track {track_idx} should produce audible signal, peak={peak}"

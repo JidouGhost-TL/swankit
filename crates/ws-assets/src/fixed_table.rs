@@ -101,7 +101,10 @@ pub fn resolve(rom: &[u8], definition: &Definition) -> Result<Resolution> {
     .with_offset_unit(definition.offset_unit)
     .with_size_unit(size_unit);
     let entries = spec
-        .parse_with(table, TableParseOptions::new().with_carrier_len(carrier_len))
+        .parse_with(
+            table,
+            TableParseOptions::new().with_carrier_len(carrier_len),
+        )
         .map_err(|err| malformed(err.to_string()))?
         .into_iter()
         .map(|row| Entry {

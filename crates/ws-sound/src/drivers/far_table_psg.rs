@@ -162,9 +162,8 @@ pub fn discover_far_table_psg(rom: &[u8]) -> Result<FarTablePsgDiscovery> {
         scan = h + 1;
     }
 
-    Err(last_err.unwrap_or_else(|| {
-        Error::Malformed("far-table compact PSG signature not found".into())
-    }))
+    Err(last_err
+        .unwrap_or_else(|| Error::Malformed("far-table compact PSG signature not found".into())))
 }
 
 fn discover_far_table_psg_at(rom: &[u8], h: usize) -> Result<FarTablePsgDiscovery> {
@@ -333,9 +332,9 @@ fn parse_song_header(
     if channels.is_empty() {
         return None;
     }
-    let all_empty = channels.iter().all(|&(_, s)| {
-        matches!(read_u8_far(rom, seg, s), Some(0xfe | 0xff))
-    });
+    let all_empty = channels
+        .iter()
+        .all(|&(_, s)| matches!(read_u8_far(rom, seg, s), Some(0xfe | 0xff)));
     if all_empty {
         return None;
     }
@@ -571,7 +570,8 @@ pub fn render_far_table_psg_track_wav(
                         0xf6 => {
                             let id = read_u8_far(rom, track.seg, ch.pc).unwrap_or(0);
                             ch.pc = ch.pc.wrapping_add(1);
-                            ch.wave_ptr_cs = Some(disc.wave_tbl_cs.wrapping_add(u16::from(id) * 16));
+                            ch.wave_ptr_cs =
+                                Some(disc.wave_tbl_cs.wrapping_add(u16::from(id) * 16));
                             ch.wave_dirty = true;
                         }
                         0xf7 => {
@@ -800,7 +800,8 @@ mod tests {
         let mut rom = vec![0u8; 0x80000];
         // Driver at CS base = 0x00000
         // BGM/SFX table loader at 0x0020: lea di, [0x0610]; jmp +4; lea di, [0x0600]
-        rom[0x20..0x2a].copy_from_slice(&[0x8d, 0x3e, 0x10, 0x06, 0xeb, 0x04, 0x8d, 0x3e, 0x00, 0x06]);
+        rom[0x20..0x2a]
+            .copy_from_slice(&[0x8d, 0x3e, 0x10, 0x06, 0xeb, 0x04, 0x8d, 0x3e, 0x00, 0x06]);
         // Pitch ref at 0x0100 -> pitch_tbl_cs = 0x0120
         rom[0x100..0x108].copy_from_slice(&PITCH_REF_SIG);
         rom[0x108..0x10a].copy_from_slice(&0x0120u16.to_le_bytes());

@@ -448,7 +448,13 @@ impl ChannelState {
         }
     }
 
-    fn fetch_step(&mut self, seg: &[u8], pitch_table: &[u16; PITCH_TABLE_LEN], sink: &mut PsgEventSink, cycle: u64) {
+    fn fetch_step(
+        &mut self,
+        seg: &[u8],
+        pitch_table: &[u16; PITCH_TABLE_LEN],
+        sink: &mut PsgEventSink,
+        cycle: u64,
+    ) {
         let mut ops = 0usize;
         while ops < MAX_OPCODES_PER_TICK {
             ops += 1;
@@ -486,42 +492,69 @@ impl ChannelState {
                     self.pc = self.pc.wrapping_add(2);
                 }
                 0xe9 => {
-                    self.peak_and_floor = seg.get(usize::from(self.pc.wrapping_add(1))).copied().unwrap_or(0xf0);
+                    self.peak_and_floor = seg
+                        .get(usize::from(self.pc.wrapping_add(1)))
+                        .copied()
+                        .unwrap_or(0xf0);
                     self.pc = self.pc.wrapping_add(2);
                 }
                 0xea => {
-                    let sw_time = seg.get(usize::from(self.pc.wrapping_add(1))).copied().unwrap_or(0);
-                    let sw_step = seg.get(usize::from(self.pc.wrapping_add(2))).copied().unwrap_or(0);
+                    let sw_time = seg
+                        .get(usize::from(self.pc.wrapping_add(1)))
+                        .copied()
+                        .unwrap_or(0);
+                    let sw_step = seg
+                        .get(usize::from(self.pc.wrapping_add(2)))
+                        .copied()
+                        .unwrap_or(0);
                     self.is_sweep = true;
                     sink.write_port(cycle, 0x8d, sw_time);
                     sink.write_port(cycle, 0x8c, sw_step);
                     self.pc = self.pc.wrapping_add(3);
                 }
                 0xed => {
-                    self.wave_idx = seg.get(usize::from(self.pc.wrapping_add(1))).copied().unwrap_or(0);
+                    self.wave_idx = seg
+                        .get(usize::from(self.pc.wrapping_add(1)))
+                        .copied()
+                        .unwrap_or(0);
                     self.pc = self.pc.wrapping_add(2);
                 }
                 0xee => {
                     self.pc = self.pc.wrapping_add(4);
                 }
                 0xf0 => {
-                    self.attack_param = seg.get(usize::from(self.pc.wrapping_add(1))).copied().unwrap_or(0);
+                    self.attack_param = seg
+                        .get(usize::from(self.pc.wrapping_add(1)))
+                        .copied()
+                        .unwrap_or(0);
                     self.pc = self.pc.wrapping_add(2);
                 }
                 0xf1 => {
-                    self.decay_param = seg.get(usize::from(self.pc.wrapping_add(1))).copied().unwrap_or(0);
+                    self.decay_param = seg
+                        .get(usize::from(self.pc.wrapping_add(1)))
+                        .copied()
+                        .unwrap_or(0);
                     self.pc = self.pc.wrapping_add(2);
                 }
                 0xf2 => {
-                    self.release_param = seg.get(usize::from(self.pc.wrapping_add(1))).copied().unwrap_or(0);
+                    self.release_param = seg
+                        .get(usize::from(self.pc.wrapping_add(1)))
+                        .copied()
+                        .unwrap_or(0);
                     self.pc = self.pc.wrapping_add(2);
                 }
                 0xf3 => {
-                    self.pan = seg.get(usize::from(self.pc.wrapping_add(1))).copied().unwrap_or(0xff);
+                    self.pan = seg
+                        .get(usize::from(self.pc.wrapping_add(1)))
+                        .copied()
+                        .unwrap_or(0xff);
                     self.pc = self.pc.wrapping_add(2);
                 }
                 0xf4 => {
-                    let arg = seg.get(usize::from(self.pc.wrapping_add(1))).copied().unwrap_or(0);
+                    let arg = seg
+                        .get(usize::from(self.pc.wrapping_add(1)))
+                        .copied()
+                        .unwrap_or(0);
                     self.is_noise = true;
                     self.noise_mode = arg & 0x07;
                     sink.write_port(cycle, 0x8e, self.noise_mode | 0x18);
@@ -531,7 +564,10 @@ impl ChannelState {
                     self.pc = self.pc.wrapping_add(1);
                 }
                 0xf6 => {
-                    self.tempo_scale = seg.get(usize::from(self.pc.wrapping_add(1))).copied().unwrap_or(1);
+                    self.tempo_scale = seg
+                        .get(usize::from(self.pc.wrapping_add(1)))
+                        .copied()
+                        .unwrap_or(1);
                     self.pc = self.pc.wrapping_add(2);
                 }
                 0xf7 => {
@@ -562,7 +598,10 @@ impl ChannelState {
                 }
                 0xfd => {
                     if self.loop1_cnt == 0xff {
-                        let cnt = seg.get(usize::from(self.pc.wrapping_add(1))).copied().unwrap_or(1);
+                        let cnt = seg
+                            .get(usize::from(self.pc.wrapping_add(1)))
+                            .copied()
+                            .unwrap_or(1);
                         if cnt == 0x7f {
                             self.pc = self.loop1_pc;
                         } else if cnt <= 1 {
@@ -583,7 +622,10 @@ impl ChannelState {
                 }
                 0xfe => {
                     if self.loop2_cnt == 0xff {
-                        let cnt = seg.get(usize::from(self.pc.wrapping_add(1))).copied().unwrap_or(1);
+                        let cnt = seg
+                            .get(usize::from(self.pc.wrapping_add(1)))
+                            .copied()
+                            .unwrap_or(1);
                         if cnt == 0x7f {
                             self.pc = self.loop2_pc;
                         } else if cnt <= 1 {
@@ -735,13 +777,10 @@ pub fn render_sun_psg_track_wav(
     track_index: usize,
     max_seconds: f32,
 ) -> Result<Vec<u8>> {
-    let track = disc
-        .tracks
-        .get(track_index)
-        .ok_or(Error::InvalidField {
-            what: "sound track index",
-            value: track_index as u64,
-        })?;
+    let track = disc.tracks.get(track_index).ok_or(Error::InvalidField {
+        what: "sound track index",
+        value: track_index as u64,
+    })?;
     let seg_end = disc
         .segment_file_offset
         .saturating_add(0x10000)

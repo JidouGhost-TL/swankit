@@ -113,12 +113,10 @@ pub fn write_file(image: &mut [u8], name: &[u8], payload: &[u8]) -> Result<()> {
     };
     let allocation_bytes = usize::from(blocks) * BLOCK_WIDTH;
     if payload.len() > allocation_bytes {
-        return Err(bad(
-            "payload exceeds Freya SoftFS file block allocation",
-        ));
+        return Err(bad("payload exceeds Freya SoftFS file block allocation"));
     }
-    let new_size = u32::try_from(payload.len())
-        .map_err(|_| bad("Freya SoftFS payload size overflows u32"))?;
+    let new_size =
+        u32::try_from(payload.len()).map_err(|_| bad("Freya SoftFS payload size overflows u32"))?;
 
     patch_bytes(image, offset, payload)?;
     if payload.len() < old_len {
@@ -233,7 +231,10 @@ mod tests {
         // Growing within the 128-byte block allocation succeeds.
         let grown = vec![0xABu8; 128];
         write_file(&mut img, b"first.dat", &grown).unwrap();
-        assert_eq!(read_file(&img, b"first.dat").unwrap().bytes, grown.as_slice());
+        assert_eq!(
+            read_file(&img, b"first.dat").unwrap().bytes,
+            grown.as_slice()
+        );
 
         // Exceeding the 128-byte block allocation fails without mutating image.
         let before_err = img.clone();

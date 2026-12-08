@@ -6,9 +6,7 @@ use std::{
     cell::Cell,
     path::{Component, Path},
 };
-use ws_patch::{
-    create, ApplyOptions, GrowthPolicy, OverlapPolicy, Patch, DEFAULT_MAX_OUTPUT_SIZE,
-};
+use ws_patch::{create, ApplyOptions, GrowthPolicy, OverlapPolicy, Patch, DEFAULT_MAX_OUTPUT_SIZE};
 
 struct PatchDigest {
     root: std::path::PathBuf,

@@ -17,10 +17,10 @@ use ws_compress::{
     lzss_msb_distance12, lzss_ring16, lzss_token_be, lzss_token_be_msb11, lzss_u16_zero,
     lzss_u8_neg12_zero, map_pair24_rle, map_row_rle, map_word16_rle, mask16_fill, nibble_eg1_rle,
     nibble_lzss_ring8, nibble_word_rle, okumura, planar_rle, planar_rle_len16, rle16_bit15,
-    rle2_double_byte, rle_77ee, rle_bit7_ff, rle_lz4_cmd,
-    rle_pcm_00, rle_word_7b, rowdict_rle, strided_rle, tile_2x2_bits, tile_xor_pack, tiledict_rle,
-    tilemap_2bit, tilemap_word_rle, unary16_lz_rle_inc, wave_4bit_packed, word_rle_00,
-    word_rle_flag, zero_rle16, BitOrder, DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
+    rle2_double_byte, rle_77ee, rle_bit7_ff, rle_lz4_cmd, rle_pcm_00, rle_word_7b, rowdict_rle,
+    strided_rle, tile_2x2_bits, tile_xor_pack, tiledict_rle, tilemap_2bit, tilemap_word_rle,
+    unary16_lz_rle_inc, wave_4bit_packed, word_rle_00, word_rle_flag, zero_rle16, BitOrder,
+    DecodeOutcome, MAX_DECODED, MAX_STREAM_DECODED,
 };
 
 fn prng_bytes(len: usize, mut state: u64) -> Vec<u8> {
@@ -94,10 +94,7 @@ where
                 let dec = decode(&enc, max_limit).unwrap_or_else(|e| {
                     panic!("{name} [{label}]: decode failed after encode: {e:?}")
                 });
-                assert_eq!(
-                    dec.bytes, payload,
-                    "{name} [{label}]: round-trip mismatch"
-                );
+                assert_eq!(dec.bytes, payload, "{name} [{label}]: round-trip mismatch");
                 if label == "alternating-512" {
                     encoded_512 = Some(enc);
                 } else {
@@ -255,35 +252,180 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
     type EncodeFn = fn(&[u8]) -> Result<Vec<u8>>;
     type DecodeFn = fn(&[u8], usize) -> Result<DecodeOutcome>;
     let standard_codecs: Vec<(&'static str, EncodeFn, DecodeFn, usize)> = vec![
-        ("ws-byte-lzss-ring8", byte_lzss_ring8::encode, byte_lzss_ring8::decode, MAX_DECODED),
-        ("ws-counted-word-lz", counted_word_lz::encode, counted_word_lz::decode, MAX_DECODED),
-        ("ws-dict16-rle", dict16_rle::encode, dict16_rle::decode, MAX_DECODED),
-        ("ws-lz-bits-16", lz_bits_16::encode, lz_bits_16::decode, MAX_DECODED),
-        ("ws-lz-rle-7f", lz_rle_7f::encode, lz_rle_7f::decode, MAX_DECODED),
-        ("ws-lz-tile-7b", lz_tile_7b::encode, lz_tile_7b::decode, MAX_DECODED),
-        ("ws-lz-u8-zero", lz_u8_zero::encode, lz_u8_zero::decode, MAX_DECODED),
-        ("ws-lz-word16-msb", lz_word16_msb::encode, lz_word16_msb::decode, MAX_DECODED),
-        ("ws-lz-word-counted", lz_word_counted::encode, lz_word_counted::decode, MAX_DECODED),
-        ("ws-lzss-11-5", lzss_11_5::encode, lzss_11_5::decode, MAX_DECODED),
-        ("ws-lzss-11-5-direct", lzss_11_5_direct::encode, lzss_11_5_direct::decode, MAX_DECODED),
-        ("ws-lzss-12-4-msb", lzss_12_4_msb::encode, lzss_12_4_msb::decode, MAX_DECODED),
-        ("ws-lzss-bandai-g", lzss_bandai_g::encode, lzss_bandai_g::decode, MAX_DECODED),
-        ("ws-lzss-token-be", lzss_token_be::encode, lzss_token_be::decode, MAX_DECODED),
-        ("ws-lzss-u16-zero", lzss_u16_zero::encode, lzss_u16_zero::decode, MAX_DECODED),
-        ("ws-nibble-lzss-ring8", nibble_lzss_ring8::encode, nibble_lzss_ring8::decode, MAX_DECODED),
-        ("ws-rle16-bit15", rle16_bit15::encode, rle16_bit15::decode, MAX_STREAM_DECODED),
-        ("ws-rle-77ee", rle_77ee::encode, rle_77ee::decode, MAX_STREAM_DECODED),
-        ("ws-rle-lz4-cmd", rle_lz4_cmd::encode, rle_lz4_cmd::decode, MAX_STREAM_DECODED),
-        ("ws-rle-pcm-00", rle_pcm_00::encode, rle_pcm_00::decode, MAX_STREAM_DECODED),
-        ("ws-rle-word-7b", rle_word_7b::encode, rle_word_7b::decode, MAX_STREAM_DECODED),
-        ("ws-tile-xor-pack", tile_xor_pack::encode, tile_xor_pack::decode, MAX_DECODED),
-        ("ws-word-rle-flag", word_rle_flag::encode, word_rle_flag::decode, MAX_DECODED),
-        ("ws-zero-rle16", zero_rle16::encode, zero_rle16::decode, MAX_STREAM_DECODED),
-        ("ws-lzss-u8-neg12-zero", lzss_u8_neg12_zero::encode, lzss_u8_neg12_zero::decode, MAX_DECODED),
-        ("ws-lz-bit8-msb", lz_bit8_msb::encode, lz_bit8_msb::decode, MAX_DECODED),
-        ("ws-lz16-cmd-neg16", lz16_cmd_neg16::encode, lz16_cmd_neg16::decode, MAX_DECODED),
-        ("ws-lz-cmd8-d12-zero", lz_cmd8_d12_zero::encode, lz_cmd8_d12_zero::decode, MAX_DECODED),
-        ("ws-nibble-eg1-rle", nibble_eg1_rle::encode, nibble_eg1_rle::decode, MAX_DECODED),
+        (
+            "ws-byte-lzss-ring8",
+            byte_lzss_ring8::encode,
+            byte_lzss_ring8::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-counted-word-lz",
+            counted_word_lz::encode,
+            counted_word_lz::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-dict16-rle",
+            dict16_rle::encode,
+            dict16_rle::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lz-bits-16",
+            lz_bits_16::encode,
+            lz_bits_16::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lz-rle-7f",
+            lz_rle_7f::encode,
+            lz_rle_7f::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lz-tile-7b",
+            lz_tile_7b::encode,
+            lz_tile_7b::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lz-u8-zero",
+            lz_u8_zero::encode,
+            lz_u8_zero::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lz-word16-msb",
+            lz_word16_msb::encode,
+            lz_word16_msb::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lz-word-counted",
+            lz_word_counted::encode,
+            lz_word_counted::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lzss-11-5",
+            lzss_11_5::encode,
+            lzss_11_5::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lzss-11-5-direct",
+            lzss_11_5_direct::encode,
+            lzss_11_5_direct::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lzss-12-4-msb",
+            lzss_12_4_msb::encode,
+            lzss_12_4_msb::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lzss-bandai-g",
+            lzss_bandai_g::encode,
+            lzss_bandai_g::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lzss-token-be",
+            lzss_token_be::encode,
+            lzss_token_be::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lzss-u16-zero",
+            lzss_u16_zero::encode,
+            lzss_u16_zero::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-nibble-lzss-ring8",
+            nibble_lzss_ring8::encode,
+            nibble_lzss_ring8::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-rle16-bit15",
+            rle16_bit15::encode,
+            rle16_bit15::decode,
+            MAX_STREAM_DECODED,
+        ),
+        (
+            "ws-rle-77ee",
+            rle_77ee::encode,
+            rle_77ee::decode,
+            MAX_STREAM_DECODED,
+        ),
+        (
+            "ws-rle-lz4-cmd",
+            rle_lz4_cmd::encode,
+            rle_lz4_cmd::decode,
+            MAX_STREAM_DECODED,
+        ),
+        (
+            "ws-rle-pcm-00",
+            rle_pcm_00::encode,
+            rle_pcm_00::decode,
+            MAX_STREAM_DECODED,
+        ),
+        (
+            "ws-rle-word-7b",
+            rle_word_7b::encode,
+            rle_word_7b::decode,
+            MAX_STREAM_DECODED,
+        ),
+        (
+            "ws-tile-xor-pack",
+            tile_xor_pack::encode,
+            tile_xor_pack::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-word-rle-flag",
+            word_rle_flag::encode,
+            word_rle_flag::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-zero-rle16",
+            zero_rle16::encode,
+            zero_rle16::decode,
+            MAX_STREAM_DECODED,
+        ),
+        (
+            "ws-lzss-u8-neg12-zero",
+            lzss_u8_neg12_zero::encode,
+            lzss_u8_neg12_zero::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lz-bit8-msb",
+            lz_bit8_msb::encode,
+            lz_bit8_msb::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lz16-cmd-neg16",
+            lz16_cmd_neg16::encode,
+            lz16_cmd_neg16::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-lz-cmd8-d12-zero",
+            lz_cmd8_d12_zero::encode,
+            lz_cmd8_d12_zero::decode,
+            MAX_DECODED,
+        ),
+        (
+            "ws-nibble-eg1-rle",
+            nibble_eg1_rle::encode,
+            nibble_eg1_rle::decode,
+            MAX_DECODED,
+        ),
     ];
     for (name, enc, dec, limit) in standard_codecs {
         run_standard_codec(name, enc, dec, limit);
@@ -317,7 +459,11 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
             let enc = lzss_ring16::encode(&data).unwrap();
             let dec = lzss_ring16::decode(&enc, Some(data.len()), MAX_DECODED).unwrap();
             assert_eq!(dec.bytes, data, "{name} sized roundtrip: {case_name}");
-            assert_eq!(dec.consumed, enc.len(), "{name} sized consumed: {case_name}");
+            assert_eq!(
+                dec.consumed,
+                enc.len(),
+                "{name} sized consumed: {case_name}"
+            );
         }
         tested.push(name);
     }
@@ -364,7 +510,9 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
                 enc_512 = Some(enc);
             }
         }
-        check_max_output_cap(name, &enc_512.unwrap(), |s, m| lz_rle_pat::decode(s, 512, m));
+        check_max_output_cap(name, &enc_512.unwrap(), |s, m| {
+            lz_rle_pat::decode(s, 512, m)
+        });
         tested.push(name);
     }
 
@@ -431,7 +579,12 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         // Also test 2-plane mode on 512 B
         let alt = alternating_bytes(512);
         let enc2 = rle2_double_byte::encode(&alt, 2).unwrap();
-        assert_eq!(rle2_double_byte::decode(&enc2, 2, MAX_DECODED).unwrap().bytes, alt);
+        assert_eq!(
+            rle2_double_byte::decode(&enc2, 2, MAX_DECODED)
+                .unwrap()
+                .bytes,
+            alt
+        );
         check_truncation_no_panic(name, &enc2, |s, m| rle2_double_byte::decode(s, 2, m));
         check_max_output_cap(name, &enc2, |s, m| rle2_double_byte::decode(s, 2, m));
         tested.push(name);
@@ -466,7 +619,12 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
             ("all-0x00-512", 16, 16, vec![0x00; 512]),
             ("all-0xFF-512", 16, 16, map_512(vec![0xFF; 512])),
             ("alternating-512", 16, 16, map_512(alternating_bytes(512))),
-            ("prng-4k", 64, 32, map_512(prng_bytes(4096, 0xABCD_EF01_2345_6789))),
+            (
+                "prng-4k",
+                64,
+                32,
+                map_512(prng_bytes(4096, 0xABCD_EF01_2345_6789)),
+            ),
         ];
         let mut enc_512 = None;
         for (label, w, h, payload) in cases {
@@ -502,7 +660,8 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         for (label, raw) in adversarial_payloads() {
             let payload = quantize(raw);
             let enc = huffman_static::encode(&payload, &tree).unwrap();
-            let dec = huffman_static::decode(&enc, &tree, Some(payload.len()), MAX_DECODED).unwrap();
+            let dec =
+                huffman_static::decode(&enc, &tree, Some(payload.len()), MAX_DECODED).unwrap();
             assert_eq!(dec.bytes, payload, "{name} [{label}]");
             check_truncation_no_panic(name, &enc, |s, m| {
                 huffman_static::decode(s, &tree, Some(payload.len()), m)
@@ -530,7 +689,11 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         for (label, payload) in adversarial_payloads() {
             let enc = dpcm_4bit_nibble::encode(&payload).unwrap();
             let dec = dpcm_4bit_nibble::decode(&enc, MAX_STREAM_DECODED).unwrap();
-            assert_eq!(dec.bytes.len(), payload.len(), "{name} [{label}]: length mismatch");
+            assert_eq!(
+                dec.bytes.len(),
+                payload.len(),
+                "{name} [{label}]: length mismatch"
+            );
             check_truncation_no_panic(name, &enc, dpcm_4bit_nibble::decode);
             if label == "alternating-512" {
                 enc_512 = Some(enc);
@@ -588,7 +751,11 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
             match dpcm_6bit::encode(&payload) {
                 Ok(enc) => {
                     let dec = dpcm_6bit::decode(&enc, MAX_STREAM_DECODED).unwrap();
-                    assert_eq!(dec.bytes.len(), payload.len(), "{name} [{label}]: length mismatch");
+                    assert_eq!(
+                        dec.bytes.len(),
+                        payload.len(),
+                        "{name} [{label}]: length mismatch"
+                    );
                     check_truncation_no_panic(name, &enc, dpcm_6bit::decode);
                     if label == "alternating-512" {
                         enc_512 = Some(enc);
@@ -635,7 +802,10 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         let mut enc_512 = None;
         for (label, payload) in adversarial_payloads() {
             let enc = encode_flag16_distance11_literal(&payload);
-            assert_eq!(flag16_distance11::decoded_size(&enc).unwrap(), payload.len());
+            assert_eq!(
+                flag16_distance11::decoded_size(&enc).unwrap(),
+                payload.len()
+            );
             let dec = flag16_distance11::decode(&enc, MAX_DECODED).unwrap();
             assert_eq!(dec.bytes, payload, "{name} [{label}]");
             check_truncation_no_panic(name, &enc, flag16_distance11::decode);
@@ -689,14 +859,14 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
             let enc = encode_lzss_12_ext_literal(&payload);
             let dec = lzss_12_ext::decode(&enc, payload.len(), MAX_DECODED).unwrap();
             assert_eq!(dec.bytes, payload, "{name} [{label}]");
-            check_truncation_no_panic(name, &enc, |s, m| {
-                lzss_12_ext::decode(s, payload.len(), m)
-            });
+            check_truncation_no_panic(name, &enc, |s, m| lzss_12_ext::decode(s, payload.len(), m));
             if label == "alternating-512" {
                 enc_512 = Some(enc);
             }
         }
-        check_max_output_cap(name, &enc_512.unwrap(), |s, m| lzss_12_ext::decode(s, 512, m));
+        check_max_output_cap(name, &enc_512.unwrap(), |s, m| {
+            lzss_12_ext::decode(s, 512, m)
+        });
         tested.push(name);
     }
 
@@ -765,7 +935,10 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         // 255 groups = 4080 B max for mask16-fill
         let prng_max = prng_bytes(255 * 16, 0x9999_AAAA_BBBB_CCCC);
         let enc_max = encode_mask16_fill_literal(&prng_max);
-        assert_eq!(mask16_fill::decode(&enc_max, MAX_DECODED).unwrap().bytes, prng_max);
+        assert_eq!(
+            mask16_fill::decode(&enc_max, MAX_DECODED).unwrap().bytes,
+            prng_max
+        );
         check_truncation_no_panic(name, &enc_max, mask16_fill::decode);
         check_max_output_cap(name, &enc_512.unwrap(), mask16_fill::decode);
         tested.push(name);
@@ -824,9 +997,15 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
     };
     let map_cases: Vec<(&str, Vec<u8>)> = vec![
         ("solid-0", vec![0u8; 512]),
-        ("solid-max", (0..256).flat_map(|_| 0x03ffu16.to_le_bytes()).collect()),
+        (
+            "solid-max",
+            (0..256).flat_map(|_| 0x03ffu16.to_le_bytes()).collect(),
+        ),
         ("alternating-512", mask_10bit(&alternating_bytes(512))),
-        ("prng-512", mask_10bit(&prng_bytes(512, 0x1357_2468_9999_0001))),
+        (
+            "prng-512",
+            mask_10bit(&prng_bytes(512, 0x1357_2468_9999_0001)),
+        ),
     ];
     for (name, enc_fn, dec_fn) in [
         (
@@ -852,7 +1031,11 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
             }
         }
         for bad in [&[][..], &[0x42], &[0x12, 0x34], &[0u8; 510], &[0u8; 514]] {
-            assert!(enc_fn(bad).is_err(), "{name}: should reject len={}", bad.len());
+            assert!(
+                enc_fn(bad).is_err(),
+                "{name}: should reject len={}",
+                bad.len()
+            );
         }
         check_max_output_cap(name, &enc_512.unwrap(), dec_fn);
         tested.push(name);
@@ -874,8 +1057,14 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         let tm_cases = [
             ("1x1-zero", make_tm(1, 1, 0x0000, &[0x00, 0x00])),
             ("16x16-zeros", make_tm(16, 16, 0x4000, &vec![0u8; 512])),
-            ("16x16-ff-masked", make_tm(16, 16, 0xc000, &vec![0xffu8; 512])),
-            ("16x16-alt", make_tm(16, 16, 0x8000, &alternating_bytes(512))),
+            (
+                "16x16-ff-masked",
+                make_tm(16, 16, 0xc000, &vec![0xffu8; 512]),
+            ),
+            (
+                "16x16-alt",
+                make_tm(16, 16, 0x8000, &alternating_bytes(512)),
+            ),
             (
                 "32x32-prng",
                 make_tm(32, 32, 0xfc00, &prng_bytes(2048, 0x4455_6677_8899_aabb)),
@@ -980,7 +1169,10 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
             ("empty", Vec::new()),
             ("1-tile", make_from_tiles(&[0])),
             ("repeats-512b", make_from_tiles(&[7; 16])),
-            ("inc-512b", make_from_tiles(&(10..26u16).collect::<Vec<_>>())),
+            (
+                "inc-512b",
+                make_from_tiles(&(10..26u16).collect::<Vec<_>>()),
+            ),
             (
                 "mixed-4k",
                 make_from_tiles(&(0..128u16).map(|i| (i * 17) & 0xff).collect::<Vec<_>>()),
@@ -1188,7 +1380,10 @@ fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_65_cod
         corpora.push(vec![0x00; len]);
         corpora.push(vec![0xFF; len]);
         corpora.push(alternating_bytes(len));
-        corpora.push(prng_bytes(len, 0xDEAD_BEEF_0000_0001u64.wrapping_add(len as u64)));
+        corpora.push(prng_bytes(
+            len,
+            0xDEAD_BEEF_0000_0001u64.wrapping_add(len as u64),
+        ));
     }
 
     let check = |name: &str, src: &[u8], limit: usize, res: Result<DecodeOutcome>| {
@@ -1210,76 +1405,361 @@ fn adversarial_malformed_streams_never_panic_or_violate_bounds_across_all_65_cod
 
     for src in &corpora {
         for &limit in &[0usize, 8, 512] {
-            check("ws-byte-lzss-ring8", src, limit, byte_lzss_ring8::decode(src, limit));
-            check("ws-counted-word-lz", src, limit, counted_word_lz::decode(src, limit));
+            check(
+                "ws-byte-lzss-ring8",
+                src,
+                limit,
+                byte_lzss_ring8::decode(src, limit),
+            );
+            check(
+                "ws-counted-word-lz",
+                src,
+                limit,
+                counted_word_lz::decode(src, limit),
+            );
             check("ws-dict16-rle", src, limit, dict16_rle::decode(src, limit));
-            check("ws-dpcm-4bit-nibble", src, limit, dpcm_4bit_nibble::decode(src, limit));
-            check("ws-dpcm-4bit-sm", src, limit, dpcm_4bit_sm::decode(src, limit));
+            check(
+                "ws-dpcm-4bit-nibble",
+                src,
+                limit,
+                dpcm_4bit_nibble::decode(src, limit),
+            );
+            check(
+                "ws-dpcm-4bit-sm",
+                src,
+                limit,
+                dpcm_4bit_sm::decode(src, limit),
+            );
             check("ws-dpcm-6bit", src, limit, dpcm_6bit::decode(src, limit));
-            check("ws-flag16-distance11", src, limit, flag16_distance11::decode(src, limit));
-            check("ws-huffman-static", src, limit, huffman_static::decode(src, &tree, None, limit));
-            check("ws-huffman-static-sized", src, limit, huffman_static::decode(src, &tree, Some(limit.min(32)), limit));
+            check(
+                "ws-flag16-distance11",
+                src,
+                limit,
+                flag16_distance11::decode(src, limit),
+            );
+            check(
+                "ws-huffman-static",
+                src,
+                limit,
+                huffman_static::decode(src, &tree, None, limit),
+            );
+            check(
+                "ws-huffman-static-sized",
+                src,
+                limit,
+                huffman_static::decode(src, &tree, Some(limit.min(32)), limit),
+            );
             check("ws-lz44", src, limit, lz44::decode(src, None, limit));
             check("ws-lz-bits-16", src, limit, lz_bits_16::decode(src, limit));
-            check("ws-lz-command16-lsb", src, limit, lz_command16_lsb::decode(src, limit));
+            check(
+                "ws-lz-command16-lsb",
+                src,
+                limit,
+                lz_command16_lsb::decode(src, limit),
+            );
             check("ws-lz-rle-7f", src, limit, lz_rle_7f::decode(src, limit));
-            check("ws-lz-rle-pat", src, limit, lz_rle_pat::decode(src, limit.min(32), limit));
+            check(
+                "ws-lz-rle-pat",
+                src,
+                limit,
+                lz_rle_pat::decode(src, limit.min(32), limit),
+            );
             check("ws-lz-tile-7b", src, limit, lz_tile_7b::decode(src, limit));
             check("ws-lz-u8-zero", src, limit, lz_u8_zero::decode(src, limit));
-            check("ws-lz-word16-msb", src, limit, lz_word16_msb::decode(src, limit));
-            check("ws-lz-word-counted", src, limit, lz_word_counted::decode(src, limit));
+            check(
+                "ws-lz-word16-msb",
+                src,
+                limit,
+                lz_word16_msb::decode(src, limit),
+            );
+            check(
+                "ws-lz-word-counted",
+                src,
+                limit,
+                lz_word_counted::decode(src, limit),
+            );
             check("ws-lzs2", src, limit, lzs2::decode(src, limit));
             check("ws-lzss-11-5", src, limit, lzss_11_5::decode(src, limit));
-            check("ws-lzss-11-5-direct", src, limit, lzss_11_5_direct::decode(src, limit));
-            check("ws-lzss-12", src, limit, lzss_12::decode(src, limit.min(32), limit));
-            check("ws-lzss-12-4-msb", src, limit, lzss_12_4_msb::decode(src, limit));
-            check("ws-lzss-12-ext", src, limit, lzss_12_ext::decode(src, limit.min(32), limit));
-            check("ws-lzss-bandai-g", src, limit, lzss_bandai_g::decode(src, limit));
-            check("ws-lzss-bandai-g-2p", src, limit, lzss_bandai_g::decode_2plane(src, 0, limit));
-            check("ws-lzss-be-units", src, limit, lzss_be_units::decode(src, 16, 16, limit));
-            check("ws-lzss-msb-distance12", src, limit, lzss_msb_distance12::decode(src, limit.min(32), limit));
-            check("ws-lzss-token-be", src, limit, lzss_token_be::decode(src, limit));
-            check("ws-lzss-u16-zero", src, limit, lzss_u16_zero::decode(src, limit));
-            check("ws-mask16-fill", src, limit, mask16_fill::decode(src, limit));
-            check("ws-nibble-lzss-ring8", src, limit, nibble_lzss_ring8::decode(src, limit));
-            check("ws-okumura-lzss", src, limit, okumura::decode(src, limit.min(32), BitOrder::LsbFirst, 0, limit));
+            check(
+                "ws-lzss-11-5-direct",
+                src,
+                limit,
+                lzss_11_5_direct::decode(src, limit),
+            );
+            check(
+                "ws-lzss-12",
+                src,
+                limit,
+                lzss_12::decode(src, limit.min(32), limit),
+            );
+            check(
+                "ws-lzss-12-4-msb",
+                src,
+                limit,
+                lzss_12_4_msb::decode(src, limit),
+            );
+            check(
+                "ws-lzss-12-ext",
+                src,
+                limit,
+                lzss_12_ext::decode(src, limit.min(32), limit),
+            );
+            check(
+                "ws-lzss-bandai-g",
+                src,
+                limit,
+                lzss_bandai_g::decode(src, limit),
+            );
+            check(
+                "ws-lzss-bandai-g-2p",
+                src,
+                limit,
+                lzss_bandai_g::decode_2plane(src, 0, limit),
+            );
+            check(
+                "ws-lzss-be-units",
+                src,
+                limit,
+                lzss_be_units::decode(src, 16, 16, limit),
+            );
+            check(
+                "ws-lzss-msb-distance12",
+                src,
+                limit,
+                lzss_msb_distance12::decode(src, limit.min(32), limit),
+            );
+            check(
+                "ws-lzss-token-be",
+                src,
+                limit,
+                lzss_token_be::decode(src, limit),
+            );
+            check(
+                "ws-lzss-u16-zero",
+                src,
+                limit,
+                lzss_u16_zero::decode(src, limit),
+            );
+            check(
+                "ws-mask16-fill",
+                src,
+                limit,
+                mask16_fill::decode(src, limit),
+            );
+            check(
+                "ws-nibble-lzss-ring8",
+                src,
+                limit,
+                nibble_lzss_ring8::decode(src, limit),
+            );
+            check(
+                "ws-okumura-lzss",
+                src,
+                limit,
+                okumura::decode(src, limit.min(32), BitOrder::LsbFirst, 0, limit),
+            );
             check("ws-planar-rle", src, limit, planar_rle::decode(src, limit));
-            check("ws-rle16-bit15", src, limit, rle16_bit15::decode(src, limit));
-            check("ws-rle2-double-byte", src, limit, rle2_double_byte::decode(src, 1, limit));
+            check(
+                "ws-rle16-bit15",
+                src,
+                limit,
+                rle16_bit15::decode(src, limit),
+            );
+            check(
+                "ws-rle2-double-byte",
+                src,
+                limit,
+                rle2_double_byte::decode(src, 1, limit),
+            );
             check("ws-rle-77ee", src, limit, rle_77ee::decode(src, limit));
-            check("ws-rle-lz4-cmd", src, limit, rle_lz4_cmd::decode(src, limit));
+            check(
+                "ws-rle-lz4-cmd",
+                src,
+                limit,
+                rle_lz4_cmd::decode(src, limit),
+            );
             check("ws-rle-pcm-00", src, limit, rle_pcm_00::decode(src, limit));
-            check("ws-rle-word-7b", src, limit, rle_word_7b::decode(src, limit));
-            check("ws-strided-rle", src, limit, strided_rle::decode(src, 4, limit));
-            check("ws-tile-xor-pack", src, limit, tile_xor_pack::decode(src, limit));
-            check("ws-tilemap-2bit", src, limit, tilemap_2bit::decode(src, limit));
-            check("ws-wave-4bit-packed", src, limit, wave_4bit_packed::decode(src, limit));
-            check("ws-word-rle-00", src, limit, word_rle_00::decode(src, None, limit));
-            check("ws-word-rle-flag", src, limit, word_rle_flag::decode(src, limit));
+            check(
+                "ws-rle-word-7b",
+                src,
+                limit,
+                rle_word_7b::decode(src, limit),
+            );
+            check(
+                "ws-strided-rle",
+                src,
+                limit,
+                strided_rle::decode(src, 4, limit),
+            );
+            check(
+                "ws-tile-xor-pack",
+                src,
+                limit,
+                tile_xor_pack::decode(src, limit),
+            );
+            check(
+                "ws-tilemap-2bit",
+                src,
+                limit,
+                tilemap_2bit::decode(src, limit),
+            );
+            check(
+                "ws-wave-4bit-packed",
+                src,
+                limit,
+                wave_4bit_packed::decode(src, limit),
+            );
+            check(
+                "ws-word-rle-00",
+                src,
+                limit,
+                word_rle_00::decode(src, None, limit),
+            );
+            check(
+                "ws-word-rle-flag",
+                src,
+                limit,
+                word_rle_flag::decode(src, limit),
+            );
             check("ws-zero-rle16", src, limit, zero_rle16::decode(src, limit));
-            check("ws-lzss-u8-neg12-zero", src, limit, lzss_u8_neg12_zero::decode(src, limit));
-            check("ws-lz77-var8-msb", src, limit, lz77_var8_msb::decode(src, limit));
-            check("ws-lz-bit8-msb", src, limit, lz_bit8_msb::decode(src, limit));
-            check("ws-lz16-cmd-neg16", src, limit, lz16_cmd_neg16::decode(src, limit));
-            check("ws-lzss-ring16", src, limit, lzss_ring16::decode(src, None, limit));
-            check("ws-lzss-ring16-sized", src, limit, lzss_ring16::decode(src, Some(limit.min(32)), limit));
-            check("ws-lz-cmd8-d12-zero", src, limit, lz_cmd8_d12_zero::decode(src, limit));
-            check("ws-nibble-eg1-rle", src, limit, nibble_eg1_rle::decode(src, limit));
-            check("ws-tile-2x2-bits", src, limit, tile_2x2_bits::decode(src, limit));
-            check("ws-map-pair24-rle", src, limit, map_pair24_rle::decode(src, limit));
-            check("ws-map-word16-rle", src, limit, map_word16_rle::decode(src, limit));
-            check("ws-tilemap-word-rle", src, limit, tilemap_word_rle::decode(src, limit));
-            check("ws-rowdict-rle", src, limit, rowdict_rle::decode(src, &row_dict, None, limit));
-            check("ws-rowdict-rle-sized", src, limit, rowdict_rle::decode(src, &row_dict, Some((limit.min(32) / 4) * 4), limit));
-            check("ws-tiledict-rle", src, limit, tiledict_rle::decode(src, &tile_dict, None, limit));
-            check("ws-tiledict-rle-sized", src, limit, tiledict_rle::decode(src, &tile_dict, Some((limit.min(64) / 32) * 32), limit));
-            check("ws-unary16-lz-rle-inc", src, limit, unary16_lz_rle_inc::decode(src, limit));
-            check("ws-nibble-word-rle", src, limit, nibble_word_rle::decode(src, limit));
-            check("ws-huffman-lsb-table256", src, limit, huffman_lsb_table256::decode(src, &huff256_dict, limit));
-            check("ws-map-row-rle", src, limit, map_row_rle::decode(src, limit));
-            check("ws-rle-bit7-ff", src, limit, rle_bit7_ff::decode(src, limit));
-            check("ws-lzss-token-be-msb11", src, limit, lzss_token_be_msb11::decode(src, limit));
-            check("ws-planar-rle-len16", src, limit, planar_rle_len16::decode(src, limit));
+            check(
+                "ws-lzss-u8-neg12-zero",
+                src,
+                limit,
+                lzss_u8_neg12_zero::decode(src, limit),
+            );
+            check(
+                "ws-lz77-var8-msb",
+                src,
+                limit,
+                lz77_var8_msb::decode(src, limit),
+            );
+            check(
+                "ws-lz-bit8-msb",
+                src,
+                limit,
+                lz_bit8_msb::decode(src, limit),
+            );
+            check(
+                "ws-lz16-cmd-neg16",
+                src,
+                limit,
+                lz16_cmd_neg16::decode(src, limit),
+            );
+            check(
+                "ws-lzss-ring16",
+                src,
+                limit,
+                lzss_ring16::decode(src, None, limit),
+            );
+            check(
+                "ws-lzss-ring16-sized",
+                src,
+                limit,
+                lzss_ring16::decode(src, Some(limit.min(32)), limit),
+            );
+            check(
+                "ws-lz-cmd8-d12-zero",
+                src,
+                limit,
+                lz_cmd8_d12_zero::decode(src, limit),
+            );
+            check(
+                "ws-nibble-eg1-rle",
+                src,
+                limit,
+                nibble_eg1_rle::decode(src, limit),
+            );
+            check(
+                "ws-tile-2x2-bits",
+                src,
+                limit,
+                tile_2x2_bits::decode(src, limit),
+            );
+            check(
+                "ws-map-pair24-rle",
+                src,
+                limit,
+                map_pair24_rle::decode(src, limit),
+            );
+            check(
+                "ws-map-word16-rle",
+                src,
+                limit,
+                map_word16_rle::decode(src, limit),
+            );
+            check(
+                "ws-tilemap-word-rle",
+                src,
+                limit,
+                tilemap_word_rle::decode(src, limit),
+            );
+            check(
+                "ws-rowdict-rle",
+                src,
+                limit,
+                rowdict_rle::decode(src, &row_dict, None, limit),
+            );
+            check(
+                "ws-rowdict-rle-sized",
+                src,
+                limit,
+                rowdict_rle::decode(src, &row_dict, Some((limit.min(32) / 4) * 4), limit),
+            );
+            check(
+                "ws-tiledict-rle",
+                src,
+                limit,
+                tiledict_rle::decode(src, &tile_dict, None, limit),
+            );
+            check(
+                "ws-tiledict-rle-sized",
+                src,
+                limit,
+                tiledict_rle::decode(src, &tile_dict, Some((limit.min(64) / 32) * 32), limit),
+            );
+            check(
+                "ws-unary16-lz-rle-inc",
+                src,
+                limit,
+                unary16_lz_rle_inc::decode(src, limit),
+            );
+            check(
+                "ws-nibble-word-rle",
+                src,
+                limit,
+                nibble_word_rle::decode(src, limit),
+            );
+            check(
+                "ws-huffman-lsb-table256",
+                src,
+                limit,
+                huffman_lsb_table256::decode(src, &huff256_dict, limit),
+            );
+            check(
+                "ws-map-row-rle",
+                src,
+                limit,
+                map_row_rle::decode(src, limit),
+            );
+            check(
+                "ws-rle-bit7-ff",
+                src,
+                limit,
+                rle_bit7_ff::decode(src, limit),
+            );
+            check(
+                "ws-lzss-token-be-msb11",
+                src,
+                limit,
+                lzss_token_be_msb11::decode(src, limit),
+            );
+            check(
+                "ws-planar-rle-len16",
+                src,
+                limit,
+                planar_rle_len16::decode(src, limit),
+            );
         }
     }
 }

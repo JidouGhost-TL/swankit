@@ -114,7 +114,11 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
             }
             let b = (src[flags_ptr] >> bit_idx) & 1;
             bit_idx += 1;
-            if b == 0 { 2 } else { 1 }
+            if b == 0 {
+                2
+            } else {
+                1
+            }
         } else {
             if bit_idx == 4 {
                 flags_ptr += 1;
@@ -207,7 +211,11 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             value: 0,
         });
     }
-    let mode = if src.len().is_multiple_of(32) { 0x01 } else { 0x00 };
+    let mode = if src.len().is_multiple_of(32) {
+        0x01
+    } else {
+        0x00
+    };
     encode_with_mode(src, mode)
 }
 
@@ -350,9 +358,6 @@ mod tests {
             Err(Error::Truncated { .. })
         ));
         assert!(decode(&enc[..enc.len() - 1], MAX_DECODED).is_err());
-        assert!(matches!(
-            decode(&enc, 32),
-            Err(Error::ResourceLimit { .. })
-        ));
+        assert!(matches!(decode(&enc, 32), Err(Error::ResourceLimit { .. })));
     }
 }

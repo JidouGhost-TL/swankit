@@ -29,8 +29,8 @@ const STACK_DEPTH: usize = 4;
 /// `cli; push ds; push es; push bp; push di; push si; mov ax, 0x0780; mov bp, ax;`
 /// `mov ax, 0x1000; mov ds, ax; mov al, 0x1c; out 0x8f, al; in al, 0x90; and al, 0x7f; out 0x90, al`
 const START_SIG: &[u8] = &[
-    0xfa, 0x1e, 0x06, 0x55, 0x57, 0x56, 0xb8, 0x80, 0x07, 0x8b, 0xe8, 0xb8, 0x00, 0x10, 0x8e,
-    0xd8, 0xb0, 0x1c, 0xe6, 0x8f, 0xe4, 0x90, 0x24, 0x7f, 0xe6, 0x90,
+    0xfa, 0x1e, 0x06, 0x55, 0x57, 0x56, 0xb8, 0x80, 0x07, 0x8b, 0xe8, 0xb8, 0x00, 0x10, 0x8e, 0xd8,
+    0xb0, 0x1c, 0xe6, 0x8f, 0xe4, 0x90, 0x24, 0x7f, 0xe6, 0x90,
 ];
 
 /// Signature in the instrument/waveform loader (`mov al, [si+0x713b]; mov bx, 0; mov bl, al; add bx, bx; add bx, bx`).
@@ -39,7 +39,9 @@ const INST_LOADER_SIG: &[u8] = &[
 ];
 
 /// Signature in the pitch lookup helper (`mov bx, 0; mov bl, [bp+6]; add bx, bx; add bx, ax; mov ax, cs:[bx + pitch_table]`).
-const PITCH_LOOKUP_SIG: &[u8] = &[0xbb, 0x00, 0x00, 0x8a, 0x5e, 0x06, 0x03, 0xdb, 0x03, 0xd8, 0x2e, 0x8b, 0x87];
+const PITCH_LOOKUP_SIG: &[u8] = &[
+    0xbb, 0x00, 0x00, 0x8a, 0x5e, 0x06, 0x03, 0xdb, 0x03, 0xd8, 0x2e, 0x8b, 0x87,
+];
 
 /// Signature in the volume envelope updater (`mov ax, 0x000f; mov [bp+0x1e], ax; mov al, [si+0x7131]`).
 const ENV_UPDATE_SIG: &[u8] = &[0xb8, 0x0f, 0x00, 0x89, 0x46, 0x1e, 0x8a, 0x84, 0x31, 0x71];
@@ -198,7 +200,9 @@ fn scan_songs(seg: &[u8], song_table: u16) -> Vec<Slot8EnvSong> {
 /// Discover the 8-slot envelope PSG driver in `rom`.
 pub fn discover_slot8_env_psg(rom: &[u8]) -> Result<Slot8EnvDiscovery> {
     if rom.len() < 0x10000 {
-        return Err(Error::Malformed("ROM too small for 8-slot envelope PSG".into()));
+        return Err(Error::Malformed(
+            "ROM too small for 8-slot envelope PSG".into(),
+        ));
     }
     let mut search_from = 0usize;
     while search_from < rom.len() {
@@ -218,15 +222,13 @@ pub fn discover_slot8_env_psg(rom: &[u8]) -> Result<Slot8EnvDiscovery> {
         let Some(window) = seg.get(after_start..scan_end) else {
             continue;
         };
-        let song_table = window
-            .windows(6)
-            .find_map(|w| {
-                if w[0] == 0xbb && w[3] == 0x2e && w[4] == 0x8b && w[5] == 0x01 {
-                    Some(u16::from_le_bytes([w[1], w[2]]))
-                } else {
-                    None
-                }
-            });
+        let song_table = window.windows(6).find_map(|w| {
+            if w[0] == 0xbb && w[3] == 0x2e && w[4] == 0x8b && w[5] == 0x01 {
+                Some(u16::from_le_bytes([w[1], w[2]]))
+            } else {
+                None
+            }
+        });
         let Some(song_table) = song_table else {
             continue;
         };
@@ -296,7 +298,12 @@ pub fn discover_slot8_env_psg(rom: &[u8]) -> Result<Slot8EnvDiscovery> {
                 if w[0] == 0x24 && w[1] == 0xfe && w[2] == 0x8a && w[3] == 0xd8 {
                     // Fallback search for `mov bx, <pan_table>`
                     None
-                } else if w[0] == 0x2e && w[1] == 0x8a && w[2] == 0x87 && w[5] == 0x2e && w[6] == 0x8a {
+                } else if w[0] == 0x2e
+                    && w[1] == 0x8a
+                    && w[2] == 0x87
+                    && w[5] == 0x2e
+                    && w[6] == 0x8a
+                {
                     Some(u16::from_le_bytes([w[3], w[4]]))
                 } else {
                     None
@@ -323,7 +330,9 @@ pub fn discover_slot8_env_psg(rom: &[u8]) -> Result<Slot8EnvDiscovery> {
         });
     }
 
-    Err(Error::Malformed("8-slot envelope PSG driver not found".into()))
+    Err(Error::Malformed(
+        "8-slot envelope PSG driver not found".into(),
+    ))
 }
 
 #[derive(Clone)]
@@ -335,20 +344,20 @@ struct SlotState {
     flags1: u8, // bit7=active, bit5=detune, bit4=noise, bit3=key_on, bit2=sweep, bit1=env, bit0=vib
     flags2: u8, // bit6=tie, bit5=noise_delay, bit3=in_loop, bit1=portamento, bit0=transpose
     gate_mode: u8, // 0x7123
-    gate_cnt: u8,  // 0x7124
-    rest_cnt: u8,  // 0x7125
-    pitch: u16,    // 0x7126..27
-    base_vol: u8,  // 0x7128
-    cur_vol: u8,   // 0x7129
+    gate_cnt: u8, // 0x7124
+    rest_cnt: u8, // 0x7125
+    pitch: u16, // 0x7126..27
+    base_vol: u8, // 0x7128
+    cur_vol: u8, // 0x7129
     vol_offset: i8, // 0x7143
-    pan_r: i8,     // 0x7144
-    pan_l: i8,     // 0x7145
-    inst: u8,      // 0x713b
-    detune: i8,    // 0x7137
+    pan_r: i8,  // 0x7144
+    pan_l: i8,  // 0x7145
+    inst: u8,   // 0x713b
+    detune: i8, // 0x7137
     // Sweep / portamento
-    sweep_reload: u8, // 0x712a
-    sweep_cnt: u8,    // 0x712b
-    sweep_step: i8,   // 0x712c
+    sweep_reload: u8,  // 0x712a
+    sweep_cnt: u8,     // 0x712b
+    sweep_step: i8,    // 0x712c
     porta_target: u16, // 0x713c
     // Vibrato
     vib_delay_reload: u8, // 0x7141
@@ -501,7 +510,13 @@ impl SlotState {
         }
     }
 
-    fn tick_effects(&mut self, seg: &[u8], disc: &Slot8EnvDiscovery, sink: &mut PsgEventSink, cycle: u64) {
+    fn tick_effects(
+        &mut self,
+        seg: &[u8],
+        disc: &Slot8EnvDiscovery,
+        sink: &mut PsgEventSink,
+        cycle: u64,
+    ) {
         // Pitch sweep / portamento
         if (self.flags1 & 0x04) != 0 {
             if self.sweep_cnt == 0 {
@@ -534,7 +549,8 @@ impl SlotState {
         if (self.flags1 & 0x01) != 0 {
             if self.vib_delay_cnt == 0 {
                 if self.vib_rate_cnt == 0 {
-                    let voff = usize::from(disc.vib_table).saturating_add(usize::from(self.vib_phase));
+                    let voff =
+                        usize::from(disc.vib_table).saturating_add(usize::from(self.vib_phase));
                     let sign = seg.get(voff).copied().unwrap_or(0);
                     if (sign & 0x80) == 0 {
                         self.pitch = self.pitch.wrapping_add(u16::from(self.vib_depth));
@@ -637,8 +653,8 @@ impl SlotState {
                     self.reset_note_fx(sink, cycle);
                     let arg = seg.get(pos + 1).copied().unwrap_or(12);
                     let vol = if (arg & 0x80) != 0 {
-                        let inst_off = usize::from(disc.inst_table)
-                            .saturating_add(usize::from(self.inst) * 4);
+                        let inst_off =
+                            usize::from(disc.inst_table).saturating_add(usize::from(self.inst) * 4);
                         let inst_vol = seg.get(inst_off + 2).copied().unwrap_or(12);
                         let idx = usize::from(((arg >> 4).wrapping_sub(8)) & 7);
                         let atten = seg
@@ -901,13 +917,7 @@ impl SlotState {
         self.seq_ptr = self.seq_ptr.wrapping_add(adv);
     }
 
-    fn tick(
-        &mut self,
-        seg: &[u8],
-        disc: &Slot8EnvDiscovery,
-        sink: &mut PsgEventSink,
-        cycle: u64,
-    ) {
+    fn tick(&mut self, seg: &[u8], disc: &Slot8EnvDiscovery, sink: &mut PsgEventSink, cycle: u64) {
         if !self.active {
             return;
         }
@@ -938,7 +948,10 @@ pub fn render_slot8_env_track_wav(
         what: "sound track index",
         value: track_index as u64,
     })?;
-    let seg_end = disc.segment_file_offset.saturating_add(0x10000).min(rom.len());
+    let seg_end = disc
+        .segment_file_offset
+        .saturating_add(0x10000)
+        .min(rom.len());
     let seg = rom
         .get(disc.segment_file_offset..seg_end)
         .ok_or_else(|| Error::Malformed("8-slot envelope PSG segment out of bounds".into()))?;

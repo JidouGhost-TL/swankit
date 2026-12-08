@@ -102,13 +102,20 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
         BitOrder::LsbFirst,
         FlagPolarity::LiteralIsOne,
     );
-    let outcome = decode_flag_lzss(&src[header_len..], &[], out_len, limit, config, |buf, pos| {
-        let b0 = u8_at(buf, pos)?;
-        let b1 = u8_at(buf, pos + 1)?;
-        let length = usize::from(b0 >> 3) + 2;
-        let distance = (usize::from(b0 & 0x07) << 8) | usize::from(b1);
-        Ok((FlagLzssMatch { distance, length }, 2))
-    })?;
+    let outcome = decode_flag_lzss(
+        &src[header_len..],
+        &[],
+        out_len,
+        limit,
+        config,
+        |buf, pos| {
+            let b0 = u8_at(buf, pos)?;
+            let b1 = u8_at(buf, pos + 1)?;
+            let length = usize::from(b0 >> 3) + 2;
+            let distance = (usize::from(b0 & 0x07) << 8) | usize::from(b1);
+            Ok((FlagLzssMatch { distance, length }, 2))
+        },
+    )?;
     Ok(DecodeOutcome {
         bytes: outcome.output,
         consumed: header_len + outcome.bytes_consumed,

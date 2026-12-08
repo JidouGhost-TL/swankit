@@ -49,7 +49,9 @@ fn malformed_definitions_and_failed_repairs_return_errors() {
     let format = Format::from_json(&definition().to_string()).unwrap();
     let mut bytes = [0xa5; 128];
     let before = bytes;
-    assert!(format.decode(&vec![0u8; 1_048_577], "oversized.eeprom").is_err());
+    assert!(format
+        .decode(&vec![0u8; 1_048_577], "oversized.eeprom")
+        .is_err());
     assert!(format.fix(&mut bytes, "save.eeprom").is_err());
     assert_eq!(bytes, before);
 }
@@ -328,7 +330,10 @@ fn sram_32k_action_rpg_fighter_batch_round_trips_and_rejects_blank() {
 
     for id in ids {
         let format = ws_saves::format(id).expect(id);
-        assert_eq!(format.decode(&zeros, "blank0.sram").unwrap()["valid"], false);
+        assert_eq!(
+            format.decode(&zeros, "blank0.sram").unwrap()["valid"],
+            false
+        );
         assert!(format
             .recognize_with_context(&zeros, "blank0.sram", &ctx)
             .unwrap()
@@ -361,7 +366,10 @@ fn sram_32k_action_rpg_fighter_batch_round_trips_and_rejects_blank() {
         let decoded = format.decode(&img, "repaired.sram").unwrap();
         assert_eq!(decoded["valid"], true, "{id} repaired not valid");
         if decoded.get("checksum_ok").is_some() {
-            assert_eq!(decoded["checksum_ok"], true, "{id} repaired checksum_ok != true");
+            assert_eq!(
+                decoded["checksum_ok"], true,
+                "{id} repaired checksum_ok != true"
+            );
         }
         assert!(format
             .recognize_with_context(&img, "repaired.sram", &ctx)

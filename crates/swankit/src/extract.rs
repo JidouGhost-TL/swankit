@@ -648,7 +648,10 @@ impl CodecDefinition {
                     &self.tree
                 } else if let Some(off) = self.tree_offset {
                     let len = self.tree_length.unwrap_or(1024);
-                    if off.checked_add(2).is_none_or(|min_end| min_end > bytes.len()) {
+                    if off
+                        .checked_add(2)
+                        .is_none_or(|min_end| min_end > bytes.len())
+                    {
                         return Err(bad("huffman-static tree_offset out of bounds"));
                     }
                     let end = off.saturating_add(len).min(bytes.len());
@@ -747,34 +750,22 @@ impl CodecDefinition {
                 }
                 compress::lzs2::decode(source, self.max_output)
             }
-            Codec::LzssU8Neg12Zero => {
-                compress::lzss_u8_neg12_zero::decode_with_history(
-                    source,
-                    &self.history,
-                    self.max_output,
-                )
-            }
+            Codec::LzssU8Neg12Zero => compress::lzss_u8_neg12_zero::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
             Codec::Lz77Var8Msb => {
-                compress::lz77_var8_msb::decode_with_history(
-                    source,
-                    &self.history,
-                    self.max_output,
-                )
+                compress::lz77_var8_msb::decode_with_history(source, &self.history, self.max_output)
             }
             Codec::LzBit8Msb => {
-                compress::lz_bit8_msb::decode_with_history(
-                    source,
-                    &self.history,
-                    self.max_output,
-                )
+                compress::lz_bit8_msb::decode_with_history(source, &self.history, self.max_output)
             }
-            Codec::Lz16CmdNeg16 => {
-                compress::lz16_cmd_neg16::decode_with_history(
-                    source,
-                    &self.history,
-                    self.max_output,
-                )
-            }
+            Codec::Lz16CmdNeg16 => compress::lz16_cmd_neg16::decode_with_history(
+                source,
+                &self.history,
+                self.max_output,
+            ),
             Codec::LzssRing16 => compress::lzss_ring16::decode_with_history(
                 source,
                 &self.history,
@@ -791,11 +782,9 @@ impl CodecDefinition {
                 &self.history,
                 self.max_output,
             ),
-            Codec::Tile2x2Bits => compress::tile_2x2_bits::decode_with_history(
-                source,
-                &self.history,
-                self.max_output,
-            ),
+            Codec::Tile2x2Bits => {
+                compress::tile_2x2_bits::decode_with_history(source, &self.history, self.max_output)
+            }
             Codec::MapPair24Rle => compress::map_pair24_rle::decode_with_history(
                 source,
                 &self.history,
@@ -832,11 +821,14 @@ impl CodecDefinition {
                         let end = off
                             .checked_add(len)
                             .ok_or_else(|| bad("rowdict-rle dict_offset out of bounds"))?;
-                        bytes
-                            .get(off..end)
-                            .ok_or_else(|| bad("rowdict-rle dict_offset/dict_length out of bounds"))?
+                        bytes.get(off..end).ok_or_else(|| {
+                            bad("rowdict-rle dict_offset/dict_length out of bounds")
+                        })?
                     } else {
-                        if off.checked_add(4).is_none_or(|min_end| min_end > bytes.len()) {
+                        if off
+                            .checked_add(4)
+                            .is_none_or(|min_end| min_end > bytes.len())
+                        {
                             return Err(bad("rowdict-rle dict_offset out of bounds"));
                         }
                         bytes
@@ -864,13 +856,14 @@ impl CodecDefinition {
                         let end = off
                             .checked_add(len)
                             .ok_or_else(|| bad("tiledict-rle dict_offset out of bounds"))?;
-                        bytes
-                            .get(off..end)
-                            .ok_or_else(|| {
-                                bad("tiledict-rle dict_offset/dict_length out of bounds")
-                            })?
+                        bytes.get(off..end).ok_or_else(|| {
+                            bad("tiledict-rle dict_offset/dict_length out of bounds")
+                        })?
                     } else {
-                        if off.checked_add(32).is_none_or(|min_end| min_end > bytes.len()) {
+                        if off
+                            .checked_add(32)
+                            .is_none_or(|min_end| min_end > bytes.len())
+                        {
                             return Err(bad("tiledict-rle dict_offset out of bounds"));
                         }
                         bytes
@@ -911,16 +904,12 @@ impl CodecDefinition {
                     self.max_output,
                 )
             }
-            Codec::MapRowRle => compress::map_row_rle::decode_with_history(
-                source,
-                &self.history,
-                self.max_output,
-            ),
-            Codec::RleBit7Ff => compress::rle_bit7_ff::decode_with_history(
-                source,
-                &self.history,
-                self.max_output,
-            ),
+            Codec::MapRowRle => {
+                compress::map_row_rle::decode_with_history(source, &self.history, self.max_output)
+            }
+            Codec::RleBit7Ff => {
+                compress::rle_bit7_ff::decode_with_history(source, &self.history, self.max_output)
+            }
             Codec::LzssTokenBeMsb11 => compress::lzss_token_be_msb11::decode_with_history(
                 source,
                 &self.history,

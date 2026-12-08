@@ -927,7 +927,10 @@ fn tick_channel(
         }
     }
     ch.pitch = ch.pitch.wrapping_add(ch.detune_cur as i16 as u16);
-    let out_pitch = ch.pitch.wrapping_add(ch.lfo_delta as i16 as u16).min(0x07ff);
+    let out_pitch = ch
+        .pitch
+        .wrapping_add(ch.lfo_delta as i16 as u16)
+        .min(0x07ff);
     synth.write_pitch(cycle, ch.hw_ch, out_pitch);
 
     // Decrement timers
@@ -1072,7 +1075,7 @@ mod tests {
         rom[f + 22..f + 24].copy_from_slice(&0u16.to_le_bytes()); // drum_cnt
         rom[f + 24..f + 26].copy_from_slice(&0x34u16.to_le_bytes()); // preset_off
         rom[f + 26..f + 28].copy_from_slice(&1u16.to_le_bytes()); // preset_cnt
-        // Waveform 0: 50% square
+                                                                  // Waveform 0: 50% square
         rom[f + 0x20..f + 0x28].fill(0xff);
         rom[f + 0x28..f + 0x30].fill(0x00);
         // Env 0: attack at 0x38, release at 0x40
@@ -1092,7 +1095,7 @@ mod tests {
         rom[m + 8..m + 10].copy_from_slice(&150u16.to_le_bytes()); // 150 BPM
         rom[m + 12..m + 16].copy_from_slice(&[0, 1, 2, 3]);
         rom[m + 16..m + 18].copy_from_slice(&0x18u16.to_le_bytes()); // ch0 at +0x18
-        // Ch0 stream: vol=0xff, preset 0, C4 (0x3c) dur 12 gate 10, E4 (0x40) dur 12 gate 10, stop
+                                                                     // Ch0 stream: vol=0xff, preset 0, C4 (0x3c) dur 12 gate 10, E4 (0x40) dur 12 gate 10, stop
         let stream = [0x82, 0xff, 0x89, 0x00, 0x3c, 12, 10, 0x40, 12, 10, 0xfa];
         rom[m + 0x18..m + 0x18 + stream.len()].copy_from_slice(&stream);
         rom

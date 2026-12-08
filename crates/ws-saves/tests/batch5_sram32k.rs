@@ -71,7 +71,10 @@ fn inuyasha_sengoku_nikki_crc16_kermit_round_trip() {
 
     // Flip a payload byte -> must fail CRC
     img[0x6021] ^= 0xff;
-    assert_eq!(f.decode(&img, "corrupt.sram").unwrap()["checksum_ok"], false);
+    assert_eq!(
+        f.decode(&img, "corrupt.sram").unwrap()["checksum_ok"],
+        false
+    );
 }
 
 #[test]

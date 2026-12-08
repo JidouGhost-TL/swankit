@@ -24,8 +24,13 @@ fn assert_blank_rejected(id: &str) {
 
 fn assert_round_trip(id: &str, valid_image: &[u8; 2048], corrupt_offsets: &[usize]) {
     let fmt = format(id).expect("bundled format");
-    let decoded = fmt.decode(valid_image, "save.eeprom").expect("decode valid");
-    assert_eq!(decoded["valid"], true, "{id} valid decode failed: {decoded}");
+    let decoded = fmt
+        .decode(valid_image, "save.eeprom")
+        .expect("decode valid");
+    assert_eq!(
+        decoded["valid"], true,
+        "{id} valid decode failed: {decoded}"
+    );
     assert!(
         fmt.recognize_with_context(valid_image, "save.eeprom", &DecodeContext::default())
             .unwrap()
@@ -153,7 +158,9 @@ fn mikeneko_holmes_ghost_panic_decode_verify_and_repair() {
     let mut image = [0u8; 2048];
     image[0x0000..0x0002].copy_from_slice(&1u16.to_le_bytes());
     // Slot 1 at 0x0014: init script_offset=0x055b, script_segment=0xe000, sig='Z' (0x5a), scene=0x0076
-    let words: [u16; 8] = [0x055b, 0xe000, 0x0000, 0x0000, 0x0000, 0x0000, 0x005a, 0x0076];
+    let words: [u16; 8] = [
+        0x055b, 0xe000, 0x0000, 0x0000, 0x0000, 0x0000, 0x005a, 0x0076,
+    ];
     let mut sum = 0u16;
     for (i, w) in words.iter().enumerate() {
         image[0x0014 + i * 2..0x0014 + i * 2 + 2].copy_from_slice(&w.to_le_bytes());

@@ -12,7 +12,7 @@
 //! against an explicit `decoded_length`).
 use crate::{grow, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
-    decode_flag_lzss_actions, FlagAction, BitOrder, FlagLzssConfig, FlagPolarity, FlagWidth,
+    decode_flag_lzss_actions, BitOrder, FlagAction, FlagLzssConfig, FlagPolarity, FlagWidth,
 };
 use formatkit_codec::sliding_window::find_longest_match;
 use formatkit_core::{u8_at, Error, Result};

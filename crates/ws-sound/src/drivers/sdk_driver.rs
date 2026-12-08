@@ -310,7 +310,9 @@ impl<'a> SdkDriver<'a> {
             || rom.len() < 0x10000
             || link.slot_stride == 0
         {
-            return Err(Error::Malformed("SDK banked driver segment/ROM shape".into()));
+            return Err(Error::Malformed(
+                "SDK banked driver segment/ROM shape".into(),
+            ));
         }
         Ok(Self {
             link,
@@ -428,14 +430,11 @@ impl<'a> SdkDriver<'a> {
             }
             let bank = usize::from(self.slot_rb(slot, field::SEQUENCE_BANK));
             let base = (bank % bank_count) * 0x10000;
-            return rom
-                .get(base + usize::from(at))
-                .copied()
-                .ok_or_else(|| {
-                    Error::Malformed(format!(
-                        "SDK banked sequence read {bank:02x}:{at:04x} outside ROM"
-                    ))
-                });
+            return rom.get(base + usize::from(at)).copied().ok_or_else(|| {
+                Error::Malformed(format!(
+                    "SDK banked sequence read {bank:02x}:{at:04x} outside ROM"
+                ))
+            });
         }
         self.sb(at)
     }
@@ -487,7 +486,8 @@ impl<'a> SdkDriver<'a> {
         self.out8(port.wrapping_add(1), (value >> 8) as u8)
     }
     fn in16(&self, port: u8) -> Result<u16> {
-        Ok(u16::from(self.ports.read(port)?) | u16::from(self.ports.read(port.wrapping_add(1))?) << 8)
+        Ok(u16::from(self.ports.read(port)?)
+            | u16::from(self.ports.read(port.wrapping_add(1))?) << 8)
     }
     fn taken(&self) -> bool {
         self.g(|g| g.channel_bits) & self.g(|g| g.taken_mask) != 0
@@ -870,11 +870,10 @@ impl<'a> SdkDriver<'a> {
         let step = self.db(group_base.wrapping_sub(0x10).wrapping_add(index))?;
         let combined = (step & 0xf0) | self.slot_rb(slot, VOLUME);
         if self.link.packed_envelope_volumes {
-            let byte = self.db(
-                self.link
-                    .envelope_volumes
-                    .wrapping_add(u16::from(combined >> 1)),
-            )?;
+            let byte = self.db(self
+                .link
+                .envelope_volumes
+                .wrapping_add(u16::from(combined >> 1)))?;
             Ok(if combined & 1 != 0 {
                 byte << 4
             } else {

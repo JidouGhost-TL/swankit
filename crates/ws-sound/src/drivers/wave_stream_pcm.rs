@@ -7,9 +7,7 @@
 //! 16-byte Wave RAM buffer. Sequences consist of 16-bit `(beats, sample_idx)`
 //! words referencing 8-byte sample descriptors `(len24, addr16, bank8, vol8)`.
 
-use crate::drivers::common::{
-    find_subslice, linear_seg_to_file_offset, read_u16_le, PsgEventSink,
-};
+use crate::drivers::common::{find_subslice, linear_seg_to_file_offset, read_u16_le, PsgEventSink};
 use crate::hardware::CPU_HZ;
 use crate::preview::{clamp_render_seconds, DiscoveredTrack};
 use formatkit_core::{Error, Result};
@@ -136,7 +134,8 @@ pub fn discover_wave_stream_pcm(rom: &[u8]) -> Result<WaveStreamDiscovery> {
                 let tbl_off = read_u16_le(rom, pos - 5).unwrap_or(0);
                 let tbl_seg = read_u16_le(rom, pos - 2).unwrap_or(0);
                 let mut bpm = 0x61u16;
-                if let Some(br) = find_subslice(&rom[pos + 5..(pos + 24).min(rom.len())], &call_2fde)
+                if let Some(br) =
+                    find_subslice(&rom[pos + 5..(pos + 24).min(rom.len())], &call_2fde)
                 {
                     let bpos = pos + 5 + br;
                     if bpos >= 2 && rom[bpos - 2] == 0x6a {
@@ -441,8 +440,7 @@ mod tests {
         // Segment 0xE000 -> file offset 0x10000: sample table at 0x0100, seq at 0x0200
         let seg_base = 0x10000;
         // Sample 0 descriptor at 0x0100: len=32 chunks, addr=0x0000, bank=0x00, vol=0xff
-        rom[seg_base + 0x100..seg_base + 0x108]
-            .copy_from_slice(&[32, 0, 0, 0, 0, 0, 0, 0xff]);
+        rom[seg_base + 0x100..seg_base + 0x108].copy_from_slice(&[32, 0, 0, 0, 0, 0, 0, 0xff]);
         // Seq 0 at 0x0200: 16 beats of sample 0, then 0xffff loop
         rom[seg_base + 0x200..seg_base + 0x204].copy_from_slice(&[16, 0, 0xff, 0xff]);
         // Call site at 0x10300: push 0x0100; push 0xe000; call 4000:2fc4; push 0x60; call 4000:2fde

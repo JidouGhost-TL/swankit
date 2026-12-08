@@ -101,7 +101,9 @@ fn find_cs_bx_imm16(rom: &[u8], cs_base: usize, fn_cs: u16) -> Option<u16> {
     let start = cs_base.checked_add(usize::from(fn_cs))?;
     let slice = rom.get(start..start.saturating_add(36).min(rom.len()))?;
     for k in 0..slice.len().saturating_sub(5) {
-        if slice[k] == 0x2e && (slice[k + 1] == 0x8b || slice[k + 1] == 0x8a) && slice[k + 2] == 0x87
+        if slice[k] == 0x2e
+            && (slice[k + 1] == 0x8b || slice[k + 1] == 0x8a)
+            && slice[k + 2] == 0x87
         {
             return Some(u16::from_le_bytes([slice[k + 3], slice[k + 4]]));
         }
@@ -138,9 +140,8 @@ pub fn discover_compact_v2_psg(rom: &[u8]) -> Result<CompactV2Discovery> {
         scan = d0_off + 1;
     }
 
-    Err(last_err.unwrap_or_else(|| {
-        Error::Malformed("compact jump-table PSG signature not found".into())
-    }))
+    Err(last_err
+        .unwrap_or_else(|| Error::Malformed("compact jump-table PSG signature not found".into())))
 }
 
 fn discover_compact_v2_psg_at(rom: &[u8], d0_off: usize) -> Result<CompactV2Discovery> {
@@ -281,7 +282,10 @@ fn parse_variant_a_tracks(rom: &[u8], cs_base: usize, song_tbl_cs: u16) -> Vec<C
             };
             cursor = cursor.wrapping_add(2);
             let stream_cs = cursor.wrapping_add(rel_stream);
-            if cs_base.checked_add(usize::from(stream_cs)).is_none_or(|p| p >= rom.len()) {
+            if cs_base
+                .checked_add(usize::from(stream_cs))
+                .is_none_or(|p| p >= rom.len())
+            {
                 valid = false;
                 break;
             }
@@ -586,10 +590,7 @@ impl ChannelState {
 
     fn recompute_atten(&mut self) {
         let r = self.vol_atten.saturating_add(self.pan_atten & 0x0f).min(15);
-        let l = self
-            .vol_atten
-            .saturating_add(self.pan_atten >> 4)
-            .min(15);
+        let l = self.vol_atten.saturating_add(self.pan_atten >> 4).min(15);
         self.atten_lr = (l << 4) | r;
     }
 }
@@ -612,7 +613,11 @@ pub fn render_compact_v2_psg_track_wav(
     let mut wave_ram = [0u8; 64];
     for ch in 0..4usize {
         let mut loaded = false;
-        if let Some(w_ptr) = read_cs_u16(rom, disc.cs_base, disc.wave_tbl_cs.wrapping_add((ch * 2) as u16)) {
+        if let Some(w_ptr) = read_cs_u16(
+            rom,
+            disc.cs_base,
+            disc.wave_tbl_cs.wrapping_add((ch * 2) as u16),
+        ) {
             if let Some(pos) = disc.cs_base.checked_add(usize::from(w_ptr)) {
                 if let Some(slice) = rom.get(pos..pos + 16) {
                     wave_ram[ch * 16..(ch + 1) * 16].copy_from_slice(slice);

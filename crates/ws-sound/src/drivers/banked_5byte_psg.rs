@@ -29,8 +29,8 @@ const SILENCE_TAIL_TICKS: usize = 15;
 /// Signature in the BGM loader (`0x0107`):
 /// `test word ptr [0x24a], 0x2000; jz +7; cmp [0x240], al; jnz +1; ret; mov [0x240], al`
 const BGM_LOADER_SIG: &[u8] = &[
-    0xf7, 0x06, 0x4a, 0x02, 0x00, 0x20, 0x74, 0x07, 0x38, 0x06, 0x40, 0x02, 0x75, 0x01, 0xc3,
-    0xa2, 0x40, 0x02,
+    0xf7, 0x06, 0x4a, 0x02, 0x00, 0x20, 0x74, 0x07, 0x38, 0x06, 0x40, 0x02, 0x75, 0x01, 0xc3, 0xa2,
+    0x40, 0x02,
 ];
 
 /// One discovered BGM or SFX entry.
@@ -351,7 +351,8 @@ impl SlotState {
 
     fn trigger_note_envelopes(&mut self, drv_seg: &[u8], disc: &Banked5ByteDiscovery) {
         // Volume envelope (3-byte steps: r, l, dur)
-        let vp_off = usize::from(disc.vol_env_table).saturating_add(usize::from(self.vol_env_id) * 2);
+        let vp_off =
+            usize::from(disc.vol_env_table).saturating_add(usize::from(self.vol_env_id) * 2);
         if let Some(ptr) = read_u16_le(drv_seg, vp_off) {
             let p = usize::from(ptr);
             if let Some(s) = drv_seg.get(p..p + 3) {
@@ -395,7 +396,11 @@ impl SlotState {
         for (table, id, env) in [
             (disc.arp_env_table, self.arp_env_id, &mut self.arp_env),
             (disc.fine_env_table, self.fine_env_id, &mut self.fine_env),
-            (disc.detune_env_table, self.detune_env_id, &mut self.detune_env),
+            (
+                disc.detune_env_table,
+                self.detune_env_id,
+                &mut self.detune_env,
+            ),
         ] {
             let off = usize::from(table).saturating_add(usize::from(id) * 2);
             if let Some(ptr) = read_u16_le(drv_seg, off) {
@@ -541,7 +546,10 @@ impl SlotState {
                     self.trigger_note_envelopes(drv_seg, disc);
                 }
                 self.update_envelopes(drv_seg, disc);
-                let d = data_seg.get(usize::from(self.seq_ptr)).copied().unwrap_or(1);
+                let d = data_seg
+                    .get(usize::from(self.seq_ptr))
+                    .copied()
+                    .unwrap_or(1);
                 self.seq_ptr = self.seq_ptr.wrapping_add(1);
                 d
             } else if b >= 0x80 {
@@ -604,9 +612,9 @@ impl SlotState {
                     }
                     0x5e => {
                         let a0 = data_seg.get(arg_pos).copied().unwrap_or(0);
-                        self.seq_ptr = self
-                            .seq_ptr
-                            .wrapping_add(if (a0 & 0x7f) == 0 { 1 } else { 2 });
+                        self.seq_ptr =
+                            self.seq_ptr
+                                .wrapping_add(if (a0 & 0x7f) == 0 { 1 } else { 2 });
                     }
                     0x78 => {
                         self.active = false;
@@ -692,7 +700,10 @@ pub fn render_banked_5byte_track_wav(
         what: "sound track index",
         value: track_index as u64,
     })?;
-    let drv_end = disc.driver_seg_offset.saturating_add(0x10000).min(rom.len());
+    let drv_end = disc
+        .driver_seg_offset
+        .saturating_add(0x10000)
+        .min(rom.len());
     let drv_seg = rom
         .get(disc.driver_seg_offset..drv_end)
         .ok_or_else(|| Error::Malformed("5-byte-table PSG driver segment out of bounds".into()))?;
@@ -776,8 +787,8 @@ pub fn render_banked_5byte_track_wav(
                 let period = read_u16_le(drv_seg, (off as u16) as usize).unwrap_or(0);
                 sink.write_pitch(cycle, ch_u8, period);
 
-                let woff = usize::from(disc.wave_table)
-                    .saturating_add(usize::from(s.wave_env.val) * 16);
+                let woff =
+                    usize::from(disc.wave_table).saturating_add(usize::from(s.wave_env.val) * 16);
                 if let Some(wave) = drv_seg.get(woff..woff + 16) {
                     let mut buf = [0u8; 16];
                     buf.copy_from_slice(wave);

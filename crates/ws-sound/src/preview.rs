@@ -19,16 +19,16 @@ use crate::drivers::{
     cmd_psg::{discover_cmd_psg, render_cmd_psg_track_wav, CmdPsgDiscovery},
     common::{render_events_to_wav, vblank_max_ticks, with_render_context, RenderContext},
     compact_psg::{discover_compact_psg, render_compact_psg_track_wav, CompactPsgDiscovery},
-    compact_v2_psg::{discover_compact_v2_psg, render_compact_v2_psg_track_wav, CompactV2Discovery},
+    compact_v2_psg::{
+        discover_compact_v2_psg, render_compact_v2_psg_track_wav, CompactV2Discovery,
+    },
     dma_psg::{discover_dma_psg, render_dma_psg_track_wav, DmaPsgDiscovery},
     dpcm_stream::{discover_dpcm_stream, render_dpcm_stream_track_wav, DpcmStreamDiscovery},
     dual4_psg::{discover_dual4_psg, render_dual4_track_wav, Dual4Discovery},
     early_psg::{discover_early_psg, render_early_psg_track_wav, EarlyPsgDiscovery},
     far_psg::{discover_far_psg, render_far_psg_track_wav, FarPsgDiscovery},
     far_slot8_psg::{discover_far_slot8_psg, render_far_slot8_track_wav, FarSlot8Discovery},
-    far_table_psg::{
-        discover_far_table_psg, render_far_table_psg_track_wav, FarTablePsgDiscovery,
-    },
+    far_table_psg::{discover_far_table_psg, render_far_table_psg_track_wav, FarTablePsgDiscovery},
     flag_psg::{discover_flag_psg, render_flag_psg_track_wav, FlagPsgDiscovery},
     midi_psg::{discover_midi_psg, render_midi_psg_track_wav, MidiPsgDiscovery},
     music_chunk_psg::{
@@ -51,7 +51,9 @@ use crate::drivers::{
     sun_psg::{discover_sun_psg, render_sun_psg_track_wav, SunPsgDiscovery},
     table_psg::{discover_table_psg, render_table_psg_track_wav, TablePsgDiscovery},
     voice_psg::{discover_voice_psg, render_voice_psg_track_wav, VoicePsgDiscovery},
-    wave_stream_pcm::{discover_wave_stream_pcm, render_wave_stream_track_wav, WaveStreamDiscovery},
+    wave_stream_pcm::{
+        discover_wave_stream_pcm, render_wave_stream_track_wav, WaveStreamDiscovery,
+    },
 };
 use crate::render::{Action, CycleEvent, RenderOptions};
 use crate::WaveBank;
@@ -437,7 +439,8 @@ fn scan_sdk_tracks_in_segment(
         }
         let seq_pos = usize::from(seq_off);
         // Stop if a candidate tail entry points into the track table itself or into an x86 NOP sled.
-        if (seq_pos >= table_start && seq_pos < pos + 6) || looks_like_x86_nop_sled(seq_seg, seq_off)
+        if (seq_pos >= table_start && seq_pos < pos + 6)
+            || looks_like_x86_nop_sled(seq_seg, seq_off)
         {
             break;
         }
@@ -617,7 +620,14 @@ fn scan_sdk_tracks(rom: &[u8], disc: &SdkDiscovery) -> Vec<DiscoveredTrack> {
             continue;
         }
         seen_offsets.push(seq_seg_off);
-        scan_sdk_tracks_in_segment(rom, disc, seq_seg_off, &mut tracks, &mut bgm_num, &mut sfx_num);
+        scan_sdk_tracks_in_segment(
+            rom,
+            disc,
+            seq_seg_off,
+            &mut tracks,
+            &mut bgm_num,
+            &mut sfx_num,
+        );
     }
     tracks
 }

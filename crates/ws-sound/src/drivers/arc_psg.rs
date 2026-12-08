@@ -22,9 +22,9 @@ use formatkit_core::{Error, Result};
 /// Hardware-init signature shared verbatim by V1 and V2:
 /// `rep movsw; xor ax, ax; out 0x90, al; mov ax, 0x377; out 0x80..0x86, ax; mov al, 0; out 0x88..0x8e, al; mov al, 0xf; out 0x91, al`.
 const INIT_SIG: [u8; 37] = [
-    0xf3, 0xa5, 0x33, 0xc0, 0xe6, 0x90, 0xb8, 0x77, 0x03, 0xe7, 0x80, 0xe7, 0x82, 0xe7, 0x84,
-    0xe7, 0x86, 0xb0, 0x00, 0xe6, 0x88, 0xe6, 0x89, 0xe6, 0x8a, 0xe6, 0x8b, 0xe6, 0x8d, 0xe6,
-    0x8c, 0xe6, 0x8e, 0xb0, 0x0f, 0xe6, 0x91,
+    0xf3, 0xa5, 0x33, 0xc0, 0xe6, 0x90, 0xb8, 0x77, 0x03, 0xe7, 0x80, 0xe7, 0x82, 0xe7, 0x84, 0xe7,
+    0x86, 0xb0, 0x00, 0xe6, 0x88, 0xe6, 0x89, 0xe6, 0x8a, 0xe6, 0x8b, 0xe6, 0x8d, 0xe6, 0x8c, 0xe6,
+    0x8e, 0xb0, 0x0f, 0xe6, 0x91,
 ];
 
 /// Pitch-table lookup prefix: `sub al, 0x13; xor ah, ah; add ax, ax; mov bx, ax; mov ax, imm16; mov ds, ax`.
@@ -41,7 +41,10 @@ const SILENCE_TAIL_TICKS: u32 = 15;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArcPsgVariant {
     /// Linear `seg:off` song pointers and dual 64-byte right/left pan tables.
-    LinearV1 { right_pan_off: u16, left_pan_off: u16 },
+    LinearV1 {
+        right_pan_off: u16,
+        left_pan_off: u16,
+    },
     /// Banked ROM1 `(off, bank)` song pointers and unified 256-byte pan-volume table.
     BankedV2 { pan_vol_off: u16 },
 }
@@ -220,7 +223,11 @@ pub fn discover_arc_psg(rom: &[u8]) -> Result<ArcPsgDiscovery> {
         let variant = if is_v2 {
             // V2: `bb <lo> <hi> 03 d8` (mov bx, pan_vol_off; add bx, ax)
             let mut found = None;
-            for i in init_rel..init_rel.saturating_add(0x900).min(seg.len().saturating_sub(5)) {
+            for i in init_rel
+                ..init_rel
+                    .saturating_add(0x900)
+                    .min(seg.len().saturating_sub(5))
+            {
                 if seg[i] == 0xbb && seg[i + 3] == 0x03 && seg[i + 4] == 0xd8 {
                     found = read_u16_le(seg, i + 1);
                     break;
@@ -271,7 +278,8 @@ pub fn discover_arc_psg(rom: &[u8]) -> Result<ArcPsgDiscovery> {
                     break;
                 }
                 let bank = (seg_or_bank as usize) % nbanks;
-                bank.saturating_mul(0x10000).saturating_add(usize::from(off))
+                bank.saturating_mul(0x10000)
+                    .saturating_add(usize::from(off))
             } else {
                 if !(0x4000..=0xfff0).contains(&seg_or_bank) {
                     break;
@@ -592,9 +600,13 @@ pub fn render_arc_psg_track_wav(
                         left_pan_off
                     };
                     let idx = usize::from(((st.cur_vol & 7) << 3) | (st.pan_idx & 7));
-                    rom.get(disc.drv_base.saturating_add(usize::from(tbl)).saturating_add(idx))
-                        .copied()
-                        .unwrap_or(0)
+                    rom.get(
+                        disc.drv_base
+                            .saturating_add(usize::from(tbl))
+                            .saturating_add(idx),
+                    )
+                    .copied()
+                    .unwrap_or(0)
                 }
                 ArcPsgVariant::BankedV2 { pan_vol_off } => {
                     let idx = usize::from(((st.cur_vol & 0x0f) << 4) | (st.pan_idx & 0x0f));
@@ -682,7 +694,8 @@ mod tests {
         rom[s + 20..s + 22].copy_from_slice(&[0x00, 0xff]);
         // Phantom entry 1 at 0x6000:0x0300: invalid num_ch and c0 != 10 (must be rejected)
         let g = 0x60300usize;
-        rom[g..g + 10].copy_from_slice(&[0xd2, 0x94, 0x16, 0xa7, 0x20, 0x00, 0x20, 0x00, 0x20, 0x00]);
+        rom[g..g + 10]
+            .copy_from_slice(&[0xd2, 0x94, 0x16, 0xa7, 0x20, 0x00, 0x20, 0x00, 0x20, 0x00]);
         rom
     }
 

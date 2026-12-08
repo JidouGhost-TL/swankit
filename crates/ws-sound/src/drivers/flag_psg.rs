@@ -456,11 +456,9 @@ pub fn render_flag_psg_track_wav(
                         match op {
                             0xe0 => {
                                 let idx = usize::from(*seg.get(pc + 1).unwrap_or(&0));
-                                s.vol_env_ptr = read_u16_le(
-                                    seg,
-                                    usize::from(disc.vol_env_table_off) + idx * 2,
-                                )
-                                .unwrap_or(0);
+                                s.vol_env_ptr =
+                                    read_u16_le(seg, usize::from(disc.vol_env_table_off) + idx * 2)
+                                        .unwrap_or(0);
                                 s.vol_env_idx = 0;
                                 s.pc = s.pc.wrapping_add(2);
                             }

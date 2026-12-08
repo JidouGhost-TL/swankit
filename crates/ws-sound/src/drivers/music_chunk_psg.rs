@@ -38,7 +38,9 @@ const REL_TABLE_REL: usize = 0x700;
 const MIN_TABLE_BLOCK_LEN: usize = 0x800;
 
 /// Built-in note/tie/rest duration table (indices 0..11; index 11 reads u8).
-const DURATIONS: [u8; 11] = [0xc0, 0x60, 0x30, 0x18, 0x0c, 0x06, 0x03, 0x20, 0x10, 0x08, 0x04];
+const DURATIONS: [u8; 11] = [
+    0xc0, 0x60, 0x30, 0x18, 0x0c, 0x06, 0x03, 0x20, 0x10, 0x08, 0x04,
+];
 
 const MAX_CHUNKS: usize = 256;
 const MAX_COMMANDS_PER_TICK: usize = 256;
@@ -137,8 +139,8 @@ pub fn discover_music_chunk_psg(rom: &[u8]) -> Result<MusicChunkDiscovery> {
         let win_start = pitch_table_offset.saturating_sub(0x1000);
         let win = &rom[win_start..pitch_table_offset];
         let pt_sym = find_subslice(win, &[0x81, 0xc7]).and_then(|p| read_u16_le(win, p + 2));
-        let lfo_sym = find_subslice(win, &[0xc1, 0xe0, 0x07, 0x05])
-            .and_then(|p| read_u16_le(win, p + 4));
+        let lfo_sym =
+            find_subslice(win, &[0xc1, 0xe0, 0x07, 0x05]).and_then(|p| read_u16_le(win, p + 4));
         match (pt_sym, lfo_sym) {
             (Some(pt), Some(lfo)) => pitch_table_offset
                 .checked_sub(usize::from(pt))
@@ -168,7 +170,11 @@ pub fn discover_music_chunk_psg(rom: &[u8]) -> Result<MusicChunkDiscovery> {
         {
             let mut ch_offs = [None; 4];
             let mut valid = true;
-            for (ch, slot) in ch_offs.iter_mut().enumerate().take(usize::from(num_channels)) {
+            for (ch, slot) in ch_offs
+                .iter_mut()
+                .enumerate()
+                .take(usize::from(num_channels))
+            {
                 let ptr_slot = 0x10 + ch * 2;
                 let rel_off = usize::from(read_u16_le(rom, chunk_off + ptr_slot).unwrap_or(0));
                 let target = ptr_slot.saturating_add(rel_off);
@@ -727,9 +733,8 @@ pub fn render_music_chunk_track_wav(
                 },
             });
 
-            let period = ((ch.pitch_fp >> 16) as u16)
-                .wrapping_add(i16::from(ch.detune) as u16)
-                & 0x07ff;
+            let period =
+                ((ch.pitch_fp >> 16) as u16).wrapping_add(i16::from(ch.detune) as u16) & 0x07ff;
             let freq_port = 0x80 + (ch_idx as u8) * 2;
             events.push(CycleEvent {
                 cycle,
@@ -834,7 +839,9 @@ mod tests {
         // Stream layout starting at +0x18:
         // ch0: tempo 0x5E (D0 5E), oct 2 (AD 02), vol 15 (B0 0F), pan 16 (B2 10),
         //      note C quarter (0x02), E quarter (0x32), G quarter (0x56), end (A8)
-        let ch0 = [0xd0u8, 0x5e, 0xad, 0x02, 0xb0, 0x0f, 0xb2, 0x10, 0x02, 0x32, 0x56, 0xa8];
+        let ch0 = [
+            0xd0u8, 0x5e, 0xad, 0x02, 0xb0, 0x0f, 0xb2, 0x10, 0x02, 0x32, 0x56, 0xa8,
+        ];
         let ch_end = [0xa8u8];
         let ch0_off = 0x18usize;
         let ch1_off = ch0_off + ch0.len();

@@ -1419,7 +1419,12 @@ pub fn render_tilemap_composite(
     let pal_names: Vec<&str> = if let Some(id) = params.palette_id.filter(|s| !s.is_empty()) {
         vec![id]
     } else if let Some(asset) = params.tm_asset.filter(|a| !a.relations.palettes.is_empty()) {
-        asset.relations.palettes.iter().map(String::as_str).collect()
+        asset
+            .relations
+            .palettes
+            .iter()
+            .map(String::as_str)
+            .collect()
     } else if let Some(p) = params.tm_asset.and_then(|a| a.relations.palette.as_deref()) {
         vec![p]
     } else if let Some(p) = params.ts_asset.and_then(|a| a.relations.palette.as_deref()) {

@@ -304,7 +304,9 @@ pub fn discover_dpcm_stream(rom: &[u8]) -> Result<DpcmStreamDiscovery> {
         }
     }
 
-    Err(Error::Unsupported("no dpcm-stream sound driver found".into()))
+    Err(Error::Unsupported(
+        "no dpcm-stream sound driver found".into(),
+    ))
 }
 
 /// Decode one banked asset chunk (and any chained continuations) into
@@ -439,8 +441,8 @@ pub fn render_dpcm_stream_track_wav(
     let max_allowed_frames = (OUTPUT_HZ as usize)
         .saturating_mul(MAX_RENDER_SECONDS as usize)
         .min(MAX_FRAMES);
-    let target_frames = ((f64::from(clamped) * f64::from(OUTPUT_HZ)).round() as usize)
-        .clamp(1, max_allowed_frames);
+    let target_frames =
+        ((f64::from(clamped) * f64::from(OUTPUT_HZ)).round() as usize).clamp(1, max_allowed_frames);
 
     let mut stereo_pcm: Vec<i16> = Vec::with_capacity(target_frames.saturating_mul(2));
     let mut chunk_buf: Vec<u8> = Vec::with_capacity(65_536);
@@ -468,7 +470,13 @@ pub fn render_dpcm_stream_track_wav(
 
         let frames_left = target_frames.saturating_sub(stereo_pcm.len() / 2);
         chunk_buf.clear();
-        let step_num = decode_asset_chunk(rom, disc, aid, frames_left.saturating_add(16), &mut chunk_buf);
+        let step_num = decode_asset_chunk(
+            rom,
+            disc,
+            aid,
+            frames_left.saturating_add(16),
+            &mut chunk_buf,
+        );
         if chunk_buf.is_empty() {
             continue;
         }
@@ -571,7 +579,8 @@ mod tests {
         // Playlist pointer table at 0x1000: [0x1006, 0x100E, 0x1006 (dup)]
         rom[seg + 0x1000..seg + 0x1006].copy_from_slice(&[0x06, 0x10, 0x0e, 0x10, 0x06, 0x10]);
         // Playlist 0 at 0x1006: [0xFFFE, 0, 0xFFFF] (RLE)
-        rom[seg + 0x1006..seg + 0x100e].copy_from_slice(&[0xfe, 0xff, 0x00, 0x00, 0xff, 0xff, 0, 0]);
+        rom[seg + 0x1006..seg + 0x100e]
+            .copy_from_slice(&[0xfe, 0xff, 0x00, 0x00, 0xff, 0xff, 0, 0]);
         // Playlist 1 at 0x100E: [0xFFFE, 1, 0xFFFF] (6-bit DPCM)
         rom[seg + 0x100e..seg + 0x1014].copy_from_slice(&[0xfe, 0xff, 0x01, 0x00, 0xff, 0xff]);
 
@@ -589,7 +598,11 @@ mod tests {
     fn dpcm_stream_synthetic_discover_and_render() {
         let rom = build_synthetic_dpcm_rom();
         let disc = discover_dpcm_stream(&rom).expect("should discover synthetic dpcm-stream");
-        assert_eq!(disc.playlists.len(), 2, "duplicate playlist pointer must be deduplicated");
+        assert_eq!(
+            disc.playlists.len(),
+            2,
+            "duplicate playlist pointer must be deduplicated"
+        );
 
         for track_idx in 0..2 {
             let wav = render_dpcm_stream_track_wav(&rom, &disc, track_idx, 1.0).expect("render");
@@ -600,7 +613,10 @@ mod tests {
                 .map(|&[lo, hi]| i16::from_le_bytes([lo, hi]).unsigned_abs())
                 .max()
                 .unwrap_or(0);
-            assert!(max_abs > 500, "track {track_idx} expected audible PCM, got {max_abs}");
+            assert!(
+                max_abs > 500,
+                "track {track_idx} expected audible PCM, got {max_abs}"
+            );
             assert!(max_abs < 32760, "track {track_idx} clipped: {max_abs}");
         }
     }

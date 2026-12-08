@@ -152,14 +152,9 @@ fn is_channel_immediate_stop(rom: &[u8], song_file: usize, ch_rel: u16, hw_ch: u
                 vol_r = arg1 & 0x0f;
                 pos = pos.saturating_add(2);
             }
-            0x82..=0x86
-            | 0x8b
-            | 0x8d..=0x91
-            | 0x9c..=0x9e
-            | 0xa0
-            | 0xab
-            | 0xac
-            | 0xad => pos = pos.saturating_add(2),
+            0x82..=0x86 | 0x8b | 0x8d..=0x91 | 0x9c..=0x9e | 0xa0 | 0xab | 0xac | 0xad => {
+                pos = pos.saturating_add(2)
+            }
             0x93 => {
                 let step = match hw_ch {
                     2 => 5,
@@ -257,7 +252,9 @@ fn scan_table(
 /// Attempt to discover a banked ROM0 (`OUT 0xC2`) 4-channel PSG driver in `rom`.
 pub fn discover_banked_seq_psg(rom: &[u8]) -> Result<BankedSeqPsgDiscovery> {
     if rom.len() < 0x10000 {
-        return Err(Error::Malformed("ROM too small for banked PSG driver".into()));
+        return Err(Error::Malformed(
+            "ROM too small for banked PSG driver".into(),
+        ));
     }
     let mut search_pos = 0usize;
     let mut visited_bases = Vec::new();
@@ -454,15 +451,14 @@ fn read_drv_u16(rom: &[u8], base: usize, off: u16) -> Option<u16> {
 }
 
 fn step_cs_table(rom: &[u8], drv_base: usize, tbl_off: u16, idx: u8, pos: &mut u8) -> u8 {
-    let entry_ptr = read_drv_u16(rom, drv_base, tbl_off.wrapping_add(u16::from(idx) * 2))
-        .unwrap_or(0);
+    let entry_ptr =
+        read_drv_u16(rom, drv_base, tbl_off.wrapping_add(u16::from(idx) * 2)).unwrap_or(0);
     let stream_base = tbl_off.wrapping_add(entry_ptr);
     for _ in 0..4 {
         let b = read_drv_u8(rom, drv_base, stream_base.wrapping_add(u16::from(*pos))).unwrap_or(0);
         if b == 0x80 {
-            let loop_to =
-                read_drv_u8(rom, drv_base, stream_base.wrapping_add(u16::from(*pos) + 1))
-                    .unwrap_or(0);
+            let loop_to = read_drv_u8(rom, drv_base, stream_base.wrapping_add(u16::from(*pos) + 1))
+                .unwrap_or(0);
             *pos = loop_to;
         } else {
             *pos = pos.wrapping_add(1);
@@ -568,7 +564,8 @@ pub fn render_banked_seq_psg_track_wav(
                             }
                             st.flags &= 0xf7;
 
-                            let note = (i16::from(op) + i16::from(st.transpose)).clamp(0, 0x7e) as u8;
+                            let note =
+                                (i16::from(op) + i16::from(st.transpose)).clamp(0, 0x7e) as u8;
                             let period = read_drv_u16(
                                 rom,
                                 disc.drv_base,
@@ -930,10 +927,7 @@ pub fn render_banked_seq_psg_track_wav(
             // Combine volume stages (matches driver 0x0e7a..0x1021)
             let calc_side = |env_n: u8, ch_n: u8, pan_att: u8, pan_lfo: u8, vol_lfo: u8| -> u8 {
                 let c_sub = ch_n.saturating_sub(pan_att);
-                let prod = u32::from(env_n + 1)
-                    * u32::from(c_sub + 1)
-                    * u32::from(pan_lfo)
-                    * 16u32;
+                let prod = u32::from(env_n + 1) * u32::from(c_sub + 1) * u32::from(pan_lfo) * 16u32;
                 let s1 = ((prod >> 12) & 0x0f) as u16;
                 ((s1 * u16::from(vol_lfo + 1)) >> 4).min(0x0f) as u8
             };
@@ -957,10 +951,9 @@ pub fn render_banked_seq_psg_track_wav(
                 st.slide_cnt -= 1;
                 st.slide_acc = st.slide_acc.wrapping_add(st.slide_step);
             }
-            let pitch = (i32::from(st.base_period)
-                + i32::from(st.detune)
-                + i32::from(st.slide_acc >> 4))
-            .clamp(0, 0x7ff) as u16;
+            let pitch =
+                (i32::from(st.base_period) + i32::from(st.detune) + i32::from(st.slide_acc >> 4))
+                    .clamp(0, 0x7ff) as u16;
 
             if ch_idx == 3 && st.noise_retrig {
                 sink.write_port(cycle, 0x8e, 0x18);

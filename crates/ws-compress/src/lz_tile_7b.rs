@@ -160,9 +160,6 @@ mod tests {
         assert!(encode(&[0; 31]).is_err());
         // max_output cap rejected
         let enc = encode(&[0xaa; 64]).unwrap();
-        assert!(matches!(
-            decode(&enc, 32),
-            Err(Error::ResourceLimit { .. })
-        ));
+        assert!(matches!(decode(&enc, 32), Err(Error::ResourceLimit { .. })));
     }
 }

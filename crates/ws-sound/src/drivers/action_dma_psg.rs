@@ -21,8 +21,8 @@ use formatkit_core::{Error, Result};
 /// `xor bh, bh; mov al, [bp+8]; mov ah, al; mov bl, [bp+0x16]; mov bh, bl;
 ///  mov cx, 0xf00f; and al, cl; and bl, cl; sub al, bl; jae +2; xor al, al`.
 const VOL_ATTEN_SIG: [u8; 25] = [
-    0x32, 0xff, 0x8a, 0x46, 0x08, 0x8a, 0xe0, 0x8a, 0x5e, 0x16, 0x8a, 0xfb, 0xb9, 0x0f, 0xf0,
-    0x22, 0xc1, 0x22, 0xd9, 0x2a, 0xc3, 0x73, 0x02, 0x32, 0xc0,
+    0x32, 0xff, 0x8a, 0x46, 0x08, 0x8a, 0xe0, 0x8a, 0x5e, 0x16, 0x8a, 0xfb, 0xb9, 0x0f, 0xf0, 0x22,
+    0xc1, 0x22, 0xd9, 0x2a, 0xc3, 0x73, 0x02, 0x32, 0xc0,
 ];
 
 /// Song-table index prefix: `dec bx; add bx, bx; add bx, <song_tbl:u16>`.
@@ -375,7 +375,12 @@ impl ChannelState {
         self.decay_timer = self.decay_timer.saturating_sub(1);
     }
 
-    fn step_vibrato(&mut self, pitch_table: &[u16; PITCH_TABLE_LEN], sink: &mut PsgEventSink, cycle: u64) {
+    fn step_vibrato(
+        &mut self,
+        pitch_table: &[u16; PITCH_TABLE_LEN],
+        sink: &mut PsgEventSink,
+        cycle: u64,
+    ) {
         if self.vib_speed == 0 || self.hw_ch == 3 || self.note == 0 {
             return;
         }

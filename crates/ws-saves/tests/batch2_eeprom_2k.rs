@@ -66,8 +66,7 @@ fn digimon_medley_checksum_verify_edit_and_repair_roundtrip() {
 
 #[test]
 fn saiyuuki_retribution_magic_and_mirror_detection() {
-    let f =
-        format("Gensou_Maden_Saiyuuki_Retribution_-_Hi_no_Ataru_Basho_de_Japan_Rev_2").unwrap();
+    let f = format("Gensou_Maden_Saiyuuki_Retribution_-_Hi_no_Ataru_Basho_de_Japan_Rev_2").unwrap();
     let blank = [0u8; 2048];
     assert_eq!(f.decode(&blank, "blank.eep").unwrap()["valid"], false);
 
@@ -160,10 +159,7 @@ fn turntablist_matches_real_capture_checksum_and_repairs_edits() {
 
     // Edit slot_used_mask (field 0) and repair
     f.set_field(&mut img, 0, &json!(1)).unwrap();
-    assert_eq!(
-        f.decode(&img, "cart.eeprom").unwrap()["checksum_ok"],
-        false
-    );
+    assert_eq!(f.decode(&img, "cart.eeprom").unwrap()["checksum_ok"], false);
     f.fix(&mut img, "cart.eeprom").unwrap();
     let after = f.decode(&img, "cart.eeprom").unwrap();
     assert_eq!(after["checksum_ok"], true);

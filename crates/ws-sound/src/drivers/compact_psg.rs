@@ -232,7 +232,9 @@ fn probe_channel_stream(
 /// playable tracks.
 pub fn discover_compact_psg(rom: &[u8]) -> Result<CompactPsgDiscovery> {
     if rom.len() < 0x1000 {
-        return Err(Error::Unsupported("ROM too small for compact PSG driver".into()));
+        return Err(Error::Unsupported(
+            "ROM too small for compact PSG driver".into(),
+        ));
     }
     let init_pos = find_init_sig(rom)
         .ok_or_else(|| Error::Unsupported("compact PSG init signature not found".into()))?;
@@ -284,7 +286,9 @@ pub fn discover_compact_psg(rom: &[u8]) -> Result<CompactPsgDiscovery> {
     let wave_off = read_u16_le(win, wv_rel - 2)
         .ok_or_else(|| Error::Malformed("truncated compact PSG wave offset".into()))?;
 
-    let drv_end = driver_seg_file_offset.saturating_add(0x10000).min(rom.len());
+    let drv_end = driver_seg_file_offset
+        .saturating_add(0x10000)
+        .min(rom.len());
     let drv_seg = &rom[driver_seg_file_offset..drv_end];
 
     let mut tracks = Vec::new();
@@ -325,7 +329,8 @@ pub fn discover_compact_psg(rom: &[u8]) -> Result<CompactPsgDiscovery> {
                 let prio = seq_seg[p];
                 let ch_ptr = u16::from_le_bytes([seq_seg[p + 1], seq_seg[p + 2]]);
                 if prio != 0 {
-                    if let Some(looped) = probe_channel_stream(drv_seg, pitch_off, seq_seg, ch_ptr) {
+                    if let Some(looped) = probe_channel_stream(drv_seg, pitch_off, seq_seg, ch_ptr)
+                    {
                         *slot = Some(ch_ptr);
                         any_valid = true;
                         has_loop |= looped;
@@ -368,7 +373,8 @@ pub fn discover_compact_psg(rom: &[u8]) -> Result<CompactPsgDiscovery> {
                 let ch_rel = u16::from_le_bytes([drv_seg[p + 1], drv_seg[p + 2]]);
                 if prio != 0 {
                     let ch_ptr = song_base.wrapping_add(ch_rel);
-                    if let Some(looped) = probe_channel_stream(drv_seg, pitch_off, drv_seg, ch_ptr) {
+                    if let Some(looped) = probe_channel_stream(drv_seg, pitch_off, drv_seg, ch_ptr)
+                    {
                         *slot = Some(ch_ptr);
                         any_valid = true;
                         has_loop |= looped;
@@ -592,8 +598,7 @@ pub fn render_compact_psg_track_wav(
                         } else {
                             ch.dur = ch.default_dur;
                         }
-                        let pt_idx =
-                            usize::from(ch.octave).saturating_mul(16) + usize::from(note);
+                        let pt_idx = usize::from(ch.octave).saturating_mul(16) + usize::from(note);
                         ch.base_pitch =
                             read_u16_le(drv_seg, usize::from(disc.pitch_off) + pt_idx * 2)
                                 .unwrap_or(0);
@@ -619,8 +624,10 @@ pub fn render_compact_psg_track_wav(
                                 ch.pc = ch.pc.wrapping_add(2);
                             }
                             0xea => {
-                                ch.wave_id =
-                                    seq_seg.get(usize::from(ch.pc.wrapping_add(1))).copied().unwrap_or(0);
+                                ch.wave_id = seq_seg
+                                    .get(usize::from(ch.pc.wrapping_add(1)))
+                                    .copied()
+                                    .unwrap_or(0);
                                 ch.pc = ch.pc.wrapping_add(2);
                             }
                             0xeb => {
@@ -631,8 +638,10 @@ pub fn render_compact_psg_track_wav(
                                 }
                             }
                             0xec => {
-                                ch.loop_count =
-                                    seq_seg.get(usize::from(ch.pc.wrapping_add(1))).copied().unwrap_or(0);
+                                ch.loop_count = seq_seg
+                                    .get(usize::from(ch.pc.wrapping_add(1)))
+                                    .copied()
+                                    .unwrap_or(0);
                                 ch.pc = ch.pc.wrapping_add(2);
                                 ch.loop_addr = ch.pc;
                             }
@@ -669,8 +678,10 @@ pub fn render_compact_psg_track_wav(
                                 ch.pc = ch.pc.wrapping_add(rel as u16);
                             }
                             0xfb => {
-                                let id =
-                                    seq_seg.get(usize::from(ch.pc.wrapping_add(1))).copied().unwrap_or(0);
+                                let id = seq_seg
+                                    .get(usize::from(ch.pc.wrapping_add(1)))
+                                    .copied()
+                                    .unwrap_or(0);
                                 let ptr = read_u16_le(
                                     drv_seg,
                                     usize::from(disc.penv_off) + usize::from(id) * 2,
@@ -682,8 +693,10 @@ pub fn render_compact_psg_track_wav(
                                 ch.pc = ch.pc.wrapping_add(2);
                             }
                             0xfc => {
-                                let id =
-                                    seq_seg.get(usize::from(ch.pc.wrapping_add(1))).copied().unwrap_or(0);
+                                let id = seq_seg
+                                    .get(usize::from(ch.pc.wrapping_add(1)))
+                                    .copied()
+                                    .unwrap_or(0);
                                 let ptr = read_u16_le(
                                     drv_seg,
                                     usize::from(disc.venv_off) + usize::from(id) * 2,
@@ -695,8 +708,10 @@ pub fn render_compact_psg_track_wav(
                                 ch.pc = ch.pc.wrapping_add(2);
                             }
                             0xfd => {
-                                ch.default_dur =
-                                    seq_seg.get(usize::from(ch.pc.wrapping_add(1))).copied().unwrap_or(1);
+                                ch.default_dur = seq_seg
+                                    .get(usize::from(ch.pc.wrapping_add(1)))
+                                    .copied()
+                                    .unwrap_or(1);
                                 ch.pc = ch.pc.wrapping_add(2);
                             }
                             0xfe => {

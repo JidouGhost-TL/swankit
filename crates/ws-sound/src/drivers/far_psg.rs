@@ -79,7 +79,12 @@ impl FarPsgDiscovery {
         for (idx, t) in self.tracks.iter().enumerate() {
             let (kind, name, channels, estimated_seconds) = if t.is_sfx {
                 sfx_num += 1;
-                ("sfx".to_owned(), format!("SFX {sfx_num:02}"), vec![3], 2.0f32)
+                (
+                    "sfx".to_owned(),
+                    format!("SFX {sfx_num:02}"),
+                    vec![3],
+                    2.0f32,
+                )
             } else {
                 bgm_num += 1;
                 let chs: Vec<u8> = t
@@ -256,7 +261,10 @@ fn scan_far_ptr_table(seg: &[u8], expected_seg: u16, table_off: u16) -> Vec<u16>
         let Some(entry_seg) = read_u16_le(seg, pos + 2) else {
             break;
         };
-        if entry_seg != expected_seg || usize::from(off) >= seg.len() || off < table_off.wrapping_add(4) {
+        if entry_seg != expected_seg
+            || usize::from(off) >= seg.len()
+            || off < table_off.wrapping_add(4)
+        {
             break;
         }
         if first_target.is_none() {
@@ -272,7 +280,9 @@ fn scan_far_ptr_table(seg: &[u8], expected_seg: u16, table_off: u16) -> Vec<u16>
 /// structurally validated BGM and SFX tracks.
 pub fn discover_far_psg(rom: &[u8]) -> Result<FarPsgDiscovery> {
     if rom.len() < 0x10000 {
-        return Err(Error::Malformed("ROM too small for far-pointer PSG driver".into()));
+        return Err(Error::Malformed(
+            "ROM too small for far-pointer PSG driver".into(),
+        ));
     }
     let geometry = RomGeometry::new(rom.len())?;
 
@@ -325,8 +335,7 @@ pub fn discover_far_psg(rom: &[u8]) -> Result<FarPsgDiscovery> {
         let set_bgm_off = pitch_off.wrapping_add(SET_BGM_TABLE_REL);
         let play_sfx_off = pitch_off.wrapping_add(PLAY_SFX_REL);
 
-        let Some((data_segment, bgm_table_off)) =
-            find_bgm_table_call(rom, driver_seg, set_bgm_off)
+        let Some((data_segment, bgm_table_off)) = find_bgm_table_call(rom, driver_seg, set_bgm_off)
         else {
             continue;
         };
@@ -835,7 +844,10 @@ pub fn render_far_psg_track_wav(
             "far-pointer PSG segment exceeds ROM length".into(),
         ));
     }
-    let seg_end = disc.segment_file_offset.saturating_add(0x10000).min(rom.len());
+    let seg_end = disc
+        .segment_file_offset
+        .saturating_add(0x10000)
+        .min(rom.len());
     let seg = &rom[disc.segment_file_offset..seg_end];
 
     let seconds = clamp_render_seconds(max_seconds);
@@ -1078,7 +1090,10 @@ mod tests {
                 .map(|c| i16::from_le_bytes([c[0], c[1]]))
                 .collect();
             let peak = samples.iter().map(|&s| s.unsigned_abs()).max().unwrap_or(0);
-            assert!(peak > 500, "track {track_idx} should produce audible signal, peak={peak}");
+            assert!(
+                peak > 500,
+                "track {track_idx} should produce audible signal, peak={peak}"
+            );
         }
     }
 

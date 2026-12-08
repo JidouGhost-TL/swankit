@@ -122,10 +122,7 @@ pub(crate) fn vblank_max_ticks(seconds: f32) -> usize {
 
 /// Render a completed `CycleEvent` stream to a 16-bit stereo 24 kHz WAV buffer,
 /// explicitly dropping `events` before allocating the WAV output buffer.
-pub(crate) fn render_events_to_wav(
-    events: Vec<CycleEvent>,
-    total_cycles: u64,
-) -> Result<Vec<u8>> {
+pub(crate) fn render_events_to_wav(events: Vec<CycleEvent>, total_cycles: u64) -> Result<Vec<u8>> {
     let max_allowed_frames = (OUTPUT_HZ as usize)
         .saturating_mul(MAX_RENDER_SECONDS as usize)
         .min(MAX_FRAMES);

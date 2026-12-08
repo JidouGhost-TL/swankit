@@ -650,7 +650,9 @@ fn discover_sdk_ss_cs_at(rom: &[u8], fetch_file: usize) -> Result<SdkDiscovery> 
         .ok_or_else(|| Error::Unsupported("SS: SDK slot-stride pattern not found".into()))?;
     let slot_stride = u16::from(tick_win[stride_pos + 2]);
     if slot_stride == 0 {
-        return Err(Error::Malformed("discovered SS: SDK slot_stride is zero".into()));
+        return Err(Error::Malformed(
+            "discovered SS: SDK slot_stride is zero".into(),
+        ));
     }
 
     // Control merge + deferred apply (with or without voice_active OR):
@@ -1973,7 +1975,9 @@ fn discover_sdk_link_at(
             Some(va_pos) => Some(read_u16(tick_win, va_pos + 9).unwrap()),
             None if banked_rom1 => None,
             None => {
-                return Err(Error::Unsupported("SDK voice_active guard not found".into()));
+                return Err(Error::Unsupported(
+                    "SDK voice_active guard not found".into(),
+                ));
             }
         };
         (
@@ -2661,7 +2665,10 @@ fn discover_sdk_link_at(
     let fetch_variant = if extended_opcodes {
         FetchVariant::JumpTable
     } else {
-        match seg.get(fetch_off.saturating_add(fetch_pat_len + 8)).copied() {
+        match seg
+            .get(fetch_off.saturating_add(fetch_pat_len + 8))
+            .copied()
+        {
             Some(0xe9) => FetchVariant::NearJumps,
             Some(0xeb) => FetchVariant::ShortJumps,
             _ => FetchVariant::Unknown,
@@ -2722,13 +2729,18 @@ fn discover_sdk_link_at(
         }
     }
 
-    let sequence_bank_offset = if bank_directory.is_none()
-        && (data_segment == 0x2000 || data_segment == 0x3000)
-    {
-        resolve_low_segment_bank(rom, segment_file_offset, data_segment, track_table, slot_stride)
-    } else {
-        None
-    };
+    let sequence_bank_offset =
+        if bank_directory.is_none() && (data_segment == 0x2000 || data_segment == 0x3000) {
+            resolve_low_segment_bank(
+                rom,
+                segment_file_offset,
+                data_segment,
+                track_table,
+                slot_stride,
+            )
+        } else {
+            None
+        };
 
     Ok(SdkDiscovery {
         segment_file_offset,
@@ -2842,8 +2854,9 @@ fn discover_bank_directory(
         Lit(0x8e),
         Lit(0xc0),
     ];
-    let hpos = find_pattern(head, DIR_HEAD_PAT)
-        .ok_or_else(|| Error::Unsupported("banked SDK bank-directory base load not found".into()))?;
+    let hpos = find_pattern(head, DIR_HEAD_PAT).ok_or_else(|| {
+        Error::Unsupported("banked SDK bank-directory base load not found".into())
+    })?;
     let dir_offset = read_u16(head, hpos + 1).unwrap();
     let dir_segment = read_u16(head, hpos + 4).unwrap();
 
@@ -3014,7 +3027,11 @@ fn resolve_low_segment_bank(
     if num_banks == 0 {
         return None;
     }
-    let out_port = if data_segment == 0x2000 { 0xc2u8 } else { 0xc3u8 };
+    let out_port = if data_segment == 0x2000 {
+        0xc2u8
+    } else {
+        0xc3u8
+    };
     let bank_outs = scan_rom_bank_outs(rom, out_port, num_banks);
 
     let mut best: Option<(usize, bool, usize)> = None;

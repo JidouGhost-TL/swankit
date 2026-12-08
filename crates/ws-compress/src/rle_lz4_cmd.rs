@@ -174,10 +174,7 @@ mod tests {
         ));
         // max_output cap rejected
         let enc = encode(b"AAAAAAAAAAAAAAAAAAAAAAAA").unwrap();
-        assert!(matches!(
-            decode(&enc, 8),
-            Err(Error::ResourceLimit { .. })
-        ));
+        assert!(matches!(decode(&enc, 8), Err(Error::ResourceLimit { .. })));
     }
 
     #[test]
