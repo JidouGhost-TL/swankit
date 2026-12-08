@@ -5200,12 +5200,160 @@
   },
   "schema_rules": {
     "outer_guards": [],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "file1_xor_sum8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 18,
+            "end": 437
+          }
+        ],
+        "stored_offset": 16,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 18,
+          "bytes": [
+            89,
+            65,
+            77,
+            65,
+            84,
+            79
+          ]
+        }
+      },
+      {
+        "name": "file2_xor_sum8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 439,
+            "end": 858
+          }
+        ],
+        "stored_offset": 437,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 439,
+          "bytes": [
+            89,
+            65,
+            77,
+            65,
+            84,
+            79
+          ]
+        }
+      },
+      {
+        "name": "file1_bak_xor_sum8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 860,
+            "end": 1279
+          }
+        ],
+        "stored_offset": 858,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 860,
+          "bytes": [
+            89,
+            65,
+            77,
+            65,
+            84,
+            79
+          ]
+        }
+      },
+      {
+        "name": "file2_bak_xor_sum8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1281,
+            "end": 1700
+          }
+        ],
+        "stored_offset": 1279,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 1281,
+          "bytes": [
+            89,
+            65,
+            77,
+            65,
+            84,
+            79
+          ]
+        }
+      },
+      {
+        "name": "suspend_xor_sum8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1702,
+            "end": 5012
+          }
+        ],
+        "stored_offset": 1700,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 1702,
+          "bytes": [
+            89,
+            65,
+            77,
+            65,
+            84,
+            79
+          ]
+        }
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [
       "digest:sha1"
     ],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_any_checksum_active",
+    "by_size": {
+      "2048": {
+        "outer_guards": [],
+        "checksums": [],
+        "validator_hook": "ws_non_blank"
+      }
+    }
   }
 }

@@ -3305,11 +3305,32 @@
     "type_ignores": []
   },
   "schema_rules": {
-    "outer_guards": [],
+    "outer_guards": [
+      {
+        "kind": "magic",
+        "offset": 84,
+        "bytes": [
+          16,
+          7
+        ]
+      }
+    ],
     "checksums": [],
     "cjk_encoding": null,
     "repair_supported": true,
-    "tags": [],
-    "validator_hook": "ws_non_blank"
+    "tags": [
+      "checksum_free"
+    ],
+    "by_size": {
+      "128": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

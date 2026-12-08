@@ -4604,10 +4604,102 @@
   },
   "schema_rules": {
     "outer_guards": [],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "slot1_crc16_x25",
+        "algorithm": {
+          "kind": "crc16_x25"
+        },
+        "covered_ranges": [
+          {
+            "start": 12288,
+            "end": 17918
+          }
+        ],
+        "stored_offset": 17918,
+        "stored_width": 2,
+        "endian": "little"
+      },
+      {
+        "name": "slot2_crc16_x25",
+        "algorithm": {
+          "kind": "crc16_x25"
+        },
+        "covered_ranges": [
+          {
+            "start": 17920,
+            "end": 23550
+          }
+        ],
+        "stored_offset": 23550,
+        "stored_width": 2,
+        "endian": "little"
+      },
+      {
+        "name": "slot3_crc16_x25",
+        "algorithm": {
+          "kind": "crc16_x25"
+        },
+        "covered_ranges": [
+          {
+            "start": 23552,
+            "end": 29182
+          }
+        ],
+        "stored_offset": 29182,
+        "stored_width": 2,
+        "endian": "little"
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "slot_guards": {
+      "slot1_crc16_x25": [
+        {
+          "kind": "magic",
+          "offset": 12288,
+          "bytes": [
+            77,
+            84,
+            4
+          ]
+        }
+      ],
+      "slot2_crc16_x25": [
+        {
+          "kind": "magic",
+          "offset": 17920,
+          "bytes": [
+            77,
+            84,
+            4
+          ]
+        }
+      ],
+      "slot3_crc16_x25": [
+        {
+          "kind": "magic",
+          "offset": 23552,
+          "bytes": [
+            77,
+            84,
+            4
+          ]
+        }
+      ]
+    },
+    "validator_hook": "ws_any_checksum_active",
+    "by_size": {
+      "2048": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

@@ -5993,11 +5993,226 @@
     "type_ignores": []
   },
   "schema_rules": {
-    "outer_guards": [],
-    "checksums": [],
+    "outer_guards": [
+      {
+        "kind": "magic",
+        "offset": 16,
+        "bytes": [
+          87,
+          73,
+          76,
+          68,
+          67,
+          65,
+          82,
+          68,
+          83,
+          68,
+          57,
+          50,
+          55,
+          86,
+          101,
+          114
+        ]
+      }
+    ],
+    "checksums": [
+      {
+        "name": "file1_sum48",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_sum_u16_tag16_u48",
+          "params": {
+            "Object": {
+              "tag": {
+                "UInt": 21315
+              }
+            }
+          }
+        },
+        "covered_ranges": [
+          {
+            "start": 80,
+            "end": 3648
+          }
+        ],
+        "stored_offset": 3656,
+        "stored_width": 8,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 80,
+          "bytes": [
+            84,
+            72,
+            73,
+            83,
+            65,
+            82,
+            69,
+            65,
+            73,
+            83,
+            85,
+            83,
+            69,
+            68,
+            33,
+            33
+          ]
+        }
+      },
+      {
+        "name": "file2_sum48",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_sum_u16_tag16_u48",
+          "params": {
+            "Object": {
+              "tag": {
+                "UInt": 21315
+              }
+            }
+          }
+        },
+        "covered_ranges": [
+          {
+            "start": 3664,
+            "end": 7232
+          }
+        ],
+        "stored_offset": 7240,
+        "stored_width": 8,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 3664,
+          "bytes": [
+            84,
+            72,
+            73,
+            83,
+            65,
+            82,
+            69,
+            65,
+            73,
+            83,
+            85,
+            83,
+            69,
+            68,
+            33,
+            33
+          ]
+        }
+      },
+      {
+        "name": "file3_sum48",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_sum_u16_tag16_u48",
+          "params": {
+            "Object": {
+              "tag": {
+                "UInt": 21315
+              }
+            }
+          }
+        },
+        "covered_ranges": [
+          {
+            "start": 7248,
+            "end": 10816
+          }
+        ],
+        "stored_offset": 10824,
+        "stored_width": 8,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 7248,
+          "bytes": [
+            84,
+            72,
+            73,
+            83,
+            65,
+            82,
+            69,
+            65,
+            73,
+            83,
+            85,
+            83,
+            69,
+            68,
+            33,
+            33
+          ]
+        }
+      },
+      {
+        "name": "suspend_sum48",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_sum_u16_tag16_u48",
+          "params": {
+            "Object": {
+              "tag": {
+                "UInt": 21315
+              }
+            }
+          }
+        },
+        "covered_ranges": [
+          {
+            "start": 10832,
+            "end": 32576
+          }
+        ],
+        "stored_offset": 32584,
+        "stored_width": 8,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 10832,
+          "bytes": [
+            84,
+            72,
+            73,
+            83,
+            65,
+            82,
+            69,
+            65,
+            73,
+            83,
+            85,
+            83,
+            69,
+            68,
+            33,
+            33
+          ]
+        }
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_any_checksum_active",
+    "by_size": {
+      "2048": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

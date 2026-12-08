@@ -3327,7 +3327,23 @@
         ]
       }
     ],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "story_sum16",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 2,
+            "end": 22
+          }
+        ],
+        "stored_offset": 22,
+        "stored_width": 2,
+        "endian": "little"
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": []

@@ -9479,11 +9479,161 @@
     "type_ignores": []
   },
   "schema_rules": {
-    "outer_guards": [],
-    "checksums": [],
+    "outer_guards": [
+      {
+        "kind": "magic",
+        "offset": 0,
+        "bytes": [
+          123,
+          0
+        ]
+      },
+      {
+        "kind": "magic",
+        "offset": 21826,
+        "bytes": [
+          123,
+          0
+        ]
+      }
+    ],
+    "checksums": [
+      {
+        "name": "file0_sum16",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 4,
+            "end": 9796
+          }
+        ],
+        "stored_offset": 9809,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 9807,
+          "bytes": [
+            123,
+            0
+          ]
+        }
+      },
+      {
+        "name": "file1_sum16",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 9811,
+            "end": 13811
+          }
+        ],
+        "stored_offset": 13814,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 13812,
+          "bytes": [
+            123,
+            0
+          ]
+        }
+      },
+      {
+        "name": "file2_sum16",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 13816,
+            "end": 17816
+          }
+        ],
+        "stored_offset": 17819,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 17817,
+          "bytes": [
+            123,
+            0
+          ]
+        }
+      },
+      {
+        "name": "file3_sum16",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 17821,
+            "end": 21821
+          }
+        ],
+        "stored_offset": 21824,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 21822,
+          "bytes": [
+            123,
+            0
+          ]
+        }
+      },
+      {
+        "name": "global_sum16",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 4,
+            "end": 21812
+          }
+        ],
+        "stored_offset": 2,
+        "stored_width": 2,
+        "endian": "little"
+      },
+      {
+        "name": "global_sum16_copy",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 4,
+            "end": 21812
+          }
+        ],
+        "stored_offset": 21828,
+        "stored_width": 2,
+        "endian": "little"
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "by_size": {
+      "2048": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

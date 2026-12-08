@@ -3261,7 +3261,78 @@
     "checksums": [],
     "cjk_encoding": null,
     "repair_supported": true,
-    "tags": [],
-    "validator_hook": "ws_non_blank"
+    "tags": [
+      "checksum_free"
+    ],
+    "any_outer_guards": [
+      [
+        {
+          "kind": "magic",
+          "offset": 0,
+          "bytes": [
+            1
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 316,
+          "bytes": [
+            170,
+            85
+          ]
+        }
+      ],
+      [
+        {
+          "kind": "magic",
+          "offset": 318,
+          "bytes": [
+            2
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 634,
+          "bytes": [
+            170,
+            85
+          ]
+        }
+      ],
+      [
+        {
+          "kind": "magic",
+          "offset": 636,
+          "bytes": [
+            3
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 952,
+          "bytes": [
+            170,
+            85
+          ]
+        }
+      ],
+      [
+        {
+          "kind": "magic",
+          "offset": 954,
+          "bytes": [
+            4
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 1270,
+          "bytes": [
+            170,
+            85
+          ]
+        }
+      ]
+    ]
   }
 }

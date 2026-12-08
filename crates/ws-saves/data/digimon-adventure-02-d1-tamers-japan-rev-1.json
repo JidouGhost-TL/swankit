@@ -7756,10 +7756,134 @@
   },
   "schema_rules": {
     "outer_guards": [],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "copy_a_kermit",
+        "algorithm": {
+          "kind": "crc16_kermit"
+        },
+        "covered_ranges": [
+          {
+            "start": 24577,
+            "end": 26887
+          }
+        ],
+        "stored_offset": 26887,
+        "stored_width": 2,
+        "endian": "little"
+      },
+      {
+        "name": "copy_b_kermit",
+        "algorithm": {
+          "kind": "crc16_kermit"
+        },
+        "covered_ranges": [
+          {
+            "start": 26948,
+            "end": 29258
+          }
+        ],
+        "stored_offset": 29258,
+        "stored_width": 2,
+        "endian": "little"
+      }
+    ],
     "cjk_encoding": "shift_jis",
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "slot_guards": {
+      "copy_a_kermit": [
+        {
+          "kind": "magic",
+          "offset": 24576,
+          "bytes": [
+            2,
+            3,
+            9
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 24579,
+          "bytes": [
+            195,
+            222,
+            188,
+            222,
+            177,
+            196,
+            222,
+            48,
+            50,
+            95,
+            86,
+            48,
+            48,
+            48,
+            49,
+            0
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 26886,
+          "bytes": [
+            3
+          ]
+        }
+      ],
+      "copy_b_kermit": [
+        {
+          "kind": "magic",
+          "offset": 26947,
+          "bytes": [
+            2,
+            3,
+            9
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 26950,
+          "bytes": [
+            195,
+            222,
+            188,
+            222,
+            177,
+            196,
+            222,
+            48,
+            50,
+            95,
+            86,
+            48,
+            48,
+            48,
+            49,
+            0
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 29257,
+          "bytes": [
+            3
+          ]
+        }
+      ]
+    },
+    "validator_hook": "ws_any_checksum_active",
+    "by_size": {
+      "2048": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

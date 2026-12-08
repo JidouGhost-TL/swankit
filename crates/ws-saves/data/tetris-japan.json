@@ -4221,10 +4221,34 @@
   },
   "schema_rules": {
     "outer_guards": [],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "compute_check",
+        "algorithm": {
+          "kind": "xor16"
+        },
+        "covered_ranges": [
+          {
+            "start": 0,
+            "end": 114
+          }
+        ],
+        "stored_offset": 116,
+        "stored_width": 2,
+        "endian": "little",
+        "seed": 60
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_non_blank",
+    "by_size": {
+      "2048": {
+        "outer_guards": [],
+        "checksums": [],
+        "validator_hook": "ws_non_blank"
+      }
+    }
   }
 }

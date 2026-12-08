@@ -4605,7 +4605,129 @@
     "checksums": [],
     "cjk_encoding": null,
     "repair_supported": true,
-    "tags": [],
-    "validator_hook": "ws_non_blank"
+    "tags": [
+      "checksum_free"
+    ],
+    "any_outer_guards": [
+      [
+        {
+          "kind": "magic",
+          "offset": 12,
+          "bytes": [
+            10,
+            0
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 23,
+          "bytes": [
+            170
+          ]
+        }
+      ],
+      [
+        {
+          "kind": "magic",
+          "offset": 24,
+          "bytes": [
+            10,
+            0
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 35,
+          "bytes": [
+            170
+          ]
+        }
+      ],
+      [
+        {
+          "kind": "magic",
+          "offset": 36,
+          "bytes": [
+            10,
+            0
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 47,
+          "bytes": [
+            170
+          ]
+        }
+      ],
+      [
+        {
+          "kind": "magic",
+          "offset": 48,
+          "bytes": [
+            10,
+            0
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 59,
+          "bytes": [
+            170
+          ]
+        }
+      ],
+      [
+        {
+          "kind": "magic",
+          "offset": 60,
+          "bytes": [
+            10,
+            0
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 71,
+          "bytes": [
+            170
+          ]
+        }
+      ],
+      [
+        {
+          "kind": "magic",
+          "offset": 72,
+          "bytes": [
+            10,
+            0
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 83,
+          "bytes": [
+            170
+          ]
+        }
+      ],
+      [
+        {
+          "kind": "magic",
+          "offset": 84,
+          "bytes": [
+            10,
+            0
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 95,
+          "bytes": [
+            170
+          ]
+        }
+      ]
+    ]
   }
 }

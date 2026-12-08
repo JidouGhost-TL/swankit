@@ -6503,10 +6503,200 @@
   },
   "schema_rules": {
     "outer_guards": [],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "game_a_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 8204,
+            "end": 9330
+          }
+        ],
+        "stored_offset": 8196,
+        "stored_width": 2,
+        "endian": "little"
+      },
+      {
+        "name": "game_b_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 4108,
+            "end": 5234
+          }
+        ],
+        "stored_offset": 4100,
+        "stored_width": 2,
+        "endian": "little"
+      },
+      {
+        "name": "sys_a_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 22540,
+            "end": 26364
+          }
+        ],
+        "stored_offset": 22532,
+        "stored_width": 2,
+        "endian": "little"
+      },
+      {
+        "name": "sys_b_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 18444,
+            "end": 22268
+          }
+        ],
+        "stored_offset": 18436,
+        "stored_width": 2,
+        "endian": "little"
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "slot_guards": {
+      "game_a_sum16": [
+        {
+          "kind": "magic",
+          "offset": 8192,
+          "bytes": [
+            73,
+            78,
+            84,
+            73
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 8198,
+          "bytes": [
+            102,
+            4,
+            1
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 8202,
+          "bytes": [
+            0,
+            1
+          ]
+        }
+      ],
+      "game_b_sum16": [
+        {
+          "kind": "magic",
+          "offset": 4096,
+          "bytes": [
+            73,
+            78,
+            84,
+            73
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 4102,
+          "bytes": [
+            102,
+            4,
+            1
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 4106,
+          "bytes": [
+            0,
+            1
+          ]
+        }
+      ],
+      "sys_a_sum16": [
+        {
+          "kind": "magic",
+          "offset": 22528,
+          "bytes": [
+            73,
+            78,
+            84,
+            73
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 22534,
+          "bytes": [
+            240,
+            14,
+            1
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 22538,
+          "bytes": [
+            1,
+            1
+          ]
+        }
+      ],
+      "sys_b_sum16": [
+        {
+          "kind": "magic",
+          "offset": 18432,
+          "bytes": [
+            73,
+            78,
+            84,
+            73
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 18438,
+          "bytes": [
+            240,
+            14,
+            1
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 18442,
+          "bytes": [
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "validator_hook": "ws_any_checksum_active",
+    "by_size": {
+      "2048": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

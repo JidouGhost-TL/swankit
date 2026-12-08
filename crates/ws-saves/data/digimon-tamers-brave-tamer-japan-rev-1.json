@@ -5256,11 +5256,64 @@
     "type_ignores": []
   },
   "schema_rules": {
-    "outer_guards": [],
-    "checksums": [],
+    "outer_guards": [
+      {
+        "kind": "magic",
+        "offset": 0,
+        "bytes": [
+          2,
+          172,
+          6
+        ]
+      },
+      {
+        "kind": "magic",
+        "offset": 3,
+        "bytes": [
+          66,
+          82,
+          65,
+          86,
+          69,
+          84,
+          65,
+          77,
+          69,
+          82,
+          95,
+          86,
+          48,
+          48,
+          49
+        ]
+      },
+      {
+        "kind": "magic",
+        "offset": 1711,
+        "bytes": [
+          3
+        ]
+      }
+    ],
+    "checksums": [
+      {
+        "name": "crc16_kermit",
+        "algorithm": {
+          "kind": "crc16_kermit"
+        },
+        "covered_ranges": [
+          {
+            "start": 1,
+            "end": 1712
+          }
+        ],
+        "stored_offset": 1712,
+        "stored_width": 2,
+        "endian": "little"
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
-    "tags": [],
-    "validator_hook": "ws_non_blank"
+    "tags": []
   }
 }

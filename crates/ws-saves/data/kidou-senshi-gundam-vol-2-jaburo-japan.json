@@ -3667,13 +3667,34 @@
           54,
           95,
           48,
-          48
+          48,
+          0
+        ]
+      },
+      {
+        "kind": "magic",
+        "offset": 48,
+        "bytes": [
+          1
         ]
       }
     ],
     "checksums": [],
     "cjk_encoding": null,
     "repair_supported": true,
-    "tags": []
+    "tags": [
+      "checksum_free"
+    ],
+    "by_size": {
+      "2048": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

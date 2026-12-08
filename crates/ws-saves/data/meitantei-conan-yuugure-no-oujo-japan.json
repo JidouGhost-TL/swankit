@@ -5852,11 +5852,46 @@
     "type_ignores": []
   },
   "schema_rules": {
-    "outer_guards": [],
+    "outer_guards": [
+      {
+        "kind": "magic",
+        "offset": 25568,
+        "bytes": [
+          87,
+          79,
+          78,
+          68,
+          69,
+          82,
+          83,
+          87,
+          65,
+          78,
+          67,
+          79,
+          78,
+          65,
+          78,
+          51
+        ]
+      }
+    ],
     "checksums": [],
     "cjk_encoding": null,
     "repair_supported": true,
-    "tags": [],
-    "validator_hook": "ws_non_blank"
+    "tags": [
+      "checksum_free"
+    ],
+    "by_size": {
+      "2048": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

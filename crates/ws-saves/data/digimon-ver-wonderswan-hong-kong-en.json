@@ -4783,10 +4783,90 @@
   },
   "schema_rules": {
     "outer_guards": [],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "copy_a_kermit",
+        "algorithm": {
+          "kind": "crc16_kermit"
+        },
+        "covered_ranges": [
+          {
+            "start": 28673,
+            "end": 29535
+          }
+        ],
+        "stored_offset": 29535,
+        "stored_width": 2,
+        "endian": "little"
+      },
+      {
+        "name": "copy_b_kermit",
+        "algorithm": {
+          "kind": "crc16_kermit"
+        },
+        "covered_ranges": [
+          {
+            "start": 29542,
+            "end": 30404
+          }
+        ],
+        "stored_offset": 30404,
+        "stored_width": 2,
+        "endian": "little"
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "slot_guards": {
+      "copy_a_kermit": [
+        {
+          "kind": "magic",
+          "offset": 28672,
+          "bytes": [
+            2,
+            91,
+            3
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 29534,
+          "bytes": [
+            3
+          ]
+        }
+      ],
+      "copy_b_kermit": [
+        {
+          "kind": "magic",
+          "offset": 29541,
+          "bytes": [
+            2,
+            91,
+            3
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 30403,
+          "bytes": [
+            3
+          ]
+        }
+      ]
+    },
+    "validator_hook": "ws_any_checksum_active",
+    "by_size": {
+      "128": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

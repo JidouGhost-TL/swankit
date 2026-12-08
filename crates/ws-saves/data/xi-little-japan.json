@@ -4403,10 +4403,92 @@
   },
   "schema_rules": {
     "outer_guards": [],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "main_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 13664,
+            "end": 14984
+          }
+        ],
+        "stored_offset": 13662,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 13648,
+          "bytes": [
+            87,
+            111,
+            110,
+            100,
+            101,
+            114,
+            83,
+            119,
+            97,
+            110,
+            32,
+            88,
+            105,
+            32
+          ]
+        }
+      },
+      {
+        "name": "backup_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 15000,
+            "end": 16320
+          }
+        ],
+        "stored_offset": 14998,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 14984,
+          "bytes": [
+            87,
+            111,
+            110,
+            100,
+            101,
+            114,
+            83,
+            119,
+            97,
+            110,
+            32,
+            88,
+            105,
+            32
+          ]
+        }
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_any_checksum_active",
+    "by_size": {
+      "2048": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

@@ -6797,11 +6797,239 @@
     "type_ignores": []
   },
   "schema_rules": {
-    "outer_guards": [],
-    "checksums": [],
+    "outer_guards": [
+      {
+        "kind": "magic",
+        "offset": 29763,
+        "bytes": [
+          57,
+          57,
+          47,
+          49,
+          50,
+          47,
+          50,
+          49
+        ]
+      },
+      {
+        "kind": "magic",
+        "offset": 29819,
+        "bytes": [
+          57,
+          57,
+          47,
+          49,
+          50,
+          47,
+          50,
+          49
+        ]
+      },
+      {
+        "kind": "magic",
+        "offset": 31140,
+        "bytes": [
+          57,
+          57,
+          47,
+          49,
+          50,
+          47,
+          50,
+          49
+        ]
+      }
+    ],
+    "checksums": [
+      {
+        "name": "player_a_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 29696,
+            "end": 29771
+          }
+        ],
+        "stored_offset": 29771,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 29763,
+          "bytes": [
+            57,
+            57,
+            47,
+            49,
+            50,
+            47,
+            50,
+            49
+          ]
+        }
+      },
+      {
+        "name": "player_b_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 29773,
+            "end": 29827
+          }
+        ],
+        "stored_offset": 29827,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 29819,
+          "bytes": [
+            57,
+            57,
+            47,
+            49,
+            50,
+            47,
+            50,
+            49
+          ]
+        }
+      },
+      {
+        "name": "player_c_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 29829,
+            "end": 31148
+          }
+        ],
+        "stored_offset": 31148,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 31140,
+          "bytes": [
+            57,
+            57,
+            47,
+            49,
+            50,
+            47,
+            50,
+            49
+          ]
+        }
+      },
+      {
+        "name": "start_a_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 31232,
+            "end": 31307
+          }
+        ],
+        "stored_offset": 31307,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 31299,
+          "bytes": [
+            57,
+            57,
+            47,
+            49,
+            50,
+            47,
+            50,
+            49
+          ]
+        }
+      },
+      {
+        "name": "start_b_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 31309,
+            "end": 31363
+          }
+        ],
+        "stored_offset": 31363,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 31355,
+          "bytes": [
+            57,
+            57,
+            47,
+            49,
+            50,
+            47,
+            50,
+            49
+          ]
+        }
+      },
+      {
+        "name": "start_c_sum16",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 31365,
+            "end": 32684
+          }
+        ],
+        "stored_offset": 32684,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 32676,
+          "bytes": [
+            57,
+            57,
+            47,
+            49,
+            50,
+            47,
+            50,
+            49
+          ]
+        }
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "by_size": {
+      "128": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

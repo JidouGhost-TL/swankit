@@ -6699,6 +6699,15 @@
     "checksums": [],
     "cjk_encoding": null,
     "repair_supported": true,
-    "tags": []
+    "tags": [
+      "checksum_free"
+    ],
+    "by_size": {
+      "128": {
+        "outer_guards": [],
+        "checksums": [],
+        "validator_hook": "ws_non_blank"
+      }
+    }
   }
 }

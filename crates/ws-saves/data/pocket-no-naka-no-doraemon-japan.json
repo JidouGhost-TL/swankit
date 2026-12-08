@@ -4311,10 +4311,63 @@
   },
   "schema_rules": {
     "outer_guards": [],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "copy_a_sum16",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 0,
+            "end": 704
+          }
+        ],
+        "stored_offset": 4,
+        "stored_width": 2,
+        "endian": "little",
+        "zero_stored_field": true,
+        "condition": {
+          "kind": "magic",
+          "offset": 0,
+          "bytes": [
+            1,
+            2,
+            3,
+            4
+          ]
+        }
+      },
+      {
+        "name": "copy_b_sum16",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 1024,
+            "end": 1728
+          }
+        ],
+        "stored_offset": 1028,
+        "stored_width": 2,
+        "endian": "little",
+        "zero_stored_field": true,
+        "condition": {
+          "kind": "magic",
+          "offset": 1024,
+          "bytes": [
+            1,
+            2,
+            3,
+            4
+          ]
+        }
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_any_checksum_active"
   }
 }

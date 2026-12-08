@@ -4560,10 +4560,262 @@
   },
   "schema_rules": {
     "outer_guards": [],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "settings_a_sum_xor8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 16486,
+            "end": 16496
+          }
+        ],
+        "stored_offset": 16482,
+        "stored_width": 2,
+        "endian": "big",
+        "condition": {
+          "kind": "magic",
+          "offset": 16484,
+          "bytes": [
+            85,
+            77
+          ]
+        }
+      },
+      {
+        "name": "settings_b_sum_xor8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 16500,
+            "end": 16510
+          }
+        ],
+        "stored_offset": 16496,
+        "stored_width": 2,
+        "endian": "big",
+        "condition": {
+          "kind": "magic",
+          "offset": 16498,
+          "bytes": [
+            85,
+            77
+          ]
+        }
+      },
+      {
+        "name": "story_a_sum_xor8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 16514,
+            "end": 16547
+          }
+        ],
+        "stored_offset": 16510,
+        "stored_width": 2,
+        "endian": "big",
+        "condition": {
+          "kind": "magic",
+          "offset": 16512,
+          "bytes": [
+            85,
+            77
+          ]
+        }
+      },
+      {
+        "name": "story_b_sum_xor8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 16551,
+            "end": 16584
+          }
+        ],
+        "stored_offset": 16547,
+        "stored_width": 2,
+        "endian": "big",
+        "condition": {
+          "kind": "magic",
+          "offset": 16549,
+          "bytes": [
+            85,
+            77
+          ]
+        }
+      },
+      {
+        "name": "train1_a_sum_xor8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 16588,
+            "end": 16604
+          }
+        ],
+        "stored_offset": 16584,
+        "stored_width": 2,
+        "endian": "big",
+        "condition": {
+          "kind": "magic",
+          "offset": 16586,
+          "bytes": [
+            85,
+            77
+          ]
+        }
+      },
+      {
+        "name": "train1_b_sum_xor8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 16608,
+            "end": 16624
+          }
+        ],
+        "stored_offset": 16604,
+        "stored_width": 2,
+        "endian": "big",
+        "condition": {
+          "kind": "magic",
+          "offset": 16606,
+          "bytes": [
+            85,
+            77
+          ]
+        }
+      },
+      {
+        "name": "train2_a_sum_xor8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 16628,
+            "end": 16644
+          }
+        ],
+        "stored_offset": 16624,
+        "stored_width": 2,
+        "endian": "big",
+        "condition": {
+          "kind": "magic",
+          "offset": 16626,
+          "bytes": [
+            85,
+            77
+          ]
+        }
+      },
+      {
+        "name": "train2_b_sum_xor8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 16648,
+            "end": 16664
+          }
+        ],
+        "stored_offset": 16644,
+        "stored_width": 2,
+        "endian": "big",
+        "condition": {
+          "kind": "magic",
+          "offset": 16646,
+          "bytes": [
+            85,
+            77
+          ]
+        }
+      },
+      {
+        "name": "train3_a_sum_xor8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 16668,
+            "end": 16684
+          }
+        ],
+        "stored_offset": 16664,
+        "stored_width": 2,
+        "endian": "big",
+        "condition": {
+          "kind": "magic",
+          "offset": 16666,
+          "bytes": [
+            85,
+            77
+          ]
+        }
+      },
+      {
+        "name": "train3_b_sum_xor8",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_xor_sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 16688,
+            "end": 16704
+          }
+        ],
+        "stored_offset": 16684,
+        "stored_width": 2,
+        "endian": "big",
+        "condition": {
+          "kind": "magic",
+          "offset": 16686,
+          "bytes": [
+            85,
+            77
+          ]
+        }
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_any_checksum_active",
+    "by_size": {
+      "2048": {
+        "outer_guards": [
+          {
+            "kind": "exact_size",
+            "bytes": 0
+          }
+        ],
+        "checksums": []
+      }
+    }
   }
 }

@@ -6489,10 +6489,282 @@
   },
   "schema_rules": {
     "outer_guards": [],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "slot0_sum16",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 16,
+            "end": 300
+          }
+        ],
+        "stored_offset": 14,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 0,
+          "bytes": [
+            110,
+            97,
+            109,
+            99,
+            111,
+            32,
+            109,
+            121,
+            97,
+            110,
+            103,
+            101,
+            108,
+            32
+          ]
+        }
+      },
+      {
+        "name": "slot1_sum16",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 316,
+            "end": 600
+          }
+        ],
+        "stored_offset": 314,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 300,
+          "bytes": [
+            110,
+            97,
+            109,
+            99,
+            111,
+            32,
+            109,
+            121,
+            97,
+            110,
+            103,
+            101,
+            108,
+            32
+          ]
+        }
+      },
+      {
+        "name": "slot2_sum16",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 616,
+            "end": 900
+          }
+        ],
+        "stored_offset": 614,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 600,
+          "bytes": [
+            110,
+            97,
+            109,
+            99,
+            111,
+            32,
+            109,
+            121,
+            97,
+            110,
+            103,
+            101,
+            108,
+            32
+          ]
+        }
+      },
+      {
+        "name": "slot3_sum16",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_sum_u16_cond_tail",
+          "params": {
+            "Object": {
+              "body_bytes": {
+                "UInt": 284
+              },
+              "flag_offset": {
+                "UInt": 4
+              },
+              "flag_mask": {
+                "UInt": 256
+              }
+            }
+          }
+        },
+        "covered_ranges": [
+          {
+            "start": 916,
+            "end": 1200
+          },
+          {
+            "start": 1800,
+            "end": 1852
+          }
+        ],
+        "stored_offset": 914,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 900,
+          "bytes": [
+            110,
+            97,
+            109,
+            99,
+            111,
+            32,
+            109,
+            121,
+            97,
+            110,
+            103,
+            101,
+            108,
+            32
+          ]
+        }
+      },
+      {
+        "name": "slot4_sum16",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_sum_u16_cond_tail",
+          "params": {
+            "Object": {
+              "body_bytes": {
+                "UInt": 284
+              },
+              "flag_offset": {
+                "UInt": 4
+              },
+              "flag_mask": {
+                "UInt": 256
+              }
+            }
+          }
+        },
+        "covered_ranges": [
+          {
+            "start": 1216,
+            "end": 1500
+          },
+          {
+            "start": 1852,
+            "end": 1904
+          }
+        ],
+        "stored_offset": 1214,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 1200,
+          "bytes": [
+            110,
+            97,
+            109,
+            99,
+            111,
+            32,
+            109,
+            121,
+            97,
+            110,
+            103,
+            101,
+            108,
+            32
+          ]
+        }
+      },
+      {
+        "name": "slot5_sum16",
+        "algorithm": {
+          "kind": "hook",
+          "name": "ws_sum_u16_cond_tail",
+          "params": {
+            "Object": {
+              "body_bytes": {
+                "UInt": 284
+              },
+              "flag_offset": {
+                "UInt": 4
+              },
+              "flag_mask": {
+                "UInt": 256
+              }
+            }
+          }
+        },
+        "covered_ranges": [
+          {
+            "start": 1516,
+            "end": 1800
+          },
+          {
+            "start": 1904,
+            "end": 1956
+          }
+        ],
+        "stored_offset": 1514,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 1500,
+          "bytes": [
+            110,
+            97,
+            109,
+            99,
+            111,
+            32,
+            109,
+            121,
+            97,
+            110,
+            103,
+            101,
+            108,
+            32
+          ]
+        }
+      }
+    ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_any_checksum_active",
+    "by_size": {
+      "128": {
+        "outer_guards": [],
+        "checksums": [],
+        "validator_hook": "ws_non_blank"
+      }
+    }
   }
 }
