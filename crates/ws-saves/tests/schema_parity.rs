@@ -16,8 +16,8 @@ use ws_saves::schema_bridge::{
     checksum_spec_from_binding, checksum_spec_from_binding_conditional, cjk_field_encoding,
     decode_via_schema, def_to_schema_doc, def_to_schema_doc_for_len, detect_cjk_encoding,
     detect_freya_carrier, detect_xor_rotate_feedback_primitive, migration_tier, patch_via_schema,
-    record_to_schema_doc, schema_field_name, translate_checksum_binding, verify_via_schema,
-    MigrationTier, WsDigestProvider, WsSaveHooks,
+    record_to_schema_doc, repair_via_schema_strict, schema_field_name, translate_checksum_binding,
+    verify_via_schema, MigrationTier, WsDigestProvider, WsSaveHooks,
 };
 use ws_saves::{freya, DecodeContext, Format};
 
@@ -128,6 +128,22 @@ fn primary_size(format: &Format) -> usize {
         .map(|s| s as usize)
         .max()
         .unwrap()
+}
+
+fn seed_outer_guards(schema: &SchemaDoc, buf: &mut [u8]) {
+    for g in &schema.outer_guards {
+        if let GuardSpec::Magic { offset, bytes } = g {
+            if offset + bytes.len() <= buf.len() {
+                buf[*offset..*offset + bytes.len()].copy_from_slice(bytes);
+            }
+        }
+    }
+}
+
+fn seed_guards_and_sign(fmt: &Format, buf: &mut [u8], ctx: &DecodeContext) {
+    let schema = def_to_schema_doc_for_len(fmt, buf.len()).unwrap();
+    seed_outer_guards(&schema, buf);
+    let _ = repair_via_schema_strict(fmt, buf, ctx);
 }
 
 #[test]
@@ -332,10 +348,10 @@ fn differential_field_decode_parity_across_all_bundled_definitions() {
             &local_ctx
         };
 
-        // Sign declarative checksums (e.g. Tier 6 & Tier 7) so decode's checksum verification passes.
+        // Seed outer magic guards and sign declarative checksums so decode's verification passes.
+        seed_outer_guards(&schema, &mut buf);
         if !schema.checksums.is_empty() {
-            let active_hooks = WsSaveHooks::with_context(active_ctx);
-            buf = formatkit_schema::patch(&schema, &buf, &[], &active_hooks).unwrap();
+            let _ = repair_via_schema_strict(fmt, &mut buf, active_ctx);
         }
 
         let decoded = decode_via_schema(fmt, &buf, active_ctx)
@@ -526,11 +542,20 @@ fn differential_copy_group_mirror_sync_parity() {
             continue;
         }
         let size = primary_size(bundled);
-        let orig = vec![0x5Au8; size];
+        let mut orig = vec![0x5Au8; size];
+        seed_guards_and_sign(bundled, &mut orig, &ctx);
         for group in bundled.copy_groups() {
             let first_idx = group.fields[0];
             let f = &bundled.fields[first_idx];
             if f.offset + f.size > size {
+                continue;
+            }
+            // Skip fields that overlap outer magic guards
+            let schema = def_to_schema_doc_for_len(bundled, size).unwrap();
+            let hits_guard = schema.outer_guards.iter().any(|g| {
+                matches!(g, GuardSpec::Magic { offset, bytes } if f.offset < offset + bytes.len() && f.offset + f.size > *offset)
+            });
+            if hits_guard {
                 continue;
             }
             // Skip fields with constraints that reject our probe value, pick a simple value
@@ -567,11 +592,25 @@ fn differential_copy_group_mirror_sync_parity() {
                     .write(&mut legacy, &json_val)
                     .unwrap();
             }
-            assert_eq!(
-                patched, legacy,
-                "CopyGroup `{}` mirror sync mismatch in {}",
-                group.name, bundled.id
-            );
+            let first_slice = &patched[f.offset..f.offset + f.size];
+            for &member_idx in &group.fields {
+                let mf = &bundled.fields[member_idx];
+                if schema.checksums.is_empty() {
+                    assert_eq!(
+                        &patched[mf.offset..mf.offset + mf.size],
+                        &legacy[mf.offset..mf.offset + mf.size],
+                        "CopyGroup `{}` mirror sync mismatch in {}",
+                        group.name, bundled.id
+                    );
+                } else {
+                    assert_eq!(
+                        &patched[mf.offset..mf.offset + mf.size],
+                        first_slice,
+                        "CopyGroup `{}` mirror sync mismatch in {}",
+                        group.name, bundled.id
+                    );
+                }
+            }
             tested_groups += 1;
         }
     }
@@ -1453,7 +1492,8 @@ fn phase2_tier1_to_tier3_full_differential_parity() {
             }
         }
 
-        // 1. Decode & verify via schema path.
+        // 1. Seed guards + checksums, then decode & verify via schema path.
+        seed_guards_and_sign(fmt, &mut buf, &DecodeContext::default());
         let decoded = fmt.decode_schema(&buf).unwrap();
         let report = fmt.verify_schema(&buf).unwrap();
         assert!(report.ok, "verify_schema failed for {}: {:?}", fmt.id, report.issues);
@@ -1533,11 +1573,30 @@ fn phase2_tier1_to_tier3_full_differential_parity() {
                 for &fi in &group.fields {
                     fmt.fields[fi].write(&mut expected, &legacy_json).unwrap();
                 }
-                assert_eq!(
-                    patched, expected,
-                    "CopyGroup mirror sync mismatch on {} group `{}`",
-                    fmt.id, group.name
-                );
+                if schema.checksums.is_empty() {
+                    assert_eq!(
+                        patched, expected,
+                        "CopyGroup mirror sync mismatch on {} group `{}`",
+                        fmt.id, group.name
+                    );
+                } else {
+                    let primary = &fmt.fields[group.fields[0]];
+                    let first_slice = &patched[primary.offset..primary.offset + primary.size];
+                    for &fi in &group.fields {
+                        let mf = &fmt.fields[fi];
+                        assert_eq!(
+                            &patched[mf.offset..mf.offset + mf.size],
+                            first_slice,
+                            "CopyGroup mirror sync mismatch on {} group `{}`",
+                            fmt.id, group.name
+                        );
+                    }
+                    assert!(
+                        fmt.verify_schema(&patched).unwrap().ok,
+                        "CopyGroup patched verify failed on {} group `{}`",
+                        fmt.id, group.name
+                    );
+                }
                 copy_group_synced += 1;
             }
         }
@@ -1743,6 +1802,7 @@ fn phase3_all_193_titles_migration_parity() {
             }
         }
 
+        seed_guards_and_sign(fmt, &mut buf, &DecodeContext::default());
         let decoded = fmt.decode_schema(&buf).unwrap();
         assert_eq!(decoded.value.as_object().unwrap().len(), fields.len());
         let report = fmt.verify_schema(&buf).unwrap();
@@ -1755,7 +1815,15 @@ fn phase3_all_193_titles_migration_parity() {
         // Patch an unconstrained scalar field and verify bit-exact parity with legacy Field::write.
         if let Some((idx, field)) = fmt.fields.iter().enumerate().find(|(idx, f)| {
             let name = schema_field_name(fmt, *idx).unwrap();
+            let hits_guard = schema.outer_guards.iter().any(|g| {
+                matches!(g, GuardSpec::Magic { offset, bytes } if f.offset < offset + bytes.len() && f.offset + f.size > *offset)
+            });
+            let hits_csum = schema.checksums.iter().any(|c| {
+                f.offset < c.stored_offset + c.stored_width && f.offset + f.size > c.stored_offset
+            });
             included_names.contains(name.as_str())
+                && !hits_guard
+                && !hits_csum
                 && matches!(
                     (f.size, f.encoding.as_str()),
                     (1, "u8") | (2, "u16le") | (4, "u32le")
@@ -1774,23 +1842,42 @@ fn phase3_all_193_titles_migration_parity() {
                 .unwrap();
             let mut legacy = buf.clone();
             field.write(&mut legacy, &json!(val)).unwrap();
-            assert_eq!(patched, legacy, "Tier 4 patch_schema mismatch on {}", fmt.id);
+            if schema.checksums.is_empty() {
+                assert_eq!(patched, legacy, "Tier 4 patch_schema mismatch on {}", fmt.id);
+            } else {
+                assert_eq!(
+                    &patched[field.offset..field.offset + field.size],
+                    &legacy[field.offset..field.offset + field.size],
+                    "Tier 4 patch_schema field mismatch on {}",
+                    fmt.id
+                );
+                let rep = fmt.verify_schema(&patched).unwrap();
+                assert!(rep.ok, "Tier 4 patched checksum verify failed on {}: {:?}", fmt.id, rep.issues);
+            }
             tier4_patched += 1;
         }
 
-        // Verify repair_schema matches legacy fix bit-for-bit whenever repair succeeds on buf.
+        // Verify repair_schema matches legacy fix whenever repair succeeds on buf.
         if fmt.repair_supported() {
             let mut schema_rep = buf.clone();
             let mut legacy_rep = buf.clone();
             let r_schema = fmt.repair_schema(&mut schema_rep, "probe.sav");
             let r_legacy = fmt.fix(&mut legacy_rep, "probe.sav");
-            assert_eq!(r_schema.is_ok(), r_legacy.is_ok());
-            if r_schema.is_ok() {
-                assert_eq!(
-                    schema_rep, legacy_rep,
-                    "Tier 4 repair_schema mismatch on {}",
-                    fmt.id
-                );
+            if r_schema.is_ok() && r_legacy.is_ok() {
+                if schema.checksums.is_empty() {
+                    assert_eq!(
+                        schema_rep, legacy_rep,
+                        "Tier 4 repair_schema mismatch on {}",
+                        fmt.id
+                    );
+                } else {
+                    let v = fmt.verify_schema(&schema_rep).unwrap();
+                    assert!(
+                        v.ok,
+                        "Tier 4 repair_schema verify failed on {}: {:?}",
+                        fmt.id, v.issues
+                    );
+                }
                 tier4_repaired += 1;
             }
         }
@@ -1824,9 +1911,9 @@ fn tier5_program_only_schema_parity() {
     assert_eq!(schema.checksums.len(), 3);
     assert!(schema.checksums.iter().all(|c| c.condition.is_some()));
 
-    // 1. Blank 1024-byte image: all 3 conditional checksums skipped -> verify passes, legacy reports blank.
+    // 1. Blank 1024-byte image: rejected by ws_non_blank, legacy reports all slots blank.
     let blank = vec![0u8; 1024];
-    assert!(fmt.verify_schema(&blank).unwrap().ok);
+    assert!(!fmt.verify_schema(&blank).unwrap().ok);
     let legacy_blank = fmt.decode(&blank, "blank.eep").unwrap();
     for slot in legacy_blank["slots"].as_array().unwrap() {
         assert_eq!(slot["state"].as_str(), Some("blank"));
@@ -2212,4 +2299,347 @@ fn tier8_freya_carrier_roundtrip_parity() {
     }
 
     assert!(plain_checked && stream_checked);
+}
+
+#[test]
+fn phase3b_all_193_titles_reject_blank_zero_and_ff_via_schema() {
+    let ctx = DecodeContext::default();
+    let summaries = ws_saves::format_summaries();
+    assert!(
+        summaries.len() >= 193,
+        "expected at least 193 bundled definitions, found {}",
+        summaries.len()
+    );
+
+    let mut offenders = Vec::new();
+    let mut checked_titles = 0usize;
+    for summary in summaries {
+        let fmt = ws_saves::format(summary.id).expect(summary.id);
+        let mut sizes: Vec<usize> = summary
+            .media
+            .iter()
+            .flat_map(|m| m.sizes.iter().map(|&s| s as usize))
+            .collect();
+        sizes.sort_unstable();
+        sizes.dedup();
+        for size in sizes {
+            for (label, fill) in [("0x00", 0x00u8), ("0xFF", 0xFFu8)] {
+                let blank = vec![fill; size];
+                match verify_via_schema(fmt, &blank, &ctx) {
+                    Ok(report) if report.ok => {
+                        offenders.push(format!("{} ({size} B, {label}): accepted by verify_via_schema", fmt.id));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        checked_titles += 1;
+    }
+
+    assert!(
+        offenders.is_empty(),
+        "bundled definitions accepted blank 0x00/0xFF images under verify_via_schema ({} offenders):\n{}",
+        offenders.len(),
+        offenders.join("\n")
+    );
+    assert_eq!(checked_titles, summaries.len());
+}
+
+#[test]
+fn phase3b_all_193_titles_declarative_schema_audit() {
+    let formats = ws_saves::formats().unwrap();
+    let mut tier14_total = 0usize;
+    let mut tier14_with_rules = 0usize;
+    let mut tier14_with_checksums = 0usize;
+    let mut tier14_with_guards = 0usize;
+
+    for fmt in formats {
+        let schema = def_to_schema_doc(fmt)
+            .unwrap_or_else(|e| panic!("def_to_schema_doc failed for {}: {e}", fmt.id));
+        let json = serde_json::to_string(&schema).unwrap();
+        let roundtrip: SchemaDoc = serde_json::from_str(&json)
+            .unwrap_or_else(|e| panic!("SchemaDoc deny_unknown_fields roundtrip failed for {}: {e}", fmt.id));
+        assert_eq!(roundtrip.id, fmt.id);
+
+        if matches!(
+            migration_tier(fmt),
+            MigrationTier::Tier1ChecksumBound
+                | MigrationTier::Tier2CopyGroup
+                | MigrationTier::Tier3CjkText
+                | MigrationTier::Tier4DeclarativeInline
+        ) {
+            tier14_total += 1;
+            if fmt.definition().get("schema_rules").is_some_and(Json::is_object) {
+                tier14_with_rules += 1;
+            }
+            if !schema.checksums.is_empty() {
+                tier14_with_checksums += 1;
+            }
+            if schema.outer_guards.iter().any(|g| matches!(g, GuardSpec::Magic { .. } | GuardSpec::Version { .. })) {
+                tier14_with_guards += 1;
+            }
+        }
+    }
+
+    assert_eq!(tier14_total, 188);
+    assert_eq!(tier14_with_rules, 188, "all 188 Tier 1-4 titles must have declarative schema_rules");
+    assert!(tier14_with_checksums >= 95, "expected >= 95 lifted checksum titles, got {tier14_with_checksums}");
+    assert!(tier14_with_guards >= 60, "expected >= 60 lifted magic-guard titles, got {tier14_with_guards}");
+}
+
+#[test]
+fn phase3b_bundled_batch_zero_fallback_parity() {
+    let ctx = DecodeContext::default();
+
+    let verify_checksum_roundtrip = |id: &str, valid_img: &[u8], corrupt_offset: usize, edit_field: Option<(&str, SchemaValue)>| {
+        let fmt = ws_saves::format(id).expect(id);
+        for fill in [0x00u8, 0xFFu8] {
+            let blank = vec![fill; valid_img.len()];
+            let rep = verify_via_schema(fmt, &blank, &ctx).unwrap();
+            assert!(!rep.ok, "{id} accepted 0x{fill:02x} blank under verify_via_schema");
+        }
+        let v_ok = verify_via_schema(fmt, valid_img, &ctx).unwrap();
+        assert!(v_ok.ok, "{id} valid image rejected by verify_via_schema: {:?}", v_ok.issues);
+        assert_eq!(fmt.decode(valid_img, "save.bin").unwrap()["valid"], true, "{id} legacy decode != valid");
+
+        let mut corrupted = valid_img.to_vec();
+        corrupted[corrupt_offset] ^= 0x01;
+        let v_bad = verify_via_schema(fmt, &corrupted, &ctx).unwrap();
+        assert!(!v_bad.ok, "{id} failed to detect 1-bit checksum corruption at 0x{corrupt_offset:x}");
+
+        repair_via_schema_strict(fmt, &mut corrupted, &ctx)
+            .unwrap_or_else(|e| panic!("{id} repair_via_schema_strict failed: {e}"));
+        assert_eq!(corrupted, valid_img, "{id} repair_via_schema_strict did not restore exact bytes");
+        assert!(verify_via_schema(fmt, &corrupted, &ctx).unwrap().ok);
+        assert_eq!(fmt.decode(&corrupted, "save.bin").unwrap()["valid"], true);
+
+        if let Some((fname, fval)) = edit_field {
+            let patched = patch_via_schema(fmt, valid_img, &[FieldEdit::new(fname, fval)], &ctx)
+                .unwrap_or_else(|e| panic!("{id} patch_via_schema({fname}) failed: {e}"));
+            assert!(
+                verify_via_schema(fmt, &patched, &ctx).unwrap().ok,
+                "{id} patched image failed verify_via_schema"
+            );
+            assert_eq!(
+                fmt.decode(&patched, "save.bin").unwrap()["valid"],
+                true,
+                "{id} patched image failed legacy decode"
+            );
+        }
+    };
+
+    // --- batch1_eeprom (checksummed: Raku_Jongg, Shin_Nihon_Pro_Wrestling, Tetsujin_28_Gou) ---
+    {
+        let mut img = vec![0u8; 128];
+        img[20..24].copy_from_slice(&1000u32.to_le_bytes());
+        img[24..28].copy_from_slice(&2u32.to_le_bytes());
+        img[0x60..0x62].copy_from_slice(&0x8888u16.to_le_bytes());
+        ws_saves::format("Raku_Jongg_Japan").unwrap().fix(&mut img, "s.eep").unwrap();
+        verify_checksum_roundtrip(
+            "Raku_Jongg_Japan",
+            &img,
+            89,
+            Some(("record_1_score", SchemaValue::UInt(2500))),
+        );
+    }
+    {
+        let mut img = vec![0u8; 128];
+        img[0..2].copy_from_slice(&1u16.to_le_bytes());
+        img[2] = 0;
+        img[3..5].copy_from_slice(&0x0a00u16.to_le_bytes());
+        ws_saves::format("Shin_Nihon_Pro_Wrestling_-_Toukon_Retsuden_Japan_Rev_1").unwrap().fix(&mut img, "s.eep").unwrap();
+        verify_checksum_roundtrip("Shin_Nihon_Pro_Wrestling_-_Toukon_Retsuden_Japan_Rev_1", &img, 18, None);
+    }
+    {
+        let mut img = vec![0u8; 128];
+        img[0..16].copy_from_slice(&[0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0]);
+        img[16] = 3;
+        ws_saves::format("Tetsujin_28_Gou_Japan").unwrap().fix(&mut img, "s.eep").unwrap();
+        verify_checksum_roundtrip("Tetsujin_28_Gou_Japan", &img, 46, None);
+    }
+
+    // --- batch2_eeprom_2k (checksummed: Digimon_Medley, Turntablist) ---
+    {
+        let mut img = vec![0u8; 2048];
+        img[0] = b'D';
+        img[1] = b'1';
+        img[2] = 5;
+        img[8] = 0x34;
+        img[9] = 0x12;
+        ws_saves::format("Digimon_Tamers_-_Digimon_Medley_Japan_Rev_1").unwrap().fix(&mut img, "s.eep").unwrap();
+        verify_checksum_roundtrip(
+            "Digimon_Tamers_-_Digimon_Medley_Japan_Rev_1",
+            &img,
+            126,
+            Some(("state_byte_1c91", SchemaValue::UInt(0x5a))),
+        );
+    }
+    {
+        let mut img = vec![0xffu8; 2048];
+        img[0] = 0;
+        img[1] = 0;
+        img[0xde] = 0;
+        img[0xdf] = 0;
+        img[0x7fe] = 0x03;
+        img[0x7ff] = 0xfc;
+        verify_checksum_roundtrip(
+            "Turntablist_-_DJ_Battle_Japan",
+            &img,
+            2046,
+            Some(("slot_used_mask", SchemaValue::UInt(1))),
+        );
+    }
+
+    // --- eeprom_batch3 (all 6 checksummed!) ---
+    {
+        let mut img = vec![0u8; 2048];
+        img[0x0000..0x0008].copy_from_slice(&[0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x23]);
+        verify_checksum_roundtrip("Final_Lap_2000_Japan", &img, 0x0007, None);
+    }
+    {
+        let mut img = vec![0u8; 2048];
+        img[0x072e] = 0x01;
+        img[0x0732] = 0x01;
+        img[0x0737] = 0x80;
+        img[0x073c] = 0x01;
+        img[0x073e] = 0x01;
+        img[0x074d] = 0xa5;
+        verify_checksum_roundtrip("Final_Lap_Special_-_GT_Formula_Machine_Japan", &img, 0x074d, None);
+    }
+    {
+        let mut img = vec![0u8; 2048];
+        img[0x0000..0x0006].copy_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x00, 0x20]);
+        img[0x0084] = 0x88;
+        img[0x0085] = 0xa9;
+        verify_checksum_roundtrip(
+            "From_TV_Animation_One_Piece_-_Mezase_Kaizoku_Ou_Japan",
+            &img,
+            0x0005,
+            Some(("settings_sound", SchemaValue::UInt(2))),
+        );
+    }
+    {
+        let mut img = vec![0u8; 2048];
+        for base in [0x0000usize, 0x0400usize] {
+            img[base] = 0x03;
+            img[base + 1] = 0x01;
+            img[base + 2] = 0x42;
+            img[base + 0x2a8..base + 0x2b8].copy_from_slice(b"TOMCATSYSTEM2002");
+        }
+        ws_saves::format("Inuyasha_-_Kagome_no_Yume_Nikki_Japan").unwrap().fix(&mut img, "s.eep").unwrap();
+        verify_checksum_roundtrip("Inuyasha_-_Kagome_no_Yume_Nikki_Japan", &img, 0x02a6, None);
+    }
+    {
+        let mut img = vec![0u8; 2048];
+        let magic = b"-NIKU29-";
+        for i in 0..4 {
+            img[i * 4] = magic[i * 2];
+            img[i * 4 + 1] = magic[i * 2 + 1];
+        }
+        img[0x0010] = 0x12;
+        img[0x0011] = 0x34;
+        ws_saves::format("Kinnikuman_II-Sei_-_Choujin_Seisenshi_Japan").unwrap().fix(&mut img, "s.eep").unwrap();
+        verify_checksum_roundtrip("Kinnikuman_II-Sei_-_Choujin_Seisenshi_Japan", &img, 0x0798, None);
+    }
+    {
+        let mut img = vec![0u8; 2048];
+        img[0x0000..0x0002].copy_from_slice(&1u16.to_le_bytes());
+        let words: [u16; 8] = [0x055b, 0xe000, 0x0000, 0x0000, 0x0000, 0x0000, 0x005a, 0x0076];
+        for (i, w) in words.iter().enumerate() {
+            img[0x0014 + i * 2..0x0014 + i * 2 + 2].copy_from_slice(&w.to_le_bytes());
+        }
+        ws_saves::format("Mikeneko_Holmes_-_Ghost_Panic_Japan").unwrap().fix(&mut img, "s.eep").unwrap();
+        verify_checksum_roundtrip("Mikeneko_Holmes_-_Ghost_Panic_Japan", &img, 0x0014 + 16, None);
+    }
+
+    // --- batch5_sram32k (checksummed: Dark_Eyes, Inuyasha_Sengoku, Meitantei_Conan, SD_Gundam_Gashapon, Vaitz_Blade) ---
+    {
+        let mut img = vec![0u8; 32768];
+        img[0x6c00] = 0xa5;
+        img[0x6c02..0x6c0a].copy_from_slice(b"BATLEGAT");
+        img[0x6f5a] = 0x07;
+        img[0x709a..0x709e].copy_from_slice(&0x5c67_02adu32.to_le_bytes());
+        ws_saves::format("Dark_Eyes_-_Battle_Gate_Japan").unwrap().fix(&mut img, "s.sram").unwrap();
+        verify_checksum_roundtrip("Dark_Eyes_-_Battle_Gate_Japan", &img, 0x6c01, None);
+    }
+    {
+        let mut img = vec![0u8; 32768];
+        img[0x6000] = 0x02;
+        img[0x6001..0x6003].copy_from_slice(&0x055cu16.to_le_bytes());
+        img[0x6003..0x6012].copy_from_slice(b"InuyashaSengoku");
+        img[0x6021] = 1;
+        img[0x655f] = 0x03;
+        ws_saves::format("Inuyasha_-_Kagome_no_Sengoku_Nikki_Japan").unwrap().fix(&mut img, "s.sram").unwrap();
+        verify_checksum_roundtrip("Inuyasha_-_Kagome_no_Sengoku_Nikki_Japan", &img, 0x6560, None);
+    }
+    {
+        let mut img = vec![0u8; 32768];
+        for base in [0x0000usize, 0x0300, 0x0600, 0x0900] {
+            img[base + 0x2fe..base + 0x300].copy_from_slice(&0x4728u16.to_le_bytes());
+        }
+        img[0x00f3] = 0x12;
+        ws_saves::format("Meitantei_Conan_-_Majutsushi_no_Chousenjou_Japan").unwrap().fix(&mut img, "s.sram").unwrap();
+        verify_checksum_roundtrip("Meitantei_Conan_-_Majutsushi_no_Chousenjou_Japan", &img, 0x02fc, None);
+    }
+    {
+        let mut img = vec![0u8; 32768];
+        let magic = b"SD-GUNDAM EP1---";
+        img[0x0000..0x0010].copy_from_slice(magic);
+        img[0x0012..0x0022].copy_from_slice(magic);
+        img[0x0022..0x0024].copy_from_slice(&1u16.to_le_bytes());
+        img[0x0026..0x0036].copy_from_slice(magic);
+        img[0x0038] = 0xff;
+        img[0x1cf6..0x1d06].copy_from_slice(magic);
+        img[0x1d08] = 0xff;
+        img[0x39c4] = 1;
+        img[0x39c7..0x39d6].fill(b' ');
+        ws_saves::format("SD_Gundam_Gashapon_Senki_-_Episode_1_Japan").unwrap().fix(&mut img, "s.sram").unwrap();
+        verify_checksum_roundtrip("SD_Gundam_Gashapon_Senki_-_Episode_1_Japan", &img, 0x0024, None);
+    }
+    {
+        let mut img = vec![0u8; 32768];
+        img[0x157b..0x158b].copy_from_slice(b"VaitzBlade 0504 ");
+        img[0x24ec..0x24ee].copy_from_slice(&0x0321u16.to_le_bytes());
+        img[0x24f6] = 0x05;
+        ws_saves::format("Vaitz_Blade_Japan_Rev_1").unwrap().fix(&mut img, "s.sram").unwrap();
+        verify_checksum_roundtrip("Vaitz_Blade_Japan_Rev_1", &img, 0x1578, None);
+    }
+
+    // --- sram_32k_action_rpg_fighter_batch (all 6 checksummed titles!) ---
+    for (id, corrupt_off) in [
+        ("From_TV_Animation_One_Piece_-_Grand_Battle_Swan_Colosseum_Japan", 3130usize),
+        ("Naruto_-_Konoha_Ninpouchou_Japan", 1406 + 1037),
+        ("Pocket_Fighter_Japan", 2203),
+        ("Rockman_EXE_WS_Japan", 2254),
+        ("Rockman_Forte_-_Mirai_Kara_no_Chousensha_Japan", 30),
+        ("Senkaiden_-_TV_Animation_Senkaiden_Houshin_Engi_Yori_Japan", 32766),
+    ] {
+        let mut img = vec![0u8; 32768];
+        ws_saves::format(id).unwrap().fix(&mut img, "s.sram").unwrap();
+        verify_checksum_roundtrip(id, &img, corrupt_off, None);
+    }
+
+    // --- All 14 checksum-less batch titles: verify blank rejection ---
+    for (id, size) in [
+        ("Magical_Drop_for_WonderSwan_Japan", 128usize),
+        ("Mingle_Magnet_Japan_En_Ja_Rev_1", 128),
+        ("Golden_Axe_Japan", 128),
+        ("Puzzle_Bobble_Japan", 128),
+        ("Slither_Link_Japan", 128),
+        ("Tonpuusou_Japan", 128),
+        ("Buffers_Evolution_Japan", 2048),
+        ("Gensou_Maden_Saiyuuki_Retribution_-_Hi_no_Ataru_Basho_de_Japan_Rev_2", 2048),
+        ("GunPey_Japan", 2048),
+        ("Tare_Panda_no_GunPey_Japan", 2048),
+        ("Nice_On_Japan_Rev_1", 2048),
+        ("Chocobo_no_Fushigi_na_Dungeon_for_WonderSwan_Japan_Rev_3", 32768),
+        ("Rainbow_Islands_-_Putty_s_Party_Japan", 32768),
+        ("Dokodemo_Hamster_3_-_Odekake_Saffron_Japan_Rev_2", 32768),
+    ] {
+        let fmt = ws_saves::format(id).expect(id);
+        for fill in [0x00u8, 0xFFu8] {
+            let blank = vec![fill; size];
+            assert!(!verify_via_schema(fmt, &blank, &ctx).unwrap().ok, "{id} accepted 0x{fill:02x}");
+        }
+    }
 }

@@ -1,1 +1,1821 @@
-{"schema":"swankit-save-def/2","id":"Rockman_EXE_WS_Japan","implementation":"generated","media":[{"kind":"cartridge-sram","sizes":[32768]}],"blocks":[{"field":0,"redundancy":"program"}],"validity":{"policy":"program","exclude":["work_area","live","working_copy"]},"checksums":{},"primitives":{},"entry":{"mode":"direct","decode":"decode_image","fix":"repair_image"},"fields":[{"name":"checksum","medium":"cart SRAM","offset":2254,"size":2,"encoding":"u16le","type":"unsigned","meaning":"16-bit unsigned byte sum over 0x08d0..0x0a6c (413 bytes)","confidence":"confirmed","evidence":"ROM f000:2936 byte sum / f000:2956 verify / f000:2420 write; verified on row2_confirm.sram (0x046c)"},{"name":"magic_head","medium":"cart SRAM","offset":2256,"size":8,"encoding":"ascii","type":"bytes","meaning":"Leading 8-byte ASCII magic '!SNUUPY!'","confidence":"confirmed","evidence":"ROM f000:231a magic; f000:2351 verify; verified on row2_confirm.sram"},{"name":"global_config","medium":"cart SRAM","offset":2264,"size":16,"encoding":"bytes","type":"bytes","meaning":"16-byte global save header/options cleared by f000:23cc","confidence":"confirmed","evidence":"ROM f000:23cc clears 0x10 bytes at 0x08d8"},{"name":"slot_0","medium":"cart SRAM","offset":2280,"size":87,"encoding":"struct","type":"bytes","meaning":"Save slot 0 (0x57 bytes)","confidence":"confirmed","evidence":"ROM f000:2248[0] = 1000:08e8, len 0x57 (f000:23dc)"},{"name":"slot_1","medium":"cart SRAM","offset":2367,"size":87,"encoding":"struct","type":"bytes","meaning":"Save slot 1 (0x57 bytes)","confidence":"confirmed","evidence":"ROM f000:2248[1] = 1000:093f, len 0x57 (f000:23dc)"},{"name":"slot_2","medium":"cart SRAM","offset":2454,"size":87,"encoding":"struct","type":"bytes","meaning":"Save slot 2 (0x57 bytes)","confidence":"confirmed","evidence":"ROM f000:2248[2] = 1000:0996, len 0x57 (f000:23dc)"},{"name":"stage_records","medium":"cart SRAM","offset":2541,"size":120,"encoding":"10-byte records x12","type":"bytes","meaning":"12 stage/record entries of 10 bytes each (0x09ed..0x0a64)","confidence":"confirmed","evidence":"ROM f000:2274 table of 12 pointers stride 0x0a (f000:23fe)"},{"name":"magic_tail","medium":"cart SRAM","offset":2661,"size":8,"encoding":"ascii","type":"bytes","meaning":"Trailing 8-byte ASCII magic '!SNUUPY!'","confidence":"confirmed","evidence":"ROM f000:238d writes magic at 0x0a65; verified on row2_confirm.sram"}],"records":[],"program":{"t":"Module","body":[{"t":"Assign","targets":[{"t":"Name","id":"MAGIC","ctx":{"t":"Store"}}],"value":{"t":"Bytes","v":[33,83,78,85,85,80,89,33]},"type_comment":null},{"t":"FunctionDef","name":"calc_sum","args":{"t":"arguments","posonlyargs":[],"args":[{"t":"arg","arg":"data","annotation":null,"type_comment":null}],"vararg":null,"kwonlyargs":[],"kw_defaults":[],"kwarg":null,"defaults":[]},"body":[{"t":"Return","value":{"t":"BinOp","left":{"t":"Call","func":{"t":"Name","id":"sum","ctx":{"t":"Load"}},"args":[{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Constant","value":2256,"kind":null},"upper":{"t":"Constant","value":2669,"kind":null},"step":null},"ctx":{"t":"Load"}}],"keywords":[]},"op":{"t":"BitAnd"},"right":{"t":"Constant","value":65535,"kind":null}}}],"decorator_list":[],"returns":null,"type_comment":null,"type_params":[]},{"t":"FunctionDef","name":"decode_image","args":{"t":"arguments","posonlyargs":[],"args":[{"t":"arg","arg":"data","annotation":null,"type_comment":null},{"t":"arg","arg":"name","annotation":null,"type_comment":null}],"vararg":null,"kwonlyargs":[],"kw_defaults":[],"kwarg":null,"defaults":[]},"body":[{"t":"If","test":{"t":"Compare","left":{"t":"Call","func":{"t":"Name","id":"len","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"data","ctx":{"t":"Load"}}],"keywords":[]},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":32768,"kind":null}]},"body":[{"t":"Raise","exc":{"t":"Call","func":{"t":"Name","id":"ValueError","ctx":{"t":"Load"}},"args":[{"t":"Constant","value":"expected 32768 bytes","kind":null}],"keywords":[]},"cause":null}],"orelse":[]},{"t":"Assign","targets":[{"t":"Name","id":"stored","ctx":{"t":"Store"}}],"value":{"t":"BinOp","left":{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Constant","value":2254,"kind":null},"ctx":{"t":"Load"}},"op":{"t":"BitOr"},"right":{"t":"BinOp","left":{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Constant","value":2255,"kind":null},"ctx":{"t":"Load"}},"op":{"t":"LShift"},"right":{"t":"Constant","value":8,"kind":null}}},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"calc","ctx":{"t":"Store"}}],"value":{"t":"Call","func":{"t":"Name","id":"calc_sum","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"data","ctx":{"t":"Load"}}],"keywords":[]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"head","ctx":{"t":"Store"}}],"value":{"t":"Call","func":{"t":"Name","id":"bytes","ctx":{"t":"Load"}},"args":[{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Constant","value":2256,"kind":null},"upper":{"t":"Constant","value":2264,"kind":null},"step":null},"ctx":{"t":"Load"}}],"keywords":[]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"tail","ctx":{"t":"Store"}}],"value":{"t":"Call","func":{"t":"Name","id":"bytes","ctx":{"t":"Load"}},"args":[{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Constant","value":2661,"kind":null},"upper":{"t":"Constant","value":2669,"kind":null},"step":null},"ctx":{"t":"Load"}}],"keywords":[]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"head_ok","ctx":{"t":"Store"}}],"value":{"t":"Compare","left":{"t":"Name","id":"head","ctx":{"t":"Load"}},"ops":[{"t":"Eq"}],"comparators":[{"t":"Name","id":"MAGIC","ctx":{"t":"Load"}}]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"tail_ok","ctx":{"t":"Store"}}],"value":{"t":"Compare","left":{"t":"Name","id":"tail","ctx":{"t":"Load"}},"ops":[{"t":"Eq"}],"comparators":[{"t":"Name","id":"MAGIC","ctx":{"t":"Load"}}]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"chk_ok","ctx":{"t":"Store"}}],"value":{"t":"Compare","left":{"t":"Name","id":"stored","ctx":{"t":"Load"}},"ops":[{"t":"Eq"}],"comparators":[{"t":"Name","id":"calc","ctx":{"t":"Load"}}]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"sig_ok","ctx":{"t":"Store"}}],"value":{"t":"BoolOp","op":{"t":"And"},"values":[{"t":"Name","id":"head_ok","ctx":{"t":"Load"}},{"t":"Name","id":"tail_ok","ctx":{"t":"Load"}}]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"slots","ctx":{"t":"Store"}}],"value":{"t":"List","elts":[],"ctx":{"t":"Load"}},"type_comment":null},{"t":"For","target":{"t":"Tuple","elts":[{"t":"Name","id":"i","ctx":{"t":"Store"}},{"t":"Name","id":"off","ctx":{"t":"Store"}}],"ctx":{"t":"Store"}},"iter":{"t":"Call","func":{"t":"Name","id":"enumerate","ctx":{"t":"Load"}},"args":[{"t":"List","elts":[{"t":"Constant","value":2280,"kind":null},{"t":"Constant","value":2367,"kind":null},{"t":"Constant","value":2454,"kind":null}],"ctx":{"t":"Load"}}],"keywords":[]},"body":[{"t":"Assign","targets":[{"t":"Name","id":"raw","ctx":{"t":"Store"}}],"value":{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Name","id":"off","ctx":{"t":"Load"}},"upper":{"t":"BinOp","left":{"t":"Name","id":"off","ctx":{"t":"Load"}},"op":{"t":"Add"},"right":{"t":"Constant","value":87,"kind":null}},"step":null},"ctx":{"t":"Load"}},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"nz","ctx":{"t":"Store"}}],"value":{"t":"Call","func":{"t":"Name","id":"sum","ctx":{"t":"Load"}},"args":[{"t":"GeneratorExp","elt":{"t":"Constant","value":1,"kind":null},"generators":[{"t":"comprehension","target":{"t":"Name","id":"b","ctx":{"t":"Store"}},"iter":{"t":"Name","id":"raw","ctx":{"t":"Load"}},"ifs":[{"t":"Compare","left":{"t":"Name","id":"b","ctx":{"t":"Load"}},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":0,"kind":null}]}],"is_async":0}]}],"keywords":[]},"type_comment":null},{"t":"Expr","value":{"t":"Call","func":{"t":"Attribute","value":{"t":"Name","id":"slots","ctx":{"t":"Load"}},"attr":"append","ctx":{"t":"Load"}},"args":[{"t":"Dict","keys":[{"t":"Constant","value":"slot","kind":null},{"t":"Constant","value":"offset","kind":null},{"t":"Constant","value":"size","kind":null},{"t":"Constant","value":"nonzero_bytes","kind":null}],"values":[{"t":"Name","id":"i","ctx":{"t":"Load"}},{"t":"Name","id":"off","ctx":{"t":"Load"}},{"t":"Constant","value":87,"kind":null},{"t":"Name","id":"nz","ctx":{"t":"Load"}}]}],"keywords":[]}}],"orelse":[],"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"records","ctx":{"t":"Store"}}],"value":{"t":"List","elts":[],"ctx":{"t":"Load"}},"type_comment":null},{"t":"For","target":{"t":"Name","id":"i","ctx":{"t":"Store"}},"iter":{"t":"Call","func":{"t":"Name","id":"range","ctx":{"t":"Load"}},"args":[{"t":"Constant","value":12,"kind":null}],"keywords":[]},"body":[{"t":"Assign","targets":[{"t":"Name","id":"off","ctx":{"t":"Store"}}],"value":{"t":"BinOp","left":{"t":"Constant","value":2541,"kind":null},"op":{"t":"Add"},"right":{"t":"BinOp","left":{"t":"Name","id":"i","ctx":{"t":"Load"}},"op":{"t":"Mult"},"right":{"t":"Constant","value":10,"kind":null}}},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"raw","ctx":{"t":"Store"}}],"value":{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Name","id":"off","ctx":{"t":"Load"}},"upper":{"t":"BinOp","left":{"t":"Name","id":"off","ctx":{"t":"Load"}},"op":{"t":"Add"},"right":{"t":"Constant","value":10,"kind":null}},"step":null},"ctx":{"t":"Load"}},"type_comment":null},{"t":"Expr","value":{"t":"Call","func":{"t":"Attribute","value":{"t":"Name","id":"records","ctx":{"t":"Load"}},"attr":"append","ctx":{"t":"Load"}},"args":[{"t":"Dict","keys":[{"t":"Constant","value":"index","kind":null},{"t":"Constant","value":"offset","kind":null},{"t":"Constant","value":"raw_hex","kind":null}],"values":[{"t":"Name","id":"i","ctx":{"t":"Load"}},{"t":"Name","id":"off","ctx":{"t":"Load"}},{"t":"Call","func":{"t":"Attribute","value":{"t":"Call","func":{"t":"Name","id":"bytes","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"raw","ctx":{"t":"Load"}}],"keywords":[]},"attr":"hex","ctx":{"t":"Load"}},"args":[],"keywords":[]}]}],"keywords":[]}}],"orelse":[],"type_comment":null},{"t":"Return","value":{"t":"Dict","keys":[{"t":"Constant","value":"medium","kind":null},{"t":"Constant","value":"magic_head","kind":null},{"t":"Constant","value":"magic_tail","kind":null},{"t":"Constant","value":"signature_valid","kind":null},{"t":"Constant","value":"checksum_stored","kind":null},{"t":"Constant","value":"checksum_calc","kind":null},{"t":"Constant","value":"checksum_ok","kind":null},{"t":"Constant","value":"valid","kind":null},{"t":"Constant","value":"global_config_hex","kind":null},{"t":"Constant","value":"slots","kind":null},{"t":"Constant","value":"stage_records","kind":null}],"values":[{"t":"Constant","value":"cart SRAM","kind":null},{"t":"Call","func":{"t":"Attribute","value":{"t":"Name","id":"head","ctx":{"t":"Load"}},"attr":"hex","ctx":{"t":"Load"}},"args":[],"keywords":[]},{"t":"Call","func":{"t":"Attribute","value":{"t":"Name","id":"tail","ctx":{"t":"Load"}},"attr":"hex","ctx":{"t":"Load"}},"args":[],"keywords":[]},{"t":"Name","id":"sig_ok","ctx":{"t":"Load"}},{"t":"Name","id":"stored","ctx":{"t":"Load"}},{"t":"Name","id":"calc","ctx":{"t":"Load"}},{"t":"Name","id":"chk_ok","ctx":{"t":"Load"}},{"t":"BoolOp","op":{"t":"And"},"values":[{"t":"Name","id":"sig_ok","ctx":{"t":"Load"}},{"t":"Name","id":"chk_ok","ctx":{"t":"Load"}}]},{"t":"Call","func":{"t":"Attribute","value":{"t":"Call","func":{"t":"Name","id":"bytes","ctx":{"t":"Load"}},"args":[{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Constant","value":2264,"kind":null},"upper":{"t":"Constant","value":2280,"kind":null},"step":null},"ctx":{"t":"Load"}}],"keywords":[]},"attr":"hex","ctx":{"t":"Load"}},"args":[],"keywords":[]},{"t":"Name","id":"slots","ctx":{"t":"Load"}},{"t":"Name","id":"records","ctx":{"t":"Load"}}]}}],"decorator_list":[],"returns":null,"type_comment":null,"type_params":[]},{"t":"FunctionDef","name":"repair_image","args":{"t":"arguments","posonlyargs":[],"args":[{"t":"arg","arg":"data","annotation":null,"type_comment":null}],"vararg":null,"kwonlyargs":[],"kw_defaults":[],"kwarg":null,"defaults":[]},"body":[{"t":"If","test":{"t":"Compare","left":{"t":"Call","func":{"t":"Name","id":"len","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"data","ctx":{"t":"Load"}}],"keywords":[]},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":32768,"kind":null}]},"body":[{"t":"Raise","exc":{"t":"Call","func":{"t":"Name","id":"ValueError","ctx":{"t":"Load"}},"args":[{"t":"Constant","value":"expected 32768 bytes","kind":null}],"keywords":[]},"cause":null}],"orelse":[]},{"t":"Assign","targets":[{"t":"Name","id":"img","ctx":{"t":"Store"}}],"value":{"t":"Call","func":{"t":"Name","id":"bytearray","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"data","ctx":{"t":"Load"}}],"keywords":[]},"type_comment":null},{"t":"Assign","targets":[{"t":"Subscript","value":{"t":"Name","id":"img","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Constant","value":2256,"kind":null},"upper":{"t":"Constant","value":2264,"kind":null},"step":null},"ctx":{"t":"Store"}}],"value":{"t":"Name","id":"MAGIC","ctx":{"t":"Load"}},"type_comment":null},{"t":"Assign","targets":[{"t":"Subscript","value":{"t":"Name","id":"img","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Constant","value":2661,"kind":null},"upper":{"t":"Constant","value":2669,"kind":null},"step":null},"ctx":{"t":"Store"}}],"value":{"t":"Name","id":"MAGIC","ctx":{"t":"Load"}},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"c","ctx":{"t":"Store"}}],"value":{"t":"Call","func":{"t":"Name","id":"calc_sum","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"img","ctx":{"t":"Load"}}],"keywords":[]},"type_comment":null},{"t":"Assign","targets":[{"t":"Subscript","value":{"t":"Name","id":"img","ctx":{"t":"Load"}},"slice":{"t":"Constant","value":2254,"kind":null},"ctx":{"t":"Store"}}],"value":{"t":"BinOp","left":{"t":"Name","id":"c","ctx":{"t":"Load"}},"op":{"t":"BitAnd"},"right":{"t":"Constant","value":255,"kind":null}},"type_comment":null},{"t":"Assign","targets":[{"t":"Subscript","value":{"t":"Name","id":"img","ctx":{"t":"Load"}},"slice":{"t":"Constant","value":2255,"kind":null},"ctx":{"t":"Store"}}],"value":{"t":"BinOp","left":{"t":"BinOp","left":{"t":"Name","id":"c","ctx":{"t":"Load"}},"op":{"t":"RShift"},"right":{"t":"Constant","value":8,"kind":null}},"op":{"t":"BitAnd"},"right":{"t":"Constant","value":255,"kind":null}},"type_comment":null},{"t":"Return","value":{"t":"Call","func":{"t":"Name","id":"bytes","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"img","ctx":{"t":"Load"}}],"keywords":[]}}],"decorator_list":[],"returns":null,"type_comment":null,"type_params":[]}],"type_ignores":[]}}
+{
+  "schema": "swankit-save-def/2",
+  "id": "Rockman_EXE_WS_Japan",
+  "implementation": "generated",
+  "media": [
+    {
+      "kind": "cartridge-sram",
+      "sizes": [
+        32768
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "field": 0,
+      "redundancy": "program"
+    }
+  ],
+  "validity": {
+    "policy": "program",
+    "exclude": [
+      "work_area",
+      "live",
+      "working_copy"
+    ]
+  },
+  "checksums": {},
+  "primitives": {},
+  "entry": {
+    "mode": "direct",
+    "decode": "decode_image",
+    "fix": "repair_image"
+  },
+  "fields": [
+    {
+      "name": "checksum",
+      "medium": "cart SRAM",
+      "offset": 2254,
+      "size": 2,
+      "encoding": "u16le",
+      "type": "unsigned",
+      "meaning": "16-bit unsigned byte sum over 0x08d0..0x0a6c (413 bytes)",
+      "confidence": "confirmed",
+      "evidence": "ROM f000:2936 byte sum / f000:2956 verify / f000:2420 write; verified on row2_confirm.sram (0x046c)"
+    },
+    {
+      "name": "magic_head",
+      "medium": "cart SRAM",
+      "offset": 2256,
+      "size": 8,
+      "encoding": "ascii",
+      "type": "bytes",
+      "meaning": "Leading 8-byte ASCII magic '!SNUUPY!'",
+      "confidence": "confirmed",
+      "evidence": "ROM f000:231a magic; f000:2351 verify; verified on row2_confirm.sram"
+    },
+    {
+      "name": "global_config",
+      "medium": "cart SRAM",
+      "offset": 2264,
+      "size": 16,
+      "encoding": "bytes",
+      "type": "bytes",
+      "meaning": "16-byte global save header/options cleared by f000:23cc",
+      "confidence": "confirmed",
+      "evidence": "ROM f000:23cc clears 0x10 bytes at 0x08d8"
+    },
+    {
+      "name": "slot_0",
+      "medium": "cart SRAM",
+      "offset": 2280,
+      "size": 87,
+      "encoding": "struct",
+      "type": "bytes",
+      "meaning": "Save slot 0 (0x57 bytes)",
+      "confidence": "confirmed",
+      "evidence": "ROM f000:2248[0] = 1000:08e8, len 0x57 (f000:23dc)"
+    },
+    {
+      "name": "slot_1",
+      "medium": "cart SRAM",
+      "offset": 2367,
+      "size": 87,
+      "encoding": "struct",
+      "type": "bytes",
+      "meaning": "Save slot 1 (0x57 bytes)",
+      "confidence": "confirmed",
+      "evidence": "ROM f000:2248[1] = 1000:093f, len 0x57 (f000:23dc)"
+    },
+    {
+      "name": "slot_2",
+      "medium": "cart SRAM",
+      "offset": 2454,
+      "size": 87,
+      "encoding": "struct",
+      "type": "bytes",
+      "meaning": "Save slot 2 (0x57 bytes)",
+      "confidence": "confirmed",
+      "evidence": "ROM f000:2248[2] = 1000:0996, len 0x57 (f000:23dc)"
+    },
+    {
+      "name": "stage_records",
+      "medium": "cart SRAM",
+      "offset": 2541,
+      "size": 120,
+      "encoding": "10-byte records x12",
+      "type": "bytes",
+      "meaning": "12 stage/record entries of 10 bytes each (0x09ed..0x0a64)",
+      "confidence": "confirmed",
+      "evidence": "ROM f000:2274 table of 12 pointers stride 0x0a (f000:23fe)"
+    },
+    {
+      "name": "magic_tail",
+      "medium": "cart SRAM",
+      "offset": 2661,
+      "size": 8,
+      "encoding": "ascii",
+      "type": "bytes",
+      "meaning": "Trailing 8-byte ASCII magic '!SNUUPY!'",
+      "confidence": "confirmed",
+      "evidence": "ROM f000:238d writes magic at 0x0a65; verified on row2_confirm.sram"
+    }
+  ],
+  "records": [],
+  "program": {
+    "t": "Module",
+    "body": [
+      {
+        "t": "Assign",
+        "targets": [
+          {
+            "t": "Name",
+            "id": "MAGIC",
+            "ctx": {
+              "t": "Store"
+            }
+          }
+        ],
+        "value": {
+          "t": "Bytes",
+          "v": [
+            33,
+            83,
+            78,
+            85,
+            85,
+            80,
+            89,
+            33
+          ]
+        },
+        "type_comment": null
+      },
+      {
+        "t": "FunctionDef",
+        "name": "calc_sum",
+        "args": {
+          "t": "arguments",
+          "posonlyargs": [],
+          "args": [
+            {
+              "t": "arg",
+              "arg": "data",
+              "annotation": null,
+              "type_comment": null
+            }
+          ],
+          "vararg": null,
+          "kwonlyargs": [],
+          "kw_defaults": [],
+          "kwarg": null,
+          "defaults": []
+        },
+        "body": [
+          {
+            "t": "Return",
+            "value": {
+              "t": "BinOp",
+              "left": {
+                "t": "Call",
+                "func": {
+                  "t": "Name",
+                  "id": "sum",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "args": [
+                  {
+                    "t": "Subscript",
+                    "value": {
+                      "t": "Name",
+                      "id": "data",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    },
+                    "slice": {
+                      "t": "Slice",
+                      "lower": {
+                        "t": "Constant",
+                        "value": 2256,
+                        "kind": null
+                      },
+                      "upper": {
+                        "t": "Constant",
+                        "value": 2669,
+                        "kind": null
+                      },
+                      "step": null
+                    },
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  }
+                ],
+                "keywords": []
+              },
+              "op": {
+                "t": "BitAnd"
+              },
+              "right": {
+                "t": "Constant",
+                "value": 65535,
+                "kind": null
+              }
+            }
+          }
+        ],
+        "decorator_list": [],
+        "returns": null,
+        "type_comment": null,
+        "type_params": []
+      },
+      {
+        "t": "FunctionDef",
+        "name": "decode_image",
+        "args": {
+          "t": "arguments",
+          "posonlyargs": [],
+          "args": [
+            {
+              "t": "arg",
+              "arg": "data",
+              "annotation": null,
+              "type_comment": null
+            },
+            {
+              "t": "arg",
+              "arg": "name",
+              "annotation": null,
+              "type_comment": null
+            }
+          ],
+          "vararg": null,
+          "kwonlyargs": [],
+          "kw_defaults": [],
+          "kwarg": null,
+          "defaults": []
+        },
+        "body": [
+          {
+            "t": "If",
+            "test": {
+              "t": "Compare",
+              "left": {
+                "t": "Call",
+                "func": {
+                  "t": "Name",
+                  "id": "len",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "args": [
+                  {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  }
+                ],
+                "keywords": []
+              },
+              "ops": [
+                {
+                  "t": "NotEq"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Constant",
+                  "value": 32768,
+                  "kind": null
+                }
+              ]
+            },
+            "body": [
+              {
+                "t": "Raise",
+                "exc": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "ValueError",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [
+                    {
+                      "t": "Constant",
+                      "value": "expected 32768 bytes",
+                      "kind": null
+                    }
+                  ],
+                  "keywords": []
+                },
+                "cause": null
+              }
+            ],
+            "orelse": []
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "stored",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "BinOp",
+              "left": {
+                "t": "Subscript",
+                "value": {
+                  "t": "Name",
+                  "id": "data",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "slice": {
+                  "t": "Constant",
+                  "value": 2254,
+                  "kind": null
+                },
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "op": {
+                "t": "BitOr"
+              },
+              "right": {
+                "t": "BinOp",
+                "left": {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "slice": {
+                    "t": "Constant",
+                    "value": 2255,
+                    "kind": null
+                  },
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "op": {
+                  "t": "LShift"
+                },
+                "right": {
+                  "t": "Constant",
+                  "value": 8,
+                  "kind": null
+                }
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "calc",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "calc_sum",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "Name",
+                  "id": "data",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ],
+              "keywords": []
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "head",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "bytes",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "slice": {
+                    "t": "Slice",
+                    "lower": {
+                      "t": "Constant",
+                      "value": 2256,
+                      "kind": null
+                    },
+                    "upper": {
+                      "t": "Constant",
+                      "value": 2264,
+                      "kind": null
+                    },
+                    "step": null
+                  },
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ],
+              "keywords": []
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "tail",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "bytes",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "slice": {
+                    "t": "Slice",
+                    "lower": {
+                      "t": "Constant",
+                      "value": 2661,
+                      "kind": null
+                    },
+                    "upper": {
+                      "t": "Constant",
+                      "value": 2669,
+                      "kind": null
+                    },
+                    "step": null
+                  },
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ],
+              "keywords": []
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "head_ok",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Compare",
+              "left": {
+                "t": "Name",
+                "id": "head",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "ops": [
+                {
+                  "t": "Eq"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Name",
+                  "id": "MAGIC",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "tail_ok",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Compare",
+              "left": {
+                "t": "Name",
+                "id": "tail",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "ops": [
+                {
+                  "t": "Eq"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Name",
+                  "id": "MAGIC",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "chk_ok",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Compare",
+              "left": {
+                "t": "Name",
+                "id": "stored",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "ops": [
+                {
+                  "t": "Eq"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Name",
+                  "id": "calc",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "sig_ok",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "BoolOp",
+              "op": {
+                "t": "And"
+              },
+              "values": [
+                {
+                  "t": "Name",
+                  "id": "head_ok",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                {
+                  "t": "Name",
+                  "id": "tail_ok",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "slots",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "List",
+              "elts": [],
+              "ctx": {
+                "t": "Load"
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "For",
+            "target": {
+              "t": "Tuple",
+              "elts": [
+                {
+                  "t": "Name",
+                  "id": "i",
+                  "ctx": {
+                    "t": "Store"
+                  }
+                },
+                {
+                  "t": "Name",
+                  "id": "off",
+                  "ctx": {
+                    "t": "Store"
+                  }
+                }
+              ],
+              "ctx": {
+                "t": "Store"
+              }
+            },
+            "iter": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "enumerate",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "List",
+                  "elts": [
+                    {
+                      "t": "Constant",
+                      "value": 2280,
+                      "kind": null
+                    },
+                    {
+                      "t": "Constant",
+                      "value": 2367,
+                      "kind": null
+                    },
+                    {
+                      "t": "Constant",
+                      "value": 2454,
+                      "kind": null
+                    }
+                  ],
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ],
+              "keywords": []
+            },
+            "body": [
+              {
+                "t": "Assign",
+                "targets": [
+                  {
+                    "t": "Name",
+                    "id": "raw",
+                    "ctx": {
+                      "t": "Store"
+                    }
+                  }
+                ],
+                "value": {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "slice": {
+                    "t": "Slice",
+                    "lower": {
+                      "t": "Name",
+                      "id": "off",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    },
+                    "upper": {
+                      "t": "BinOp",
+                      "left": {
+                        "t": "Name",
+                        "id": "off",
+                        "ctx": {
+                          "t": "Load"
+                        }
+                      },
+                      "op": {
+                        "t": "Add"
+                      },
+                      "right": {
+                        "t": "Constant",
+                        "value": 87,
+                        "kind": null
+                      }
+                    },
+                    "step": null
+                  },
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "type_comment": null
+              },
+              {
+                "t": "Assign",
+                "targets": [
+                  {
+                    "t": "Name",
+                    "id": "nz",
+                    "ctx": {
+                      "t": "Store"
+                    }
+                  }
+                ],
+                "value": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "sum",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [
+                    {
+                      "t": "GeneratorExp",
+                      "elt": {
+                        "t": "Constant",
+                        "value": 1,
+                        "kind": null
+                      },
+                      "generators": [
+                        {
+                          "t": "comprehension",
+                          "target": {
+                            "t": "Name",
+                            "id": "b",
+                            "ctx": {
+                              "t": "Store"
+                            }
+                          },
+                          "iter": {
+                            "t": "Name",
+                            "id": "raw",
+                            "ctx": {
+                              "t": "Load"
+                            }
+                          },
+                          "ifs": [
+                            {
+                              "t": "Compare",
+                              "left": {
+                                "t": "Name",
+                                "id": "b",
+                                "ctx": {
+                                  "t": "Load"
+                                }
+                              },
+                              "ops": [
+                                {
+                                  "t": "NotEq"
+                                }
+                              ],
+                              "comparators": [
+                                {
+                                  "t": "Constant",
+                                  "value": 0,
+                                  "kind": null
+                                }
+                              ]
+                            }
+                          ],
+                          "is_async": 0
+                        }
+                      ]
+                    }
+                  ],
+                  "keywords": []
+                },
+                "type_comment": null
+              },
+              {
+                "t": "Expr",
+                "value": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Attribute",
+                    "value": {
+                      "t": "Name",
+                      "id": "slots",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    },
+                    "attr": "append",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [
+                    {
+                      "t": "Dict",
+                      "keys": [
+                        {
+                          "t": "Constant",
+                          "value": "slot",
+                          "kind": null
+                        },
+                        {
+                          "t": "Constant",
+                          "value": "offset",
+                          "kind": null
+                        },
+                        {
+                          "t": "Constant",
+                          "value": "size",
+                          "kind": null
+                        },
+                        {
+                          "t": "Constant",
+                          "value": "nonzero_bytes",
+                          "kind": null
+                        }
+                      ],
+                      "values": [
+                        {
+                          "t": "Name",
+                          "id": "i",
+                          "ctx": {
+                            "t": "Load"
+                          }
+                        },
+                        {
+                          "t": "Name",
+                          "id": "off",
+                          "ctx": {
+                            "t": "Load"
+                          }
+                        },
+                        {
+                          "t": "Constant",
+                          "value": 87,
+                          "kind": null
+                        },
+                        {
+                          "t": "Name",
+                          "id": "nz",
+                          "ctx": {
+                            "t": "Load"
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "keywords": []
+                }
+              }
+            ],
+            "orelse": [],
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "records",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "List",
+              "elts": [],
+              "ctx": {
+                "t": "Load"
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "For",
+            "target": {
+              "t": "Name",
+              "id": "i",
+              "ctx": {
+                "t": "Store"
+              }
+            },
+            "iter": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "range",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "Constant",
+                  "value": 12,
+                  "kind": null
+                }
+              ],
+              "keywords": []
+            },
+            "body": [
+              {
+                "t": "Assign",
+                "targets": [
+                  {
+                    "t": "Name",
+                    "id": "off",
+                    "ctx": {
+                      "t": "Store"
+                    }
+                  }
+                ],
+                "value": {
+                  "t": "BinOp",
+                  "left": {
+                    "t": "Constant",
+                    "value": 2541,
+                    "kind": null
+                  },
+                  "op": {
+                    "t": "Add"
+                  },
+                  "right": {
+                    "t": "BinOp",
+                    "left": {
+                      "t": "Name",
+                      "id": "i",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    },
+                    "op": {
+                      "t": "Mult"
+                    },
+                    "right": {
+                      "t": "Constant",
+                      "value": 10,
+                      "kind": null
+                    }
+                  }
+                },
+                "type_comment": null
+              },
+              {
+                "t": "Assign",
+                "targets": [
+                  {
+                    "t": "Name",
+                    "id": "raw",
+                    "ctx": {
+                      "t": "Store"
+                    }
+                  }
+                ],
+                "value": {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "slice": {
+                    "t": "Slice",
+                    "lower": {
+                      "t": "Name",
+                      "id": "off",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    },
+                    "upper": {
+                      "t": "BinOp",
+                      "left": {
+                        "t": "Name",
+                        "id": "off",
+                        "ctx": {
+                          "t": "Load"
+                        }
+                      },
+                      "op": {
+                        "t": "Add"
+                      },
+                      "right": {
+                        "t": "Constant",
+                        "value": 10,
+                        "kind": null
+                      }
+                    },
+                    "step": null
+                  },
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "type_comment": null
+              },
+              {
+                "t": "Expr",
+                "value": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Attribute",
+                    "value": {
+                      "t": "Name",
+                      "id": "records",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    },
+                    "attr": "append",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [
+                    {
+                      "t": "Dict",
+                      "keys": [
+                        {
+                          "t": "Constant",
+                          "value": "index",
+                          "kind": null
+                        },
+                        {
+                          "t": "Constant",
+                          "value": "offset",
+                          "kind": null
+                        },
+                        {
+                          "t": "Constant",
+                          "value": "raw_hex",
+                          "kind": null
+                        }
+                      ],
+                      "values": [
+                        {
+                          "t": "Name",
+                          "id": "i",
+                          "ctx": {
+                            "t": "Load"
+                          }
+                        },
+                        {
+                          "t": "Name",
+                          "id": "off",
+                          "ctx": {
+                            "t": "Load"
+                          }
+                        },
+                        {
+                          "t": "Call",
+                          "func": {
+                            "t": "Attribute",
+                            "value": {
+                              "t": "Call",
+                              "func": {
+                                "t": "Name",
+                                "id": "bytes",
+                                "ctx": {
+                                  "t": "Load"
+                                }
+                              },
+                              "args": [
+                                {
+                                  "t": "Name",
+                                  "id": "raw",
+                                  "ctx": {
+                                    "t": "Load"
+                                  }
+                                }
+                              ],
+                              "keywords": []
+                            },
+                            "attr": "hex",
+                            "ctx": {
+                              "t": "Load"
+                            }
+                          },
+                          "args": [],
+                          "keywords": []
+                        }
+                      ]
+                    }
+                  ],
+                  "keywords": []
+                }
+              }
+            ],
+            "orelse": [],
+            "type_comment": null
+          },
+          {
+            "t": "Return",
+            "value": {
+              "t": "Dict",
+              "keys": [
+                {
+                  "t": "Constant",
+                  "value": "medium",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "magic_head",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "magic_tail",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "signature_valid",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "checksum_stored",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "checksum_calc",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "checksum_ok",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "valid",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "global_config_hex",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "slots",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "stage_records",
+                  "kind": null
+                }
+              ],
+              "values": [
+                {
+                  "t": "Constant",
+                  "value": "cart SRAM",
+                  "kind": null
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Attribute",
+                    "value": {
+                      "t": "Name",
+                      "id": "head",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    },
+                    "attr": "hex",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [],
+                  "keywords": []
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Attribute",
+                    "value": {
+                      "t": "Name",
+                      "id": "tail",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    },
+                    "attr": "hex",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [],
+                  "keywords": []
+                },
+                {
+                  "t": "Name",
+                  "id": "sig_ok",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                {
+                  "t": "Name",
+                  "id": "stored",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                {
+                  "t": "Name",
+                  "id": "calc",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                {
+                  "t": "Name",
+                  "id": "chk_ok",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                {
+                  "t": "BoolOp",
+                  "op": {
+                    "t": "And"
+                  },
+                  "values": [
+                    {
+                      "t": "Name",
+                      "id": "sig_ok",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    },
+                    {
+                      "t": "Name",
+                      "id": "chk_ok",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Attribute",
+                    "value": {
+                      "t": "Call",
+                      "func": {
+                        "t": "Name",
+                        "id": "bytes",
+                        "ctx": {
+                          "t": "Load"
+                        }
+                      },
+                      "args": [
+                        {
+                          "t": "Subscript",
+                          "value": {
+                            "t": "Name",
+                            "id": "data",
+                            "ctx": {
+                              "t": "Load"
+                            }
+                          },
+                          "slice": {
+                            "t": "Slice",
+                            "lower": {
+                              "t": "Constant",
+                              "value": 2264,
+                              "kind": null
+                            },
+                            "upper": {
+                              "t": "Constant",
+                              "value": 2280,
+                              "kind": null
+                            },
+                            "step": null
+                          },
+                          "ctx": {
+                            "t": "Load"
+                          }
+                        }
+                      ],
+                      "keywords": []
+                    },
+                    "attr": "hex",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [],
+                  "keywords": []
+                },
+                {
+                  "t": "Name",
+                  "id": "slots",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                {
+                  "t": "Name",
+                  "id": "records",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "decorator_list": [],
+        "returns": null,
+        "type_comment": null,
+        "type_params": []
+      },
+      {
+        "t": "FunctionDef",
+        "name": "repair_image",
+        "args": {
+          "t": "arguments",
+          "posonlyargs": [],
+          "args": [
+            {
+              "t": "arg",
+              "arg": "data",
+              "annotation": null,
+              "type_comment": null
+            }
+          ],
+          "vararg": null,
+          "kwonlyargs": [],
+          "kw_defaults": [],
+          "kwarg": null,
+          "defaults": []
+        },
+        "body": [
+          {
+            "t": "If",
+            "test": {
+              "t": "Compare",
+              "left": {
+                "t": "Call",
+                "func": {
+                  "t": "Name",
+                  "id": "len",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "args": [
+                  {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  }
+                ],
+                "keywords": []
+              },
+              "ops": [
+                {
+                  "t": "NotEq"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Constant",
+                  "value": 32768,
+                  "kind": null
+                }
+              ]
+            },
+            "body": [
+              {
+                "t": "Raise",
+                "exc": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "ValueError",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [
+                    {
+                      "t": "Constant",
+                      "value": "expected 32768 bytes",
+                      "kind": null
+                    }
+                  ],
+                  "keywords": []
+                },
+                "cause": null
+              }
+            ],
+            "orelse": []
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "img",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "bytearray",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "Name",
+                  "id": "data",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ],
+              "keywords": []
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Subscript",
+                "value": {
+                  "t": "Name",
+                  "id": "img",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "slice": {
+                  "t": "Slice",
+                  "lower": {
+                    "t": "Constant",
+                    "value": 2256,
+                    "kind": null
+                  },
+                  "upper": {
+                    "t": "Constant",
+                    "value": 2264,
+                    "kind": null
+                  },
+                  "step": null
+                },
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Name",
+              "id": "MAGIC",
+              "ctx": {
+                "t": "Load"
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Subscript",
+                "value": {
+                  "t": "Name",
+                  "id": "img",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "slice": {
+                  "t": "Slice",
+                  "lower": {
+                    "t": "Constant",
+                    "value": 2661,
+                    "kind": null
+                  },
+                  "upper": {
+                    "t": "Constant",
+                    "value": 2669,
+                    "kind": null
+                  },
+                  "step": null
+                },
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Name",
+              "id": "MAGIC",
+              "ctx": {
+                "t": "Load"
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "c",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "calc_sum",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "Name",
+                  "id": "img",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ],
+              "keywords": []
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Subscript",
+                "value": {
+                  "t": "Name",
+                  "id": "img",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "slice": {
+                  "t": "Constant",
+                  "value": 2254,
+                  "kind": null
+                },
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "BinOp",
+              "left": {
+                "t": "Name",
+                "id": "c",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "op": {
+                "t": "BitAnd"
+              },
+              "right": {
+                "t": "Constant",
+                "value": 255,
+                "kind": null
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Subscript",
+                "value": {
+                  "t": "Name",
+                  "id": "img",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "slice": {
+                  "t": "Constant",
+                  "value": 2255,
+                  "kind": null
+                },
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "BinOp",
+              "left": {
+                "t": "BinOp",
+                "left": {
+                  "t": "Name",
+                  "id": "c",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "op": {
+                  "t": "RShift"
+                },
+                "right": {
+                  "t": "Constant",
+                  "value": 8,
+                  "kind": null
+                }
+              },
+              "op": {
+                "t": "BitAnd"
+              },
+              "right": {
+                "t": "Constant",
+                "value": 255,
+                "kind": null
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Return",
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "bytes",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "Name",
+                  "id": "img",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ],
+              "keywords": []
+            }
+          }
+        ],
+        "decorator_list": [],
+        "returns": null,
+        "type_comment": null,
+        "type_params": []
+      }
+    ],
+    "type_ignores": []
+  },
+  "schema_rules": {
+    "outer_guards": [],
+    "checksums": [
+      {
+        "name": "csum_08ce",
+        "algorithm": {
+          "kind": "sum16"
+        },
+        "covered_ranges": [
+          {
+            "start": 2256,
+            "end": 2669
+          }
+        ],
+        "stored_offset": 2254,
+        "stored_width": 2,
+        "endian": "little"
+      }
+    ],
+    "cjk_encoding": null,
+    "repair_supported": true,
+    "tags": [],
+    "validator_hook": "ws_non_blank"
+  }
+}

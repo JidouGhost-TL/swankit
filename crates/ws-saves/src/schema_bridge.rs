@@ -690,6 +690,160 @@ impl SchemaHooks for WsSaveHooks<'_> {
                 }
                 Ok(u64::from(acc))
             }
+            "ws_strided_sum16" => {
+                let stride = usize::try_from(
+                    param_u64(params, "stride")
+                        .map_err(|detail| SchemaError::HookFailed {
+                            kind: "checksum",
+                            name: name.to_owned(),
+                            detail,
+                        })?
+                        .unwrap_or(4),
+                )
+                .map_err(|_| SchemaError::HookFailed {
+                    kind: "checksum",
+                    name: name.to_owned(),
+                    detail: "stride overflows usize".into(),
+                })?;
+                let take = usize::try_from(
+                    param_u64(params, "take")
+                        .map_err(|detail| SchemaError::HookFailed {
+                            kind: "checksum",
+                            name: name.to_owned(),
+                            detail,
+                        })?
+                        .unwrap_or(2),
+                )
+                .map_err(|_| SchemaError::HookFailed {
+                    kind: "checksum",
+                    name: name.to_owned(),
+                    detail: "take overflows usize".into(),
+                })?;
+                if stride == 0 {
+                    return Err(SchemaError::HookFailed {
+                        kind: "checksum",
+                        name: name.to_owned(),
+                        detail: "stride must be nonzero".into(),
+                    });
+                }
+                let mut total = param_u64(params, "seed")
+                    .map_err(|detail| SchemaError::HookFailed {
+                        kind: "checksum",
+                        name: name.to_owned(),
+                        detail,
+                    })?
+                    .unwrap_or(0) as u16;
+                for chunk in data.chunks(stride) {
+                    for &b in &chunk[..take.min(chunk.len())] {
+                        total = total.wrapping_add(u16::from(b));
+                    }
+                }
+                Ok(u64::from(total))
+            }
+            "ws_shift_sum_pair16" => {
+                let mut a = 0u8;
+                let mut b = 0u8;
+                for &byte in data {
+                    b = b.wrapping_mul(2);
+                    a = a.wrapping_add(byte);
+                    b = b.wrapping_add(a);
+                }
+                Ok(u64::from(a) | (u64::from(b) << 8))
+            }
+            "ws_inv_sum8_ramp4" => {
+                let mut al = 0u8;
+                for &b in data {
+                    al = al.wrapping_add(b ^ 0xFF);
+                }
+                let val = u32::from_le_bytes([
+                    al,
+                    al.wrapping_add(1),
+                    al.wrapping_add(2),
+                    al.wrapping_add(3),
+                ]);
+                Ok(u64::from(val))
+            }
+            "ws_xor_index_sum8" => {
+                let mut acc = 0u8;
+                for (i, &b) in data.iter().enumerate() {
+                    acc = acc.wrapping_add(b ^ (i as u8));
+                }
+                Ok(u64::from(acc))
+            }
+            "ws_sum_u16_ror_self" => {
+                let mut s = 0u16;
+                for chunk in data.chunks_exact(2) {
+                    s = s.wrapping_add(u16::from_le_bytes([chunk[0], chunk[1]]));
+                }
+                let r = u32::from((s & 0xFF) % 16);
+                if r != 0 {
+                    s = s.rotate_right(r);
+                }
+                Ok(u64::from(s))
+            }
+            "ws_sum_u16_u32_not_hi_lo" => {
+                let mut s = 0u32;
+                for chunk in data.chunks_exact(2) {
+                    s = s.wrapping_add(u32::from(u16::from_le_bytes([chunk[0], chunk[1]])));
+                }
+                let hi = (!(s >> 16)) as u16;
+                let lo = (!s) as u16;
+                Ok(u64::from(hi) | (u64::from(lo) << 16))
+            }
+            "ws_crc16_msb_shift_inv" => {
+                let poly = param_u64(params, "polynomial")
+                    .map_err(|detail| SchemaError::HookFailed {
+                        kind: "checksum",
+                        name: name.to_owned(),
+                        detail,
+                    })?
+                    .unwrap_or(0x1021) as u16;
+                let mut crc = param_u64(params, "seed")
+                    .map_err(|detail| SchemaError::HookFailed {
+                        kind: "checksum",
+                        name: name.to_owned(),
+                        detail,
+                    })?
+                    .unwrap_or(0xFFFF) as u16;
+                for &b in data {
+                    let mut c = b;
+                    for _ in 0..8 {
+                        let bit = u16::from((c & 0x80) != 0);
+                        c <<= 1;
+                        let top = (crc & 0x8000) != 0;
+                        crc = (crc << 1) | bit;
+                        if top {
+                            crc ^= poly;
+                        }
+                    }
+                }
+                Ok(u64::from(!crc))
+            }
+            "ws_sum_u16_plus_last_byte" => {
+                let seed = param_u64(params, "seed")
+                    .map_err(|detail| SchemaError::HookFailed {
+                        kind: "checksum",
+                        name: name.to_owned(),
+                        detail,
+                    })?
+                    .unwrap_or(0) as u16;
+                let extra_from_end = param_bool(params, "extra_trailing_byte");
+                let (word_slice, extra) = if extra_from_end {
+                    let Some((&last, rest)) = data.split_last() else {
+                        return Ok(u64::from(seed));
+                    };
+                    (rest, last)
+                } else {
+                    let last = data.last().copied().unwrap_or(0);
+                    (data, last)
+                };
+                let mut s = seed;
+                for chunk in word_slice.chunks_exact(2) {
+                    s = s.wrapping_add(u16::from_le_bytes([chunk[0], chunk[1]]));
+                }
+                let lo = ((s & 0xFF) as u8).wrapping_add(extra);
+                Ok(u64::from((s & 0xFF00) | u16::from(lo)))
+            }
             _ => Err(SchemaError::HookMissing {
                 kind: "checksum",
                 name: name.to_owned(),
@@ -804,6 +958,92 @@ impl SchemaHooks for WsSaveHooks<'_> {
                     detail: format!("external lookup table `{table_key}` missing or empty"),
                 }),
             };
+        }
+        if name == "ws_non_blank" || name == "ws_any_checksum_active" {
+            let mut has_non_zero = false;
+            let mut has_non_ff = false;
+            fn scan_val(v: &SchemaValue, nz: &mut bool, nff: &mut bool) {
+                match v {
+                    SchemaValue::UInt(u) => {
+                        if *u != 0 {
+                            *nz = true;
+                        }
+                        if !matches!(*u, 0xFF | 0xFFFF | 0xFFFF_FFFF | u64::MAX) {
+                            *nff = true;
+                        }
+                    }
+                    SchemaValue::Int(i) => {
+                        if *i != 0 {
+                            *nz = true;
+                        }
+                        if *i != -1 {
+                            *nff = true;
+                        }
+                    }
+                    SchemaValue::Bytes(bs) => {
+                        for &b in bs {
+                            if b != 0 {
+                                *nz = true;
+                            }
+                            if b != 0xFF {
+                                *nff = true;
+                            }
+                        }
+                    }
+                    SchemaValue::String(s) => {
+                        if s.chars().any(|c| c != '\0') {
+                            *nz = true;
+                        }
+                        if s.chars().any(|c| c != '\0' && c != '\u{FFFD}') {
+                            *nff = true;
+                        }
+                    }
+                    SchemaValue::Array(arr) => {
+                        for item in arr {
+                            scan_val(item, nz, nff);
+                        }
+                    }
+                    SchemaValue::Object(map) => {
+                        for item in map.values() {
+                            scan_val(item, nz, nff);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            scan_val(&doc.value, &mut has_non_zero, &mut has_non_ff);
+            for gap in &doc.unclaimed_gaps {
+                for &b in &gap.bytes {
+                    if b != 0 {
+                        has_non_zero = true;
+                    }
+                    if b != 0xFF {
+                        has_non_ff = true;
+                    }
+                }
+            }
+            if !has_non_zero {
+                return Err(SchemaError::HookFailed {
+                    kind: "validator",
+                    name: name.to_owned(),
+                    detail: "blank all-0x00 save image rejected".into(),
+                });
+            }
+            if !has_non_ff {
+                return Err(SchemaError::HookFailed {
+                    kind: "validator",
+                    name: name.to_owned(),
+                    detail: "blank all-0xFF save image rejected".into(),
+                });
+            }
+            if name == "ws_any_checksum_active" && doc.checksum_results.is_empty() {
+                return Err(SchemaError::HookFailed {
+                    kind: "validator",
+                    name: name.to_owned(),
+                    detail: "no active checksummed save slot found".into(),
+                });
+            }
+            return Ok(());
         }
         if name == "ws_context_tables" {
             return if self.context.is_some() {
@@ -1471,29 +1711,121 @@ fn detect_tier7_sum16_checksum(format: &Format) -> Option<ChecksumSpec> {
     })
 }
 
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeclarativeRuleSet {
+    #[serde(default)]
+    outer_guards: Vec<GuardSpec>,
+    #[serde(default)]
+    inner_guards: Vec<GuardSpec>,
+    #[serde(default)]
+    transforms: Vec<TransformSpec>,
+    #[serde(default)]
+    checksums: Vec<ChecksumSpec>,
+    #[serde(default)]
+    slot_non_blank: BTreeMap<String, ByteRange>,
+    #[serde(default)]
+    validator_hook: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeclarativeSchemaRules {
+    #[serde(default)]
+    outer_guards: Vec<GuardSpec>,
+    #[serde(default)]
+    inner_guards: Vec<GuardSpec>,
+    #[serde(default)]
+    transforms: Vec<TransformSpec>,
+    #[serde(default)]
+    checksums: Vec<ChecksumSpec>,
+    #[serde(default)]
+    slot_non_blank: BTreeMap<String, ByteRange>,
+    #[serde(default)]
+    validator_hook: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    cjk_encoding: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    repair_supported: Option<bool>,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    by_size: BTreeMap<usize, DeclarativeRuleSet>,
+}
+
+fn parse_declarative_schema_rules(format: &Format) -> Result<Option<DeclarativeSchemaRules>> {
+    let Some(raw) = format.definition().get("schema_rules") else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let parsed: DeclarativeSchemaRules = serde_json::from_value(raw.clone())
+        .map_err(|e| bad(format!("invalid declarative schema_rules for {}: {e}", format.id)))?;
+    Ok(Some(parsed))
+}
+
+fn guard_fits_len(guard: &GuardSpec, len: usize) -> bool {
+    match guard {
+        GuardSpec::Magic { offset, bytes } => {
+            offset.checked_add(bytes.len()).is_some_and(|e| e <= len)
+        }
+        GuardSpec::ExactSize { bytes } => *bytes == len,
+        GuardSpec::MinSize { bytes } => *bytes <= len,
+        GuardSpec::Version { offset, width, .. } => {
+            offset.checked_add(width.byte_len()).is_some_and(|e| e <= len)
+        }
+        _ => true,
+    }
+}
+
+fn checksum_fits_len(spec: &ChecksumSpec, len: usize) -> bool {
+    spec.stored_offset
+        .checked_add(spec.stored_width)
+        .is_some_and(|e| e <= len)
+        && spec.covered_ranges.iter().all(|r| r.end <= len)
+        && spec
+            .condition
+            .as_ref()
+            .is_none_or(|g| guard_fits_len(g, len))
+}
+
+fn parse_cjk_encoding_str(s: &str) -> Option<TextEncoding> {
+    let lower = s.to_ascii_lowercase();
+    if lower.contains("cp932") {
+        Some(TextEncoding::Cp932)
+    } else if lower.contains("euc_jp") || lower.contains("euc-jp") {
+        Some(TextEncoding::EucJp)
+    } else if lower.contains("shift_jis") || lower.contains("shift-jis") {
+        Some(TextEncoding::ShiftJis)
+    } else {
+        None
+    }
+}
+
 fn json_detect_cjk_encoding(val: &Json) -> Option<TextEncoding> {
     match val {
-        Json::String(s) => {
-            let lower = s.to_ascii_lowercase();
-            if lower.contains("cp932") {
-                Some(TextEncoding::Cp932)
-            } else if lower.contains("euc_jp") || lower.contains("euc-jp") {
-                Some(TextEncoding::EucJp)
-            } else if lower.contains("shift_jis") || lower.contains("shift-jis") {
-                Some(TextEncoding::ShiftJis)
-            } else {
-                None
-            }
-        }
+        Json::String(s) => parse_cjk_encoding_str(s),
         Json::Array(items) => items.iter().find_map(json_detect_cjk_encoding),
         Json::Object(map) => map.values().find_map(json_detect_cjk_encoding),
         _ => None,
     }
 }
 
-/// Detect the primary Japanese text encoding declared by a save definition's program, if any.
+/// Detect the primary Japanese text encoding declared by a save definition, if any.
+/// Reads declarative `schema_rules.cjk_encoding` first without touching `program`.
 #[must_use]
 pub fn detect_cjk_encoding(format: &Format) -> Option<TextEncoding> {
+    if let Some(raw_rules) = format.definition().get("schema_rules") {
+        if raw_rules.is_object() {
+            return raw_rules
+                .get("cjk_encoding")
+                .and_then(Json::as_str)
+                .and_then(parse_cjk_encoding_str);
+        }
+    }
     json_detect_cjk_encoding(&format.definition()["program"])
 }
 
@@ -2068,31 +2400,8 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
         }
     }
 
-    let program = &format.definition()["program"];
-    if ast_contains_str_ci(program, "crc32") {
-        tags.push("digest:crc32".to_owned());
-    }
-    if ast_contains_str_ci(program, "sha256") {
-        tags.push("digest:sha256".to_owned());
-    }
-    if ast_contains_str_ci(program, "sha1") {
-        tags.push("digest:sha1".to_owned());
-    }
-    if ast_contains_str_ci(program, "scramble") {
-        tags.push("transform:scramble_words".to_owned());
-    }
-
-    if let Some(ref cjk) = format_cjk {
-        let label = match cjk {
-            TextEncoding::ShiftJis => "shift_jis",
-            TextEncoding::Cp932 => "cp932",
-            TextEncoding::EucJp => "euc_jp",
-            _ => "cjk",
-        };
-        tags.push(format!("cjk:{label}"));
-    }
-
     let mut outer_guards = Vec::new();
+    let mut inner_guards = Vec::new();
     if let Some(len) = filter_len {
         outer_guards.push(GuardSpec::ExactSize { bytes: len });
     } else if let Some(min_size) = format.definition()["media"]
@@ -2108,6 +2417,80 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
         outer_guards.push(GuardSpec::MinSize { bytes: min_size });
     }
 
+    if let Some(rules) = parse_declarative_schema_rules(format)? {
+        for tag in rules.tags {
+            if !tags.iter().any(|existing| existing == &tag) {
+                tags.push(tag);
+            }
+        }
+        let selected = filter_len.and_then(|len| rules.by_size.get(&len));
+        if let Some(sized) = selected {
+            outer_guards.extend(sized.outer_guards.iter().cloned());
+            inner_guards.extend(sized.inner_guards.iter().cloned());
+            transforms.extend(sized.transforms.iter().cloned());
+            checksums.extend(sized.checksums.iter().cloned());
+            if validator_hook.is_none() {
+                validator_hook.clone_from(&sized.validator_hook);
+            }
+        } else {
+            for g in rules.outer_guards {
+                if filter_len.is_none_or(|len| guard_fits_len(&g, len)) {
+                    outer_guards.push(g);
+                }
+            }
+            for g in rules.inner_guards {
+                if filter_len.is_none_or(|len| guard_fits_len(&g, len)) {
+                    inner_guards.push(g);
+                }
+            }
+            transforms.extend(rules.transforms);
+            for cs in rules.checksums {
+                if filter_len.is_none_or(|len| checksum_fits_len(&cs, len)) {
+                    checksums.push(cs);
+                }
+            }
+            if validator_hook.is_none() {
+                validator_hook = rules.validator_hook;
+            }
+        }
+    } else {
+        let program = &format.definition()["program"];
+        if ast_contains_str_ci(program, "crc32") {
+            tags.push("digest:crc32".to_owned());
+        }
+        if ast_contains_str_ci(program, "sha256") {
+            tags.push("digest:sha256".to_owned());
+        }
+        if ast_contains_str_ci(program, "sha1") {
+            tags.push("digest:sha1".to_owned());
+        }
+        if ast_contains_str_ci(program, "scramble") {
+            tags.push("transform:scramble_words".to_owned());
+        }
+    }
+
+    if let Some(ref cjk) = format_cjk {
+        let label = match cjk {
+            TextEncoding::ShiftJis => "shift_jis",
+            TextEncoding::Cp932 => "cp932",
+            TextEncoding::EucJp => "euc_jp",
+            _ => "cjk",
+        };
+        tags.push(format!("cjk:{label}"));
+    }
+
+    if validator_hook.is_none() {
+        let rejects_zero = outer_guards.iter().any(|g| {
+            matches!(g, GuardSpec::Magic { bytes, .. } if bytes.iter().any(|&b| b != 0))
+        });
+        let rejects_ff = outer_guards.iter().any(|g| {
+            matches!(g, GuardSpec::Magic { bytes, .. } if bytes.iter().any(|&b| b != 0xFF))
+        });
+        if !(rejects_zero && rejects_ff) {
+            validator_hook = Some("ws_non_blank".to_owned());
+        }
+    }
+
     Ok(SchemaDoc {
         schema_version: SCHEMA_VERSION_1.into(),
         id: format.id.clone(),
@@ -2115,7 +2498,7 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
         coverage: CoverageMode::Sparse,
         outer_guards,
         transforms,
-        inner_guards: Vec::new(),
+        inner_guards,
         slots,
         body: BodySpec::SparseFields {
             fields: field_specs,
@@ -2265,6 +2648,32 @@ pub fn record_to_schema_doc(
     })
 }
 
+fn slice_is_non_blank(bytes: &[u8], range: ByteRange) -> bool {
+    let Some(slice) = bytes.get(range.start..range.end) else {
+        return false;
+    };
+    !slice.is_empty() && slice.iter().any(|&b| b != 0) && slice.iter().any(|&b| b != 0xFF)
+}
+
+fn filter_schema_for_bytes(format: &Format, schema: &mut SchemaDoc, bytes: &[u8]) -> Result<()> {
+    let Some(rules) = parse_declarative_schema_rules(format)? else {
+        return Ok(());
+    };
+    let map = rules
+        .by_size
+        .get(&bytes.len())
+        .map(|s| &s.slot_non_blank)
+        .unwrap_or(&rules.slot_non_blank);
+    if map.is_empty() {
+        return Ok(());
+    }
+    schema.checksums.retain(|cs| {
+        map.get(&cs.name)
+            .is_none_or(|&range| slice_is_non_blank(bytes, range))
+    });
+    Ok(())
+}
+
 /// Verify `bytes` against the schema translated from `format` (filtered to `bytes.len()`).
 ///
 /// For Tier 8 Freya SoftFS carrier definitions, a 256 KiB SRAM image has its inner file
@@ -2283,7 +2692,8 @@ pub fn verify_via_schema(
         }
         return Ok(formatkit_schema::verify(&schema, bytes, &hooks));
     }
-    let schema = def_to_schema_doc_for_len(format, bytes.len())?;
+    let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
+    filter_schema_for_bytes(format, &mut schema, bytes)?;
     Ok(formatkit_schema::verify(&schema, bytes, &hooks))
 }
 
@@ -2305,7 +2715,8 @@ pub fn decode_via_schema(
         }
         return formatkit_schema::decode(&schema, bytes, &hooks).map_err(CoreError::from);
     }
-    let schema = def_to_schema_doc_for_len(format, bytes.len())?;
+    let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
+    filter_schema_for_bytes(format, &mut schema, bytes)?;
     formatkit_schema::decode(&schema, bytes, &hooks).map_err(CoreError::from)
 }
 
@@ -2335,8 +2746,45 @@ pub fn patch_via_schema(
         }
         return formatkit_schema::patch(&schema, bytes, edits, &hooks).map_err(CoreError::from);
     }
-    let schema = def_to_schema_doc_for_len(format, bytes.len())?;
+    let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
+    filter_schema_for_bytes(format, &mut schema, bytes)?;
     formatkit_schema::patch(&schema, bytes, edits, &hooks).map_err(CoreError::from)
+}
+
+/// Repair `bytes` strictly via `formatkit-schema` with ZERO `engine.rs` fallback:
+/// verifies guards, re-signs all active declarative [`ChecksumSpec`]s (honoring
+/// [`ChecksumSpec::condition`] and reversible transforms), and wraps Freya SoftFS
+/// carriers when present.
+pub fn repair_via_schema_strict(
+    format: &Format,
+    bytes: &mut [u8],
+    context: &DecodeContext,
+) -> Result<()> {
+    if detect_freya_carrier(format).is_some() {
+        let schema = def_to_schema_doc(format)?;
+        if schema.checksums.is_empty() {
+            return Err(bad("schema declares no checksums for strict repair"));
+        }
+        let patched = patch_via_schema(format, bytes, &[], context)?;
+        if patched.len() != bytes.len() {
+            return Err(bad("repair changes image size"));
+        }
+        bytes.copy_from_slice(&patched);
+        return Ok(());
+    }
+    let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
+    filter_schema_for_bytes(format, &mut schema, bytes)?;
+    if schema.checksums.is_empty() {
+        return Err(bad("schema declares no active checksums for strict repair"));
+    }
+    let hooks = WsSaveHooks::with_context(context);
+    let patched =
+        formatkit_schema::patch(&schema, bytes, &[], &hooks).map_err(CoreError::from)?;
+    if patched.len() != bytes.len() {
+        return Err(bad("repair changes image size"));
+    }
+    bytes.copy_from_slice(&patched);
+    Ok(())
 }
 
 /// Repair `bytes` via the schema-backed execution path: re-signs declarative
@@ -2353,25 +2801,13 @@ pub fn repair_via_schema(
     if detect_freya_carrier(format).is_some() {
         let schema = def_to_schema_doc(format)?;
         if !schema.checksums.is_empty() {
-            let patched = patch_via_schema(format, bytes, &[], context)?;
-            if patched.len() != bytes.len() {
-                return Err(bad("repair changes image size"));
-            }
-            bytes.copy_from_slice(&patched);
-            return Ok(());
+            return repair_via_schema_strict(format, bytes, context);
         }
         return format.fix_with_context(bytes, name, context);
     }
     let schema = def_to_schema_doc_for_len(format, bytes.len())?;
     if !schema.checksums.is_empty() {
-        let hooks = WsSaveHooks::with_context(context);
-        let patched =
-            formatkit_schema::patch(&schema, bytes, &[], &hooks).map_err(CoreError::from)?;
-        if patched.len() != bytes.len() {
-            return Err(bad("repair changes image size"));
-        }
-        bytes.copy_from_slice(&patched);
-        return Ok(());
+        return repair_via_schema_strict(format, bytes, context);
     }
     format.fix_with_context(bytes, name, context)
 }

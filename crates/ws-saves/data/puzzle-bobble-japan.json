@@ -1,1 +1,1687 @@
-{"schema":"swankit-save-def/2","id":"Puzzle_Bobble_Japan","implementation":"generated","media":[{"kind":"cartridge-eeprom","sizes":[128]}],"blocks":[],"validity":{"policy":"program","exclude":["work_area","current","working_copy"]},"checksums":{},"primitives":{},"entry":{"mode":"direct","decode":"decode_image","fix":"repair_image"},"fields":[{"name":"puzzle_high_score_1","medium":"cart EEPROM","offset":0,"size":2,"encoding":"u16le","type":"unsigned","meaning":"Puzzle mode high score 1 (< 10000, or 0xffff when blank).","confidence":"confirmed","evidence":"ROM loader reads 64 words to RAM 0x1c55; decomp checks RAM 0x1c55 < 10000 or 0xffff."},{"name":"puzzle_high_score_2","medium":"cart EEPROM","offset":2,"size":2,"encoding":"u16le","type":"unsigned","meaning":"Puzzle mode high score 2 (< 10000, or 0xffff when blank).","confidence":"confirmed","evidence":"Decomp checks RAM 0x1c57 < 10000 or 0xffff."},{"name":"puzzle_stage","medium":"cart EEPROM","offset":4,"size":1,"encoding":"u8","type":"unsigned","meaning":"Puzzle mode stage record (0..=99, or 0xff when blank).","confidence":"confirmed","evidence":"Decomp checks RAM 0x1c59 <= 99 or 0xff."},{"name":"mode_records_1","medium":"cart EEPROM","offset":5,"size":13,"encoding":"bytes","type":"bytes","meaning":"Additional mode high scores and stage records (RAM 0x1c5a..0x1c66).","confidence":"likely","evidence":"Direct 128-byte EEPROM mirror at RAM 0x1c55..0x1cd4."},{"name":"best_score_lo","medium":"cart EEPROM","offset":18,"size":2,"encoding":"u16le","type":"unsigned","meaning":"Best score low 16 bits (RAM 0x1c67).","confidence":"confirmed","evidence":"Updated during Round 1 gameplay captures (0x0000 -> 0x02d5 -> 0x0003) and compared at RAM 0x1c67."},{"name":"best_score_hi","medium":"cart EEPROM","offset":20,"size":1,"encoding":"u8","type":"unsigned","meaning":"Best score high byte (RAM 0x1c69).","confidence":"confirmed","evidence":"Compared alongside RAM 0x1c67 when updating high score."},{"name":"best_round","medium":"cart EEPROM","offset":21,"size":1,"encoding":"u8","type":"unsigned","meaning":"Highest round reached (RAM 0x1c6a; 0xff = blank).","confidence":"confirmed","evidence":"Updated when current round RAM 0x0d0f exceeds RAM 0x1c6a; observed 1 -> 2 in captures."},{"name":"stage_records","medium":"cart EEPROM","offset":22,"size":100,"encoding":"bytes","type":"bytes","meaning":"Per-stage clear and mode records (RAM 0x1c6b..0x1cce).","confidence":"likely","evidence":"Direct 128-byte EEPROM mirror at RAM 0x1c55..0x1cd4."},{"name":"last_round","medium":"cart EEPROM","offset":122,"size":1,"encoding":"u8","type":"unsigned","meaning":"Last round played (RAM 0x1ccf).","confidence":"confirmed","evidence":"Assigned directly from current round RAM 0x0d0f; observed 1 -> 2 in captures."},{"name":"difficulty","medium":"cart EEPROM","offset":123,"size":1,"encoding":"u8","type":"unsigned","meaning":"Difficulty/mode setting (0..=2); loader clamps values > 2 to 1.","confidence":"confirmed","evidence":"ROM 9000:138a cmp byte [di+0x7b], 2; jbe ok; mov byte [di+0x7b], 1.","constraint":{"kind":"unsigned-range","minimum":0,"maximum":2}},{"name":"unused","medium":"cart EEPROM","offset":124,"size":4,"encoding":"bytes","type":"bytes","meaning":"Trailing bytes of 128-byte EEPROM (RAM 0x1cd1..0x1cd4).","confidence":"likely","evidence":"Zero in all observed gameplay captures."}],"records":[],"program":{"t":"Module","body":[{"t":"FunctionDef","name":"decode_image","args":{"t":"arguments","posonlyargs":[],"args":[{"t":"arg","arg":"data","annotation":null,"type_comment":null},{"t":"arg","arg":"name","annotation":null,"type_comment":null}],"vararg":null,"kwonlyargs":[],"kw_defaults":[],"kwarg":null,"defaults":[]},"body":[{"t":"If","test":{"t":"Compare","left":{"t":"Call","func":{"t":"Name","id":"len"},"args":[{"t":"Name","id":"data"}],"keywords":[]},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":128,"kind":null}]},"body":[{"t":"Return","value":{"t":"Dict","keys":[{"t":"Constant","value":"valid","kind":null},{"t":"Constant","value":"error","kind":null}],"values":[{"t":"Constant","value":false,"kind":null},{"t":"Constant","value":"expected 128-byte cartridge EEPROM","kind":null}]}}],"orelse":[]},{"t":"Assign","targets":[{"t":"Name","id":"all_zero"}],"value":{"t":"Call","func":{"t":"Name","id":"all"},"args":[{"t":"GeneratorExp","elt":{"t":"Compare","left":{"t":"Name","id":"b"},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":0,"kind":null}]},"generators":[{"t":"comprehension","target":{"t":"Name","id":"b"},"iter":{"t":"Name","id":"data"},"ifs":[],"is_async":0}]}],"keywords":[]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"all_ff"}],"value":{"t":"Call","func":{"t":"Name","id":"all"},"args":[{"t":"GeneratorExp","elt":{"t":"Compare","left":{"t":"Name","id":"b"},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":255,"kind":null}]},"generators":[{"t":"comprehension","target":{"t":"Name","id":"b"},"iter":{"t":"Name","id":"data"},"ifs":[],"is_async":0}]}],"keywords":[]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"hs1"}],"value":{"t":"BinOp","left":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":0,"kind":null}},"op":{"t":"BitOr"},"right":{"t":"BinOp","left":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":1,"kind":null}},"op":{"t":"LShift"},"right":{"t":"Constant","value":8,"kind":null}}},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"hs2"}],"value":{"t":"BinOp","left":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":2,"kind":null}},"op":{"t":"BitOr"},"right":{"t":"BinOp","left":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":3,"kind":null}},"op":{"t":"LShift"},"right":{"t":"Constant","value":8,"kind":null}}},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"puzzle_stage"}],"value":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":4,"kind":null}},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"best_score"}],"value":{"t":"BinOp","left":{"t":"BinOp","left":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":18,"kind":null}},"op":{"t":"BitOr"},"right":{"t":"BinOp","left":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":19,"kind":null}},"op":{"t":"LShift"},"right":{"t":"Constant","value":8,"kind":null}}},"op":{"t":"BitOr"},"right":{"t":"BinOp","left":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":20,"kind":null}},"op":{"t":"LShift"},"right":{"t":"Constant","value":16,"kind":null}}},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"best_round"}],"value":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":21,"kind":null}},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"last_round"}],"value":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":122,"kind":null}},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"difficulty"}],"value":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":123,"kind":null}},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"hs1_ok"}],"value":{"t":"BoolOp","op":{"t":"Or"},"values":[{"t":"Compare","left":{"t":"Name","id":"hs1"},"ops":[{"t":"Lt"}],"comparators":[{"t":"Constant","value":10000,"kind":null}]},{"t":"Compare","left":{"t":"Name","id":"hs1"},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":65535,"kind":null}]}]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"hs2_ok"}],"value":{"t":"BoolOp","op":{"t":"Or"},"values":[{"t":"Compare","left":{"t":"Name","id":"hs2"},"ops":[{"t":"Lt"}],"comparators":[{"t":"Constant","value":10000,"kind":null}]},{"t":"Compare","left":{"t":"Name","id":"hs2"},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":65535,"kind":null}]}]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"stage_ok"}],"value":{"t":"BoolOp","op":{"t":"Or"},"values":[{"t":"Compare","left":{"t":"Name","id":"puzzle_stage"},"ops":[{"t":"LtE"}],"comparators":[{"t":"Constant","value":99,"kind":null}]},{"t":"Compare","left":{"t":"Name","id":"puzzle_stage"},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":255,"kind":null}]}]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"round_ok"}],"value":{"t":"BoolOp","op":{"t":"And"},"values":[{"t":"BoolOp","op":{"t":"Or"},"values":[{"t":"Compare","left":{"t":"Name","id":"best_round"},"ops":[{"t":"LtE"}],"comparators":[{"t":"Constant","value":100,"kind":null}]},{"t":"Compare","left":{"t":"Name","id":"best_round"},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":255,"kind":null}]}]},{"t":"BoolOp","op":{"t":"Or"},"values":[{"t":"Compare","left":{"t":"Name","id":"last_round"},"ops":[{"t":"LtE"}],"comparators":[{"t":"Constant","value":100,"kind":null}]},{"t":"Compare","left":{"t":"Name","id":"last_round"},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":255,"kind":null}]}]}]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"unused_ok"}],"value":{"t":"Call","func":{"t":"Name","id":"all"},"args":[{"t":"GeneratorExp","elt":{"t":"BoolOp","op":{"t":"Or"},"values":[{"t":"Compare","left":{"t":"Name","id":"b"},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":0,"kind":null}]},{"t":"Compare","left":{"t":"Name","id":"b"},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":255,"kind":null}]}]},"generators":[{"t":"comprehension","target":{"t":"Name","id":"b"},"iter":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Slice","lower":{"t":"Constant","value":124,"kind":null},"upper":{"t":"Constant","value":128,"kind":null},"step":null}},"ifs":[],"is_async":0}]}],"keywords":[]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"is_internal_lru"}],"value":{"t":"BoolOp","op":{"t":"And"},"values":[{"t":"Compare","left":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Constant","value":0,"kind":null}},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":0,"kind":null}]},{"t":"Call","func":{"t":"Name","id":"all"},"args":[{"t":"GeneratorExp","elt":{"t":"Compare","left":{"t":"Name","id":"b"},"ops":[{"t":"LtE"}],"comparators":[{"t":"Constant","value":6,"kind":null}]},"generators":[{"t":"comprehension","target":{"t":"Name","id":"b"},"iter":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Slice","lower":{"t":"Constant","value":0,"kind":null},"upper":{"t":"Constant","value":7,"kind":null},"step":null}},"ifs":[],"is_async":0}]}],"keywords":[]},{"t":"Call","func":{"t":"Name","id":"any"},"args":[{"t":"GeneratorExp","elt":{"t":"Compare","left":{"t":"Name","id":"b"},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":0,"kind":null}]},"generators":[{"t":"comprehension","target":{"t":"Name","id":"b"},"iter":{"t":"Subscript","value":{"t":"Name","id":"data"},"slice":{"t":"Slice","lower":{"t":"Constant","value":1,"kind":null},"upper":{"t":"Constant","value":7,"kind":null},"step":null}},"ifs":[],"is_async":0}]}],"keywords":[]}]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"has_activity"}],"value":{"t":"BoolOp","op":{"t":"Or"},"values":[{"t":"Compare","left":{"t":"Name","id":"best_round"},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":0,"kind":null}]},{"t":"Compare","left":{"t":"Name","id":"last_round"},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":0,"kind":null}]},{"t":"Compare","left":{"t":"Name","id":"difficulty"},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":0,"kind":null}]},{"t":"Compare","left":{"t":"Name","id":"puzzle_stage"},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":0,"kind":null}]}]},"type_comment":null},{"t":"Assign","targets":[{"t":"Name","id":"valid"}],"value":{"t":"BoolOp","op":{"t":"And"},"values":[{"t":"UnaryOp","op":{"t":"Not"},"operand":{"t":"Name","id":"all_zero"}},{"t":"UnaryOp","op":{"t":"Not"},"operand":{"t":"Name","id":"all_ff"}},{"t":"UnaryOp","op":{"t":"Not"},"operand":{"t":"Name","id":"is_internal_lru"}},{"t":"Name","id":"hs1_ok"},{"t":"Name","id":"hs2_ok"},{"t":"Name","id":"stage_ok"},{"t":"Name","id":"round_ok"},{"t":"Compare","left":{"t":"Name","id":"difficulty"},"ops":[{"t":"LtE"}],"comparators":[{"t":"Constant","value":2,"kind":null}]},{"t":"Name","id":"unused_ok"},{"t":"Name","id":"has_activity"}]},"type_comment":null},{"t":"Return","value":{"t":"Dict","keys":[{"t":"Constant","value":"valid","kind":null},{"t":"Constant","value":"puzzle_high_score_1","kind":null},{"t":"Constant","value":"puzzle_high_score_2","kind":null},{"t":"Constant","value":"puzzle_stage","kind":null},{"t":"Constant","value":"best_score","kind":null},{"t":"Constant","value":"best_round","kind":null},{"t":"Constant","value":"last_round","kind":null},{"t":"Constant","value":"difficulty","kind":null}],"values":[{"t":"Name","id":"valid"},{"t":"Name","id":"hs1"},{"t":"Name","id":"hs2"},{"t":"Name","id":"puzzle_stage"},{"t":"Name","id":"best_score"},{"t":"Name","id":"best_round"},{"t":"Name","id":"last_round"},{"t":"Name","id":"difficulty"}]}}],"decorator_list":[],"returns":null,"type_comment":null,"type_params":[]},{"t":"FunctionDef","name":"repair_image","args":{"t":"arguments","posonlyargs":[],"args":[{"t":"arg","arg":"data","annotation":null,"type_comment":null}],"vararg":null,"kwonlyargs":[],"kw_defaults":[],"kwarg":null,"defaults":[]},"body":[{"t":"If","test":{"t":"Compare","left":{"t":"Call","func":{"t":"Name","id":"len","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"data","ctx":{"t":"Load"}}],"keywords":[]},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":128,"kind":null}]},"body":[{"t":"Raise","exc":{"t":"Call","func":{"t":"Name","id":"ValueError","ctx":{"t":"Load"}},"args":[{"t":"Constant","value":"expected 128-byte cartridge EEPROM","kind":null}],"keywords":[]},"cause":null}],"orelse":[]},{"t":"Assign","targets":[{"t":"Name","id":"out","ctx":{"t":"Store"}}],"value":{"t":"Call","func":{"t":"Name","id":"bytearray","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"data","ctx":{"t":"Load"}}],"keywords":[]},"type_comment":null},{"t":"If","test":{"t":"Compare","left":{"t":"Subscript","value":{"t":"Name","id":"out","ctx":{"t":"Load"}},"slice":{"t":"Constant","value":123,"kind":null},"ctx":{"t":"Load"}},"ops":[{"t":"Gt"}],"comparators":[{"t":"Constant","value":2,"kind":null}]},"body":[{"t":"Assign","targets":[{"t":"Subscript","value":{"t":"Name","id":"out","ctx":{"t":"Load"}},"slice":{"t":"Constant","value":123,"kind":null},"ctx":{"t":"Store"}}],"value":{"t":"Constant","value":1,"kind":null},"type_comment":null}],"orelse":[]},{"t":"Return","value":{"t":"Call","func":{"t":"Name","id":"bytes","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"out","ctx":{"t":"Load"}}],"keywords":[]}}],"decorator_list":[],"returns":null,"type_comment":null,"type_params":[]}],"type_ignores":[]}}
+{
+  "schema": "swankit-save-def/2",
+  "id": "Puzzle_Bobble_Japan",
+  "implementation": "generated",
+  "media": [
+    {
+      "kind": "cartridge-eeprom",
+      "sizes": [
+        128
+      ]
+    }
+  ],
+  "blocks": [],
+  "validity": {
+    "policy": "program",
+    "exclude": [
+      "work_area",
+      "current",
+      "working_copy"
+    ]
+  },
+  "checksums": {},
+  "primitives": {},
+  "entry": {
+    "mode": "direct",
+    "decode": "decode_image",
+    "fix": "repair_image"
+  },
+  "fields": [
+    {
+      "name": "puzzle_high_score_1",
+      "medium": "cart EEPROM",
+      "offset": 0,
+      "size": 2,
+      "encoding": "u16le",
+      "type": "unsigned",
+      "meaning": "Puzzle mode high score 1 (< 10000, or 0xffff when blank).",
+      "confidence": "confirmed",
+      "evidence": "ROM loader reads 64 words to RAM 0x1c55; decomp checks RAM 0x1c55 < 10000 or 0xffff."
+    },
+    {
+      "name": "puzzle_high_score_2",
+      "medium": "cart EEPROM",
+      "offset": 2,
+      "size": 2,
+      "encoding": "u16le",
+      "type": "unsigned",
+      "meaning": "Puzzle mode high score 2 (< 10000, or 0xffff when blank).",
+      "confidence": "confirmed",
+      "evidence": "Decomp checks RAM 0x1c57 < 10000 or 0xffff."
+    },
+    {
+      "name": "puzzle_stage",
+      "medium": "cart EEPROM",
+      "offset": 4,
+      "size": 1,
+      "encoding": "u8",
+      "type": "unsigned",
+      "meaning": "Puzzle mode stage record (0..=99, or 0xff when blank).",
+      "confidence": "confirmed",
+      "evidence": "Decomp checks RAM 0x1c59 <= 99 or 0xff."
+    },
+    {
+      "name": "mode_records_1",
+      "medium": "cart EEPROM",
+      "offset": 5,
+      "size": 13,
+      "encoding": "bytes",
+      "type": "bytes",
+      "meaning": "Additional mode high scores and stage records (RAM 0x1c5a..0x1c66).",
+      "confidence": "likely",
+      "evidence": "Direct 128-byte EEPROM mirror at RAM 0x1c55..0x1cd4."
+    },
+    {
+      "name": "best_score_lo",
+      "medium": "cart EEPROM",
+      "offset": 18,
+      "size": 2,
+      "encoding": "u16le",
+      "type": "unsigned",
+      "meaning": "Best score low 16 bits (RAM 0x1c67).",
+      "confidence": "confirmed",
+      "evidence": "Updated during Round 1 gameplay captures (0x0000 -> 0x02d5 -> 0x0003) and compared at RAM 0x1c67."
+    },
+    {
+      "name": "best_score_hi",
+      "medium": "cart EEPROM",
+      "offset": 20,
+      "size": 1,
+      "encoding": "u8",
+      "type": "unsigned",
+      "meaning": "Best score high byte (RAM 0x1c69).",
+      "confidence": "confirmed",
+      "evidence": "Compared alongside RAM 0x1c67 when updating high score."
+    },
+    {
+      "name": "best_round",
+      "medium": "cart EEPROM",
+      "offset": 21,
+      "size": 1,
+      "encoding": "u8",
+      "type": "unsigned",
+      "meaning": "Highest round reached (RAM 0x1c6a; 0xff = blank).",
+      "confidence": "confirmed",
+      "evidence": "Updated when current round RAM 0x0d0f exceeds RAM 0x1c6a; observed 1 -> 2 in captures."
+    },
+    {
+      "name": "stage_records",
+      "medium": "cart EEPROM",
+      "offset": 22,
+      "size": 100,
+      "encoding": "bytes",
+      "type": "bytes",
+      "meaning": "Per-stage clear and mode records (RAM 0x1c6b..0x1cce).",
+      "confidence": "likely",
+      "evidence": "Direct 128-byte EEPROM mirror at RAM 0x1c55..0x1cd4."
+    },
+    {
+      "name": "last_round",
+      "medium": "cart EEPROM",
+      "offset": 122,
+      "size": 1,
+      "encoding": "u8",
+      "type": "unsigned",
+      "meaning": "Last round played (RAM 0x1ccf).",
+      "confidence": "confirmed",
+      "evidence": "Assigned directly from current round RAM 0x0d0f; observed 1 -> 2 in captures."
+    },
+    {
+      "name": "difficulty",
+      "medium": "cart EEPROM",
+      "offset": 123,
+      "size": 1,
+      "encoding": "u8",
+      "type": "unsigned",
+      "meaning": "Difficulty/mode setting (0..=2); loader clamps values > 2 to 1.",
+      "confidence": "confirmed",
+      "evidence": "ROM 9000:138a cmp byte [di+0x7b], 2; jbe ok; mov byte [di+0x7b], 1.",
+      "constraint": {
+        "kind": "unsigned-range",
+        "minimum": 0,
+        "maximum": 2
+      }
+    },
+    {
+      "name": "unused",
+      "medium": "cart EEPROM",
+      "offset": 124,
+      "size": 4,
+      "encoding": "bytes",
+      "type": "bytes",
+      "meaning": "Trailing bytes of 128-byte EEPROM (RAM 0x1cd1..0x1cd4).",
+      "confidence": "likely",
+      "evidence": "Zero in all observed gameplay captures."
+    }
+  ],
+  "records": [],
+  "program": {
+    "t": "Module",
+    "body": [
+      {
+        "t": "FunctionDef",
+        "name": "decode_image",
+        "args": {
+          "t": "arguments",
+          "posonlyargs": [],
+          "args": [
+            {
+              "t": "arg",
+              "arg": "data",
+              "annotation": null,
+              "type_comment": null
+            },
+            {
+              "t": "arg",
+              "arg": "name",
+              "annotation": null,
+              "type_comment": null
+            }
+          ],
+          "vararg": null,
+          "kwonlyargs": [],
+          "kw_defaults": [],
+          "kwarg": null,
+          "defaults": []
+        },
+        "body": [
+          {
+            "t": "If",
+            "test": {
+              "t": "Compare",
+              "left": {
+                "t": "Call",
+                "func": {
+                  "t": "Name",
+                  "id": "len"
+                },
+                "args": [
+                  {
+                    "t": "Name",
+                    "id": "data"
+                  }
+                ],
+                "keywords": []
+              },
+              "ops": [
+                {
+                  "t": "NotEq"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Constant",
+                  "value": 128,
+                  "kind": null
+                }
+              ]
+            },
+            "body": [
+              {
+                "t": "Return",
+                "value": {
+                  "t": "Dict",
+                  "keys": [
+                    {
+                      "t": "Constant",
+                      "value": "valid",
+                      "kind": null
+                    },
+                    {
+                      "t": "Constant",
+                      "value": "error",
+                      "kind": null
+                    }
+                  ],
+                  "values": [
+                    {
+                      "t": "Constant",
+                      "value": false,
+                      "kind": null
+                    },
+                    {
+                      "t": "Constant",
+                      "value": "expected 128-byte cartridge EEPROM",
+                      "kind": null
+                    }
+                  ]
+                }
+              }
+            ],
+            "orelse": []
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "all_zero"
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "all"
+              },
+              "args": [
+                {
+                  "t": "GeneratorExp",
+                  "elt": {
+                    "t": "Compare",
+                    "left": {
+                      "t": "Name",
+                      "id": "b"
+                    },
+                    "ops": [
+                      {
+                        "t": "Eq"
+                      }
+                    ],
+                    "comparators": [
+                      {
+                        "t": "Constant",
+                        "value": 0,
+                        "kind": null
+                      }
+                    ]
+                  },
+                  "generators": [
+                    {
+                      "t": "comprehension",
+                      "target": {
+                        "t": "Name",
+                        "id": "b"
+                      },
+                      "iter": {
+                        "t": "Name",
+                        "id": "data"
+                      },
+                      "ifs": [],
+                      "is_async": 0
+                    }
+                  ]
+                }
+              ],
+              "keywords": []
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "all_ff"
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "all"
+              },
+              "args": [
+                {
+                  "t": "GeneratorExp",
+                  "elt": {
+                    "t": "Compare",
+                    "left": {
+                      "t": "Name",
+                      "id": "b"
+                    },
+                    "ops": [
+                      {
+                        "t": "Eq"
+                      }
+                    ],
+                    "comparators": [
+                      {
+                        "t": "Constant",
+                        "value": 255,
+                        "kind": null
+                      }
+                    ]
+                  },
+                  "generators": [
+                    {
+                      "t": "comprehension",
+                      "target": {
+                        "t": "Name",
+                        "id": "b"
+                      },
+                      "iter": {
+                        "t": "Name",
+                        "id": "data"
+                      },
+                      "ifs": [],
+                      "is_async": 0
+                    }
+                  ]
+                }
+              ],
+              "keywords": []
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "hs1"
+              }
+            ],
+            "value": {
+              "t": "BinOp",
+              "left": {
+                "t": "Subscript",
+                "value": {
+                  "t": "Name",
+                  "id": "data"
+                },
+                "slice": {
+                  "t": "Constant",
+                  "value": 0,
+                  "kind": null
+                }
+              },
+              "op": {
+                "t": "BitOr"
+              },
+              "right": {
+                "t": "BinOp",
+                "left": {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data"
+                  },
+                  "slice": {
+                    "t": "Constant",
+                    "value": 1,
+                    "kind": null
+                  }
+                },
+                "op": {
+                  "t": "LShift"
+                },
+                "right": {
+                  "t": "Constant",
+                  "value": 8,
+                  "kind": null
+                }
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "hs2"
+              }
+            ],
+            "value": {
+              "t": "BinOp",
+              "left": {
+                "t": "Subscript",
+                "value": {
+                  "t": "Name",
+                  "id": "data"
+                },
+                "slice": {
+                  "t": "Constant",
+                  "value": 2,
+                  "kind": null
+                }
+              },
+              "op": {
+                "t": "BitOr"
+              },
+              "right": {
+                "t": "BinOp",
+                "left": {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data"
+                  },
+                  "slice": {
+                    "t": "Constant",
+                    "value": 3,
+                    "kind": null
+                  }
+                },
+                "op": {
+                  "t": "LShift"
+                },
+                "right": {
+                  "t": "Constant",
+                  "value": 8,
+                  "kind": null
+                }
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "puzzle_stage"
+              }
+            ],
+            "value": {
+              "t": "Subscript",
+              "value": {
+                "t": "Name",
+                "id": "data"
+              },
+              "slice": {
+                "t": "Constant",
+                "value": 4,
+                "kind": null
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "best_score"
+              }
+            ],
+            "value": {
+              "t": "BinOp",
+              "left": {
+                "t": "BinOp",
+                "left": {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data"
+                  },
+                  "slice": {
+                    "t": "Constant",
+                    "value": 18,
+                    "kind": null
+                  }
+                },
+                "op": {
+                  "t": "BitOr"
+                },
+                "right": {
+                  "t": "BinOp",
+                  "left": {
+                    "t": "Subscript",
+                    "value": {
+                      "t": "Name",
+                      "id": "data"
+                    },
+                    "slice": {
+                      "t": "Constant",
+                      "value": 19,
+                      "kind": null
+                    }
+                  },
+                  "op": {
+                    "t": "LShift"
+                  },
+                  "right": {
+                    "t": "Constant",
+                    "value": 8,
+                    "kind": null
+                  }
+                }
+              },
+              "op": {
+                "t": "BitOr"
+              },
+              "right": {
+                "t": "BinOp",
+                "left": {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data"
+                  },
+                  "slice": {
+                    "t": "Constant",
+                    "value": 20,
+                    "kind": null
+                  }
+                },
+                "op": {
+                  "t": "LShift"
+                },
+                "right": {
+                  "t": "Constant",
+                  "value": 16,
+                  "kind": null
+                }
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "best_round"
+              }
+            ],
+            "value": {
+              "t": "Subscript",
+              "value": {
+                "t": "Name",
+                "id": "data"
+              },
+              "slice": {
+                "t": "Constant",
+                "value": 21,
+                "kind": null
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "last_round"
+              }
+            ],
+            "value": {
+              "t": "Subscript",
+              "value": {
+                "t": "Name",
+                "id": "data"
+              },
+              "slice": {
+                "t": "Constant",
+                "value": 122,
+                "kind": null
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "difficulty"
+              }
+            ],
+            "value": {
+              "t": "Subscript",
+              "value": {
+                "t": "Name",
+                "id": "data"
+              },
+              "slice": {
+                "t": "Constant",
+                "value": 123,
+                "kind": null
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "hs1_ok"
+              }
+            ],
+            "value": {
+              "t": "BoolOp",
+              "op": {
+                "t": "Or"
+              },
+              "values": [
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "hs1"
+                  },
+                  "ops": [
+                    {
+                      "t": "Lt"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 10000,
+                      "kind": null
+                    }
+                  ]
+                },
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "hs1"
+                  },
+                  "ops": [
+                    {
+                      "t": "Eq"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 65535,
+                      "kind": null
+                    }
+                  ]
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "hs2_ok"
+              }
+            ],
+            "value": {
+              "t": "BoolOp",
+              "op": {
+                "t": "Or"
+              },
+              "values": [
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "hs2"
+                  },
+                  "ops": [
+                    {
+                      "t": "Lt"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 10000,
+                      "kind": null
+                    }
+                  ]
+                },
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "hs2"
+                  },
+                  "ops": [
+                    {
+                      "t": "Eq"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 65535,
+                      "kind": null
+                    }
+                  ]
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "stage_ok"
+              }
+            ],
+            "value": {
+              "t": "BoolOp",
+              "op": {
+                "t": "Or"
+              },
+              "values": [
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "puzzle_stage"
+                  },
+                  "ops": [
+                    {
+                      "t": "LtE"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 99,
+                      "kind": null
+                    }
+                  ]
+                },
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "puzzle_stage"
+                  },
+                  "ops": [
+                    {
+                      "t": "Eq"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 255,
+                      "kind": null
+                    }
+                  ]
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "round_ok"
+              }
+            ],
+            "value": {
+              "t": "BoolOp",
+              "op": {
+                "t": "And"
+              },
+              "values": [
+                {
+                  "t": "BoolOp",
+                  "op": {
+                    "t": "Or"
+                  },
+                  "values": [
+                    {
+                      "t": "Compare",
+                      "left": {
+                        "t": "Name",
+                        "id": "best_round"
+                      },
+                      "ops": [
+                        {
+                          "t": "LtE"
+                        }
+                      ],
+                      "comparators": [
+                        {
+                          "t": "Constant",
+                          "value": 100,
+                          "kind": null
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Compare",
+                      "left": {
+                        "t": "Name",
+                        "id": "best_round"
+                      },
+                      "ops": [
+                        {
+                          "t": "Eq"
+                        }
+                      ],
+                      "comparators": [
+                        {
+                          "t": "Constant",
+                          "value": 255,
+                          "kind": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "BoolOp",
+                  "op": {
+                    "t": "Or"
+                  },
+                  "values": [
+                    {
+                      "t": "Compare",
+                      "left": {
+                        "t": "Name",
+                        "id": "last_round"
+                      },
+                      "ops": [
+                        {
+                          "t": "LtE"
+                        }
+                      ],
+                      "comparators": [
+                        {
+                          "t": "Constant",
+                          "value": 100,
+                          "kind": null
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Compare",
+                      "left": {
+                        "t": "Name",
+                        "id": "last_round"
+                      },
+                      "ops": [
+                        {
+                          "t": "Eq"
+                        }
+                      ],
+                      "comparators": [
+                        {
+                          "t": "Constant",
+                          "value": 255,
+                          "kind": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "unused_ok"
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "all"
+              },
+              "args": [
+                {
+                  "t": "GeneratorExp",
+                  "elt": {
+                    "t": "BoolOp",
+                    "op": {
+                      "t": "Or"
+                    },
+                    "values": [
+                      {
+                        "t": "Compare",
+                        "left": {
+                          "t": "Name",
+                          "id": "b"
+                        },
+                        "ops": [
+                          {
+                            "t": "Eq"
+                          }
+                        ],
+                        "comparators": [
+                          {
+                            "t": "Constant",
+                            "value": 0,
+                            "kind": null
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Compare",
+                        "left": {
+                          "t": "Name",
+                          "id": "b"
+                        },
+                        "ops": [
+                          {
+                            "t": "Eq"
+                          }
+                        ],
+                        "comparators": [
+                          {
+                            "t": "Constant",
+                            "value": 255,
+                            "kind": null
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "generators": [
+                    {
+                      "t": "comprehension",
+                      "target": {
+                        "t": "Name",
+                        "id": "b"
+                      },
+                      "iter": {
+                        "t": "Subscript",
+                        "value": {
+                          "t": "Name",
+                          "id": "data"
+                        },
+                        "slice": {
+                          "t": "Slice",
+                          "lower": {
+                            "t": "Constant",
+                            "value": 124,
+                            "kind": null
+                          },
+                          "upper": {
+                            "t": "Constant",
+                            "value": 128,
+                            "kind": null
+                          },
+                          "step": null
+                        }
+                      },
+                      "ifs": [],
+                      "is_async": 0
+                    }
+                  ]
+                }
+              ],
+              "keywords": []
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "is_internal_lru"
+              }
+            ],
+            "value": {
+              "t": "BoolOp",
+              "op": {
+                "t": "And"
+              },
+              "values": [
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Subscript",
+                    "value": {
+                      "t": "Name",
+                      "id": "data"
+                    },
+                    "slice": {
+                      "t": "Constant",
+                      "value": 0,
+                      "kind": null
+                    }
+                  },
+                  "ops": [
+                    {
+                      "t": "Eq"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 0,
+                      "kind": null
+                    }
+                  ]
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "all"
+                  },
+                  "args": [
+                    {
+                      "t": "GeneratorExp",
+                      "elt": {
+                        "t": "Compare",
+                        "left": {
+                          "t": "Name",
+                          "id": "b"
+                        },
+                        "ops": [
+                          {
+                            "t": "LtE"
+                          }
+                        ],
+                        "comparators": [
+                          {
+                            "t": "Constant",
+                            "value": 6,
+                            "kind": null
+                          }
+                        ]
+                      },
+                      "generators": [
+                        {
+                          "t": "comprehension",
+                          "target": {
+                            "t": "Name",
+                            "id": "b"
+                          },
+                          "iter": {
+                            "t": "Subscript",
+                            "value": {
+                              "t": "Name",
+                              "id": "data"
+                            },
+                            "slice": {
+                              "t": "Slice",
+                              "lower": {
+                                "t": "Constant",
+                                "value": 0,
+                                "kind": null
+                              },
+                              "upper": {
+                                "t": "Constant",
+                                "value": 7,
+                                "kind": null
+                              },
+                              "step": null
+                            }
+                          },
+                          "ifs": [],
+                          "is_async": 0
+                        }
+                      ]
+                    }
+                  ],
+                  "keywords": []
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "any"
+                  },
+                  "args": [
+                    {
+                      "t": "GeneratorExp",
+                      "elt": {
+                        "t": "Compare",
+                        "left": {
+                          "t": "Name",
+                          "id": "b"
+                        },
+                        "ops": [
+                          {
+                            "t": "NotEq"
+                          }
+                        ],
+                        "comparators": [
+                          {
+                            "t": "Constant",
+                            "value": 0,
+                            "kind": null
+                          }
+                        ]
+                      },
+                      "generators": [
+                        {
+                          "t": "comprehension",
+                          "target": {
+                            "t": "Name",
+                            "id": "b"
+                          },
+                          "iter": {
+                            "t": "Subscript",
+                            "value": {
+                              "t": "Name",
+                              "id": "data"
+                            },
+                            "slice": {
+                              "t": "Slice",
+                              "lower": {
+                                "t": "Constant",
+                                "value": 1,
+                                "kind": null
+                              },
+                              "upper": {
+                                "t": "Constant",
+                                "value": 7,
+                                "kind": null
+                              },
+                              "step": null
+                            }
+                          },
+                          "ifs": [],
+                          "is_async": 0
+                        }
+                      ]
+                    }
+                  ],
+                  "keywords": []
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "has_activity"
+              }
+            ],
+            "value": {
+              "t": "BoolOp",
+              "op": {
+                "t": "Or"
+              },
+              "values": [
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "best_round"
+                  },
+                  "ops": [
+                    {
+                      "t": "NotEq"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 0,
+                      "kind": null
+                    }
+                  ]
+                },
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "last_round"
+                  },
+                  "ops": [
+                    {
+                      "t": "NotEq"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 0,
+                      "kind": null
+                    }
+                  ]
+                },
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "difficulty"
+                  },
+                  "ops": [
+                    {
+                      "t": "NotEq"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 0,
+                      "kind": null
+                    }
+                  ]
+                },
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "puzzle_stage"
+                  },
+                  "ops": [
+                    {
+                      "t": "NotEq"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 0,
+                      "kind": null
+                    }
+                  ]
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "valid"
+              }
+            ],
+            "value": {
+              "t": "BoolOp",
+              "op": {
+                "t": "And"
+              },
+              "values": [
+                {
+                  "t": "UnaryOp",
+                  "op": {
+                    "t": "Not"
+                  },
+                  "operand": {
+                    "t": "Name",
+                    "id": "all_zero"
+                  }
+                },
+                {
+                  "t": "UnaryOp",
+                  "op": {
+                    "t": "Not"
+                  },
+                  "operand": {
+                    "t": "Name",
+                    "id": "all_ff"
+                  }
+                },
+                {
+                  "t": "UnaryOp",
+                  "op": {
+                    "t": "Not"
+                  },
+                  "operand": {
+                    "t": "Name",
+                    "id": "is_internal_lru"
+                  }
+                },
+                {
+                  "t": "Name",
+                  "id": "hs1_ok"
+                },
+                {
+                  "t": "Name",
+                  "id": "hs2_ok"
+                },
+                {
+                  "t": "Name",
+                  "id": "stage_ok"
+                },
+                {
+                  "t": "Name",
+                  "id": "round_ok"
+                },
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "difficulty"
+                  },
+                  "ops": [
+                    {
+                      "t": "LtE"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 2,
+                      "kind": null
+                    }
+                  ]
+                },
+                {
+                  "t": "Name",
+                  "id": "unused_ok"
+                },
+                {
+                  "t": "Name",
+                  "id": "has_activity"
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Return",
+            "value": {
+              "t": "Dict",
+              "keys": [
+                {
+                  "t": "Constant",
+                  "value": "valid",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "puzzle_high_score_1",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "puzzle_high_score_2",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "puzzle_stage",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "best_score",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "best_round",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "last_round",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "difficulty",
+                  "kind": null
+                }
+              ],
+              "values": [
+                {
+                  "t": "Name",
+                  "id": "valid"
+                },
+                {
+                  "t": "Name",
+                  "id": "hs1"
+                },
+                {
+                  "t": "Name",
+                  "id": "hs2"
+                },
+                {
+                  "t": "Name",
+                  "id": "puzzle_stage"
+                },
+                {
+                  "t": "Name",
+                  "id": "best_score"
+                },
+                {
+                  "t": "Name",
+                  "id": "best_round"
+                },
+                {
+                  "t": "Name",
+                  "id": "last_round"
+                },
+                {
+                  "t": "Name",
+                  "id": "difficulty"
+                }
+              ]
+            }
+          }
+        ],
+        "decorator_list": [],
+        "returns": null,
+        "type_comment": null,
+        "type_params": []
+      },
+      {
+        "t": "FunctionDef",
+        "name": "repair_image",
+        "args": {
+          "t": "arguments",
+          "posonlyargs": [],
+          "args": [
+            {
+              "t": "arg",
+              "arg": "data",
+              "annotation": null,
+              "type_comment": null
+            }
+          ],
+          "vararg": null,
+          "kwonlyargs": [],
+          "kw_defaults": [],
+          "kwarg": null,
+          "defaults": []
+        },
+        "body": [
+          {
+            "t": "If",
+            "test": {
+              "t": "Compare",
+              "left": {
+                "t": "Call",
+                "func": {
+                  "t": "Name",
+                  "id": "len",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "args": [
+                  {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  }
+                ],
+                "keywords": []
+              },
+              "ops": [
+                {
+                  "t": "NotEq"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Constant",
+                  "value": 128,
+                  "kind": null
+                }
+              ]
+            },
+            "body": [
+              {
+                "t": "Raise",
+                "exc": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "ValueError",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [
+                    {
+                      "t": "Constant",
+                      "value": "expected 128-byte cartridge EEPROM",
+                      "kind": null
+                    }
+                  ],
+                  "keywords": []
+                },
+                "cause": null
+              }
+            ],
+            "orelse": []
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "out",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "bytearray",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "Name",
+                  "id": "data",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ],
+              "keywords": []
+            },
+            "type_comment": null
+          },
+          {
+            "t": "If",
+            "test": {
+              "t": "Compare",
+              "left": {
+                "t": "Subscript",
+                "value": {
+                  "t": "Name",
+                  "id": "out",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "slice": {
+                  "t": "Constant",
+                  "value": 123,
+                  "kind": null
+                },
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "ops": [
+                {
+                  "t": "Gt"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Constant",
+                  "value": 2,
+                  "kind": null
+                }
+              ]
+            },
+            "body": [
+              {
+                "t": "Assign",
+                "targets": [
+                  {
+                    "t": "Subscript",
+                    "value": {
+                      "t": "Name",
+                      "id": "out",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    },
+                    "slice": {
+                      "t": "Constant",
+                      "value": 123,
+                      "kind": null
+                    },
+                    "ctx": {
+                      "t": "Store"
+                    }
+                  }
+                ],
+                "value": {
+                  "t": "Constant",
+                  "value": 1,
+                  "kind": null
+                },
+                "type_comment": null
+              }
+            ],
+            "orelse": []
+          },
+          {
+            "t": "Return",
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "bytes",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "Name",
+                  "id": "out",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ],
+              "keywords": []
+            }
+          }
+        ],
+        "decorator_list": [],
+        "returns": null,
+        "type_comment": null,
+        "type_params": []
+      }
+    ],
+    "type_ignores": []
+  },
+  "schema_rules": {
+    "outer_guards": [],
+    "checksums": [],
+    "cjk_encoding": null,
+    "repair_supported": true,
+    "tags": [],
+    "validator_hook": "ws_non_blank"
+  }
+}

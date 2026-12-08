@@ -1,1 +1,5494 @@
-{"schema":"swankit-save-def/2","id":"Mr_Driller_Japan","implementation":"generated","media":[{"kind":"cartridge-sram","sizes":[32768]}],"blocks":[],"validity":{"policy":"program","exclude":["work_area","current","working_copy"]},"checksums":{},"primitives":{},"entry":{"mode":"program"},"fields":[{"name":"ranking_copy_0","medium":"cart SRAM","offset":0,"size":1120,"encoding":"7 x 10 x 16B","type":"bytes","meaning":"Primary copy of 7 course ranking tables (10 records x 16 bytes each; per-record sum8 at +0x0F)","confidence":"confirmed","evidence":"70/70 records pass sum8(0..14)==byte[15] in natural saves"},{"name":"ranking_copy_1","medium":"cart SRAM","offset":1154,"size":1120,"encoding":"7 x 10 x 16B","type":"bytes","meaning":"Redundant copy 1 of ranking tables","confidence":"confirmed","evidence":"1120/1120 byte-identical to copy 0"},{"name":"ranking_copy_2","medium":"cart SRAM","offset":2308,"size":1120,"encoding":"7 x 10 x 16B","type":"bytes","meaning":"Redundant copy 2 of ranking tables","confidence":"confirmed","evidence":"1120/1120 byte-identical to copy 0"},{"name":"footer_magic","medium":"cart SRAM","offset":3444,"size":16,"encoding":"ASCII+pad","type":"bytes","meaning":"Footer signature 'MR. DRILLER' + 4x 0xFF + 0x7D","confidence":"confirmed","evidence":"observed at 0x0D74 in natural saves"},{"name":"copy_0_rank0_score","medium":"cart SRAM","offset":11,"size":4,"encoding":"u32le","type":"unsigned","meaning":"500m rank #1 LE BCD score in copy 0 (default 0x00000300 = 300)","confidence":"confirmed","evidence":"16B ranking record bytes 11..14"},{"name":"copy_1_rank0_score","medium":"cart SRAM","offset":1165,"size":4,"encoding":"u32le","type":"unsigned","meaning":"500m rank #1 LE BCD score in copy 1","confidence":"confirmed","evidence":"mirror of copy_0_rank0_score at +0x482"},{"name":"copy_2_rank0_score","medium":"cart SRAM","offset":2319,"size":4,"encoding":"u32le","type":"unsigned","meaning":"500m rank #1 LE BCD score in copy 2","confidence":"confirmed","evidence":"mirror of copy_0_rank0_score at +0x904"},{"name":"copy_0_rank0_checksum","medium":"cart SRAM","offset":15,"size":1,"encoding":"u8 sum8","type":"unsigned","meaning":"sum8 checksum for copy 0 record 0","confidence":"confirmed","evidence":"sum8(0..14) == byte[15]"},{"name":"copy_1_rank0_checksum","medium":"cart SRAM","offset":1169,"size":1,"encoding":"u8 sum8","type":"unsigned","meaning":"sum8 checksum for copy 1 record 0","confidence":"confirmed","evidence":"sum8(0..14) == byte[15]"},{"name":"copy_2_rank0_checksum","medium":"cart SRAM","offset":2323,"size":1,"encoding":"u8 sum8","type":"unsigned","meaning":"sum8 checksum for copy 2 record 0","confidence":"confirmed","evidence":"sum8(0..14) == byte[15]"}],"records":[],"program":{"t":"Module","body":[{"t":"Assign","targets":[{"t":"Name","id":"COPIES"}],"value":{"t":"List","elts":[{"t":"Constant","value":0,"kind":null},{"t":"Constant","value":1154,"kind":null},{"t":"Constant","value":2308,"kind":null}]}},{"t":"Assign","targets":[{"t":"Name","id":"FOOTER_OFF"}],"value":{"t":"Constant","value":3444,"kind":null}},{"t":"Assign","targets":[{"t":"Name","id":"FOOTER_MAGIC"}],"value":{"t":"Bytes","v":[77,82,46,32,68,82,73,76,76,69,82]}},{"t":"Assign","targets":[{"t":"Name","id":"COURSES"}],"value":{"t":"List","elts":[{"t":"Constant","value":"500m","kind":null},{"t":"Constant","value":"1000m","kind":null},{"t":"Constant","value":"Normal","kind":null},{"t":"Constant","value":"Hard","kind":null},{"t":"Constant","value":"Easy","kind":null},{"t":"Constant","value":"Arcade","kind":null},{"t":"Constant","value":"TimeAttack","kind":null}]}},{"t":"FunctionDef","name":"bcd_le32","args":{"t":"arguments","posonlyargs":[],"args":[{"t":"arg","arg":"b"}],"vararg":null,"kwonlyargs":[],"kw_defaults":[],"kwarg":null,"defaults":[]},"body":[{"t":"Assign","targets":[{"t":"Name","id":"val"}],"value":{"t":"Constant","value":0,"kind":null}},{"t":"Assign","targets":[{"t":"Name","id":"mul"}],"value":{"t":"Constant","value":1,"kind":null}},{"t":"For","target":{"t":"Name","id":"byte"},"iter":{"t":"Name","id":"b"},"body":[{"t":"Assign","targets":[{"t":"Name","id":"lo"}],"value":{"t":"BinOp","left":{"t":"Name","id":"byte"},"op":{"t":"BitAnd"},"right":{"t":"Constant","value":15,"kind":null}}},{"t":"Assign","targets":[{"t":"Name","id":"hi"}],"value":{"t":"BinOp","left":{"t":"BinOp","left":{"t":"Name","id":"byte"},"op":{"t":"RShift"},"right":{"t":"Constant","value":4,"kind":null}},"op":{"t":"BitAnd"},"right":{"t":"Constant","value":15,"kind":null}}},{"t":"If","test":{"t":"BoolOp","op":{"t":"Or"},"values":[{"t":"Compare","left":{"t":"Name","id":"lo"},"ops":[{"t":"Gt"}],"comparators":[{"t":"Constant","value":9,"kind":null}]},{"t":"Compare","left":{"t":"Name","id":"hi"},"ops":[{"t":"Gt"}],"comparators":[{"t":"Constant","value":9,"kind":null}]}]},"body":[{"t":"Return","value":{"t":"Constant","value":null,"kind":null}}],"orelse":[]},{"t":"AugAssign","target":{"t":"Name","id":"val"},"op":{"t":"Add"},"value":{"t":"BinOp","left":{"t":"BinOp","left":{"t":"Name","id":"lo"},"op":{"t":"Add"},"right":{"t":"BinOp","left":{"t":"Name","id":"hi"},"op":{"t":"Mult"},"right":{"t":"Constant","value":10,"kind":null}}},"op":{"t":"Mult"},"right":{"t":"Name","id":"mul"}}},{"t":"AugAssign","target":{"t":"Name","id":"mul"},"op":{"t":"Mult"},"value":{"t":"Constant","value":100,"kind":null}}],"orelse":[]},{"t":"Return","value":{"t":"Name","id":"val"}}],"type_params":[]},{"t":"FunctionDef","name":"decode_copy","args":{"t":"arguments","posonlyargs":[],"args":[{"t":"arg","arg":"d"},{"t":"arg","arg":"base"},{"t":"arg","arg":"idx"}],"vararg":null,"kwonlyargs":[],"kw_defaults":[],"kwarg":null,"defaults":[]},"body":[{"t":"Assign","targets":[{"t":"Name","id":"ok_recs"}],"value":{"t":"Constant","value":0,"kind":null}},{"t":"Assign","targets":[{"t":"Name","id":"courses"}],"value":{"t":"Dict","keys":[],"values":[]}},{"t":"For","target":{"t":"Tuple","elts":[{"t":"Name","id":"c_idx"},{"t":"Name","id":"cname"}]},"iter":{"t":"Call","func":{"t":"Name","id":"enumerate"},"args":[{"t":"Name","id":"COURSES"}],"keywords":[]},"body":[{"t":"Assign","targets":[{"t":"Name","id":"recs"}],"value":{"t":"List","elts":[]}},{"t":"For","target":{"t":"Name","id":"r"},"iter":{"t":"Call","func":{"t":"Name","id":"range"},"args":[{"t":"Constant","value":10,"kind":null}],"keywords":[]},"body":[{"t":"Assign","targets":[{"t":"Name","id":"off"}],"value":{"t":"BinOp","left":{"t":"BinOp","left":{"t":"Name","id":"base"},"op":{"t":"Add"},"right":{"t":"BinOp","left":{"t":"Name","id":"c_idx"},"op":{"t":"Mult"},"right":{"t":"Constant","value":160,"kind":null}}},"op":{"t":"Add"},"right":{"t":"BinOp","left":{"t":"Name","id":"r"},"op":{"t":"Mult"},"right":{"t":"Constant","value":16,"kind":null}}}},{"t":"Assign","targets":[{"t":"Name","id":"rec"}],"value":{"t":"Subscript","value":{"t":"Name","id":"d"},"slice":{"t":"Slice","lower":{"t":"Name","id":"off"},"upper":{"t":"BinOp","left":{"t":"Name","id":"off"},"op":{"t":"Add"},"right":{"t":"Constant","value":16,"kind":null}},"step":null}}},{"t":"Assign","targets":[{"t":"Name","id":"calc"}],"value":{"t":"BinOp","left":{"t":"Call","func":{"t":"Name","id":"sum"},"args":[{"t":"Subscript","value":{"t":"Name","id":"rec"},"slice":{"t":"Slice","lower":{"t":"Constant","value":0,"kind":null},"upper":{"t":"Constant","value":15,"kind":null},"step":null}}],"keywords":[]},"op":{"t":"BitAnd"},"right":{"t":"Constant","value":255,"kind":null}}},{"t":"Assign","targets":[{"t":"Name","id":"ok"}],"value":{"t":"Compare","left":{"t":"Name","id":"calc"},"ops":[{"t":"Eq"}],"comparators":[{"t":"Subscript","value":{"t":"Name","id":"rec"},"slice":{"t":"Constant","value":15,"kind":null}}]}},{"t":"If","test":{"t":"Name","id":"ok"},"body":[{"t":"AugAssign","target":{"t":"Name","id":"ok_recs"},"op":{"t":"Add"},"value":{"t":"Constant","value":1,"kind":null}}],"orelse":[]},{"t":"Expr","value":{"t":"Call","func":{"t":"Attribute","value":{"t":"Name","id":"recs"},"attr":"append"},"args":[{"t":"Dict","keys":[{"t":"Constant","value":"tag","kind":null},{"t":"Constant","value":"name_raw","kind":null},{"t":"Constant","value":"depth_m","kind":null},{"t":"Constant","value":"score","kind":null},{"t":"Constant","value":"checksum_ok","kind":null}],"values":[{"t":"IfExp","test":{"t":"Compare","left":{"t":"Constant","value":32,"kind":null},"ops":[{"t":"LtE"},{"t":"Lt"}],"comparators":[{"t":"Subscript","value":{"t":"Name","id":"rec"},"slice":{"t":"Constant","value":0,"kind":null}},{"t":"Constant","value":127,"kind":null}]},"body":{"t":"Call","func":{"t":"Name","id":"chr"},"args":[{"t":"Subscript","value":{"t":"Name","id":"rec"},"slice":{"t":"Constant","value":0,"kind":null}}],"keywords":[]},"orelse":{"t":"JoinedStr","values":[{"t":"FormattedValue","value":{"t":"Subscript","value":{"t":"Name","id":"rec"},"slice":{"t":"Constant","value":0,"kind":null}},"conversion":-1,"format_spec":{"t":"JoinedStr","values":[{"t":"Constant","value":"#04x","kind":null}]}}]}},{"t":"Call","func":{"t":"Attribute","value":{"t":"Subscript","value":{"t":"Name","id":"rec"},"slice":{"t":"Slice","lower":{"t":"Constant","value":1,"kind":null},"upper":{"t":"Constant","value":7,"kind":null},"step":null}},"attr":"hex"},"args":[],"keywords":[]},{"t":"Call","func":{"t":"Name","id":"bcd_le32"},"args":[{"t":"Subscript","value":{"t":"Name","id":"rec"},"slice":{"t":"Slice","lower":{"t":"Constant","value":7,"kind":null},"upper":{"t":"Constant","value":11,"kind":null},"step":null}}],"keywords":[]},{"t":"Call","func":{"t":"Name","id":"bcd_le32"},"args":[{"t":"Subscript","value":{"t":"Name","id":"rec"},"slice":{"t":"Slice","lower":{"t":"Constant","value":11,"kind":null},"upper":{"t":"Constant","value":15,"kind":null},"step":null}}],"keywords":[]},{"t":"Name","id":"ok"}]}],"keywords":[]}}],"orelse":[]},{"t":"Assign","targets":[{"t":"Subscript","value":{"t":"Name","id":"courses"},"slice":{"t":"Name","id":"cname"}}],"value":{"t":"Name","id":"recs"}}],"orelse":[]},{"t":"Return","value":{"t":"Dict","keys":[{"t":"Constant","value":"copy","kind":null},{"t":"Constant","value":"offset","kind":null},{"t":"Constant","value":"records_ok","kind":null},{"t":"Constant","value":"records_total","kind":null},{"t":"Constant","value":"checksum_ok","kind":null},{"t":"Constant","value":"courses","kind":null}],"values":[{"t":"Name","id":"idx"},{"t":"JoinedStr","values":[{"t":"FormattedValue","value":{"t":"Name","id":"base"},"conversion":-1,"format_spec":{"t":"JoinedStr","values":[{"t":"Constant","value":"#06x","kind":null}]}}]},{"t":"Name","id":"ok_recs"},{"t":"Constant","value":70,"kind":null},{"t":"Compare","left":{"t":"Name","id":"ok_recs"},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":70,"kind":null}]},{"t":"Name","id":"courses"}]}}],"type_params":[]},{"t":"FunctionDef","name":"decode","args":{"t":"arguments","posonlyargs":[],"args":[{"t":"arg","arg":"path"}],"vararg":null,"kwonlyargs":[],"kw_defaults":[],"kwarg":null,"defaults":[]},"body":[{"t":"Assign","targets":[{"t":"Name","id":"d"}],"value":{"t":"Call","func":{"t":"Attribute","value":{"t":"Call","func":{"t":"Name","id":"open"},"args":[{"t":"Name","id":"path"},{"t":"Constant","value":"rb","kind":null}],"keywords":[]},"attr":"read"},"args":[],"keywords":[]}},{"t":"If","test":{"t":"Compare","left":{"t":"Call","func":{"t":"Name","id":"len"},"args":[{"t":"Name","id":"d"}],"keywords":[]},"ops":[{"t":"Lt"}],"comparators":[{"t":"Constant","value":3460,"kind":null}]},"body":[{"t":"Raise","exc":{"t":"Call","func":{"t":"Name","id":"SystemExit"},"args":[{"t":"JoinedStr","values":[{"t":"FormattedValue","value":{"t":"Name","id":"path"},"conversion":-1,"format_spec":null},{"t":"Constant","value":": too short (","kind":null},{"t":"FormattedValue","value":{"t":"Call","func":{"t":"Name","id":"len"},"args":[{"t":"Name","id":"d"}],"keywords":[]},"conversion":-1,"format_spec":null},{"t":"Constant","value":" bytes)","kind":null}]}],"keywords":[]},"cause":null}],"orelse":[]},{"t":"Assign","targets":[{"t":"Name","id":"footer_ok"}],"value":{"t":"Compare","left":{"t":"Subscript","value":{"t":"Name","id":"d"},"slice":{"t":"Slice","lower":{"t":"Name","id":"FOOTER_OFF"},"upper":{"t":"BinOp","left":{"t":"Name","id":"FOOTER_OFF"},"op":{"t":"Add"},"right":{"t":"Constant","value":11,"kind":null}},"step":null}},"ops":[{"t":"Eq"}],"comparators":[{"t":"Name","id":"FOOTER_MAGIC"}]}},{"t":"Assign","targets":[{"t":"Name","id":"copies"}],"value":{"t":"ListComp","elt":{"t":"Call","func":{"t":"Name","id":"decode_copy"},"args":[{"t":"Name","id":"d"},{"t":"Name","id":"off"},{"t":"Name","id":"i"}],"keywords":[]},"generators":[{"t":"comprehension","target":{"t":"Tuple","elts":[{"t":"Name","id":"i"},{"t":"Name","id":"off"}]},"iter":{"t":"Call","func":{"t":"Name","id":"enumerate"},"args":[{"t":"Name","id":"COPIES"}],"keywords":[]},"ifs":[],"is_async":0}]}},{"t":"Assign","targets":[{"t":"Name","id":"any_ok"}],"value":{"t":"Call","func":{"t":"Name","id":"any"},"args":[{"t":"GeneratorExp","elt":{"t":"Subscript","value":{"t":"Name","id":"c"},"slice":{"t":"Constant","value":"checksum_ok","kind":null}},"generators":[{"t":"comprehension","target":{"t":"Name","id":"c"},"iter":{"t":"Name","id":"copies"},"ifs":[],"is_async":0}]}],"keywords":[]}},{"t":"Return","value":{"t":"Dict","keys":[{"t":"Constant","value":"file","kind":null},{"t":"Constant","value":"medium","kind":null},{"t":"Constant","value":"size","kind":null},{"t":"Constant","value":"footer_magic","kind":null},{"t":"Constant","value":"footer_ok","kind":null},{"t":"Constant","value":"copies","kind":null},{"t":"Constant","value":"checksum_ok","kind":null},{"t":"Constant","value":"valid","kind":null}],"values":[{"t":"Name","id":"path"},{"t":"Constant","value":"cartridge SRAM","kind":null},{"t":"Call","func":{"t":"Name","id":"len"},"args":[{"t":"Name","id":"d"}],"keywords":[]},{"t":"Call","func":{"t":"Attribute","value":{"t":"Subscript","value":{"t":"Name","id":"d"},"slice":{"t":"Slice","lower":{"t":"Name","id":"FOOTER_OFF"},"upper":{"t":"BinOp","left":{"t":"Name","id":"FOOTER_OFF"},"op":{"t":"Add"},"right":{"t":"Constant","value":11,"kind":null}},"step":null}},"attr":"decode"},"args":[{"t":"Constant","value":"ascii","kind":null},{"t":"Constant","value":"replace","kind":null}],"keywords":[]},{"t":"Name","id":"footer_ok"},{"t":"Name","id":"copies"},{"t":"Call","func":{"t":"Name","id":"bool"},"args":[{"t":"BoolOp","op":{"t":"And"},"values":[{"t":"Name","id":"footer_ok"},{"t":"Name","id":"any_ok"}]}],"keywords":[]},{"t":"Call","func":{"t":"Name","id":"bool"},"args":[{"t":"BoolOp","op":{"t":"And"},"values":[{"t":"Name","id":"footer_ok"},{"t":"Name","id":"any_ok"}]}],"keywords":[]}]}}],"type_params":[]},{"t":"FunctionDef","name":"main","args":{"t":"arguments","posonlyargs":[],"args":[{"t":"arg","arg":"argv"}],"vararg":null,"kwonlyargs":[],"kw_defaults":[],"kwarg":null,"defaults":[]},"body":[{"t":"If","test":{"t":"BoolOp","op":{"t":"And"},"values":[{"t":"Compare","left":{"t":"Call","func":{"t":"Name","id":"len"},"args":[{"t":"Name","id":"argv"}],"keywords":[]},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":4,"kind":null}]},{"t":"Compare","left":{"t":"Subscript","value":{"t":"Name","id":"argv"},"slice":{"t":"Constant","value":1,"kind":null}},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":"--fix","kind":null}]}]},"body":[{"t":"Assign","targets":[{"t":"Name","id":"d"}],"value":{"t":"Call","func":{"t":"Name","id":"bytearray"},"args":[{"t":"Call","func":{"t":"Attribute","value":{"t":"Call","func":{"t":"Name","id":"open"},"args":[{"t":"Subscript","value":{"t":"Name","id":"argv"},"slice":{"t":"Constant","value":2,"kind":null}},{"t":"Constant","value":"rb","kind":null}],"keywords":[]},"attr":"read"},"args":[],"keywords":[]}],"keywords":[]}},{"t":"For","target":{"t":"Name","id":"base"},"iter":{"t":"Name","id":"COPIES"},"body":[{"t":"For","target":{"t":"Name","id":"i"},"iter":{"t":"Call","func":{"t":"Name","id":"range"},"args":[{"t":"Constant","value":70,"kind":null}],"keywords":[]},"body":[{"t":"Assign","targets":[{"t":"Name","id":"off"}],"value":{"t":"BinOp","left":{"t":"Name","id":"base"},"op":{"t":"Add"},"right":{"t":"BinOp","left":{"t":"Name","id":"i"},"op":{"t":"Mult"},"right":{"t":"Constant","value":16,"kind":null}}}},{"t":"If","test":{"t":"Compare","left":{"t":"BinOp","left":{"t":"Name","id":"off"},"op":{"t":"Add"},"right":{"t":"Constant","value":16,"kind":null}},"ops":[{"t":"LtE"}],"comparators":[{"t":"Call","func":{"t":"Name","id":"len"},"args":[{"t":"Name","id":"d"}],"keywords":[]}]},"body":[{"t":"Assign","targets":[{"t":"Subscript","value":{"t":"Name","id":"d"},"slice":{"t":"BinOp","left":{"t":"Name","id":"off"},"op":{"t":"Add"},"right":{"t":"Constant","value":15,"kind":null}}}],"value":{"t":"BinOp","left":{"t":"Call","func":{"t":"Name","id":"sum"},"args":[{"t":"Subscript","value":{"t":"Name","id":"d"},"slice":{"t":"Slice","lower":{"t":"Name","id":"off"},"upper":{"t":"BinOp","left":{"t":"Name","id":"off"},"op":{"t":"Add"},"right":{"t":"Constant","value":15,"kind":null}},"step":null}}],"keywords":[]},"op":{"t":"BitAnd"},"right":{"t":"Constant","value":255,"kind":null}}}],"orelse":[]}],"orelse":[]}],"orelse":[]},{"t":"Expr","value":{"t":"Call","func":{"t":"Attribute","value":{"t":"Call","func":{"t":"Name","id":"open"},"args":[{"t":"Subscript","value":{"t":"Name","id":"argv"},"slice":{"t":"Constant","value":3,"kind":null}},{"t":"Constant","value":"wb","kind":null}],"keywords":[]},"attr":"write"},"args":[{"t":"Call","func":{"t":"Name","id":"bytes"},"args":[{"t":"Name","id":"d"}],"keywords":[]}],"keywords":[]}},{"t":"Expr","value":{"t":"Call","func":{"t":"Name","id":"print"},"args":[{"t":"JoinedStr","values":[{"t":"FormattedValue","value":{"t":"Subscript","value":{"t":"Name","id":"argv"},"slice":{"t":"Constant","value":2,"kind":null}},"conversion":-1,"format_spec":null},{"t":"Constant","value":" -> ","kind":null},{"t":"FormattedValue","value":{"t":"Subscript","value":{"t":"Name","id":"argv"},"slice":{"t":"Constant","value":3,"kind":null}},"conversion":-1,"format_spec":null},{"t":"Constant","value":": recomputed sum8 checksums on all 3x70 ranking records","kind":null}]}],"keywords":[]}},{"t":"Return","value":null}],"orelse":[]},{"t":"Assign","targets":[{"t":"Name","id":"res"}],"value":{"t":"ListComp","elt":{"t":"Call","func":{"t":"Name","id":"decode"},"args":[{"t":"Name","id":"p"}],"keywords":[]},"generators":[{"t":"comprehension","target":{"t":"Name","id":"p"},"iter":{"t":"Subscript","value":{"t":"Name","id":"argv"},"slice":{"t":"Slice","lower":{"t":"Constant","value":1,"kind":null},"upper":null,"step":null}},"ifs":[],"is_async":0}]}},{"t":"Expr","value":{"t":"Call","func":{"t":"Name","id":"print"},"args":[{"t":"Call","func":{"t":"Attribute","value":{"t":"Name","id":"json"},"attr":"dumps"},"args":[{"t":"IfExp","test":{"t":"Compare","left":{"t":"Call","func":{"t":"Name","id":"len"},"args":[{"t":"Name","id":"res"}],"keywords":[]},"ops":[{"t":"Eq"}],"comparators":[{"t":"Constant","value":1,"kind":null}]},"body":{"t":"Subscript","value":{"t":"Name","id":"res"},"slice":{"t":"Constant","value":0,"kind":null}},"orelse":{"t":"Name","id":"res"}}],"keywords":[{"t":"keyword","arg":"indent","value":{"t":"Constant","value":2,"kind":null}},{"t":"keyword","arg":"ensure_ascii","value":{"t":"Constant","value":false,"kind":null}}]}],"keywords":[]}}],"type_params":[]}],"type_ignores":[]},"copy_groups":[{"name":"ranking_copies","fields":["ranking_copy_0","ranking_copy_1","ranking_copy_2"]},{"name":"rank0_score","fields":["copy_0_rank0_score","copy_1_rank0_score","copy_2_rank0_score"]}]}
+{
+  "schema": "swankit-save-def/2",
+  "id": "Mr_Driller_Japan",
+  "implementation": "generated",
+  "media": [
+    {
+      "kind": "cartridge-sram",
+      "sizes": [
+        32768
+      ]
+    }
+  ],
+  "blocks": [],
+  "validity": {
+    "policy": "program",
+    "exclude": [
+      "work_area",
+      "current",
+      "working_copy"
+    ]
+  },
+  "checksums": {},
+  "primitives": {},
+  "entry": {
+    "mode": "program"
+  },
+  "fields": [
+    {
+      "name": "ranking_copy_0",
+      "medium": "cart SRAM",
+      "offset": 0,
+      "size": 1120,
+      "encoding": "7 x 10 x 16B",
+      "type": "bytes",
+      "meaning": "Primary copy of 7 course ranking tables (10 records x 16 bytes each; per-record sum8 at +0x0F)",
+      "confidence": "confirmed",
+      "evidence": "70/70 records pass sum8(0..14)==byte[15] in natural saves"
+    },
+    {
+      "name": "ranking_copy_1",
+      "medium": "cart SRAM",
+      "offset": 1154,
+      "size": 1120,
+      "encoding": "7 x 10 x 16B",
+      "type": "bytes",
+      "meaning": "Redundant copy 1 of ranking tables",
+      "confidence": "confirmed",
+      "evidence": "1120/1120 byte-identical to copy 0"
+    },
+    {
+      "name": "ranking_copy_2",
+      "medium": "cart SRAM",
+      "offset": 2308,
+      "size": 1120,
+      "encoding": "7 x 10 x 16B",
+      "type": "bytes",
+      "meaning": "Redundant copy 2 of ranking tables",
+      "confidence": "confirmed",
+      "evidence": "1120/1120 byte-identical to copy 0"
+    },
+    {
+      "name": "footer_magic",
+      "medium": "cart SRAM",
+      "offset": 3444,
+      "size": 16,
+      "encoding": "ASCII+pad",
+      "type": "bytes",
+      "meaning": "Footer signature 'MR. DRILLER' + 4x 0xFF + 0x7D",
+      "confidence": "confirmed",
+      "evidence": "observed at 0x0D74 in natural saves"
+    },
+    {
+      "name": "copy_0_rank0_score",
+      "medium": "cart SRAM",
+      "offset": 11,
+      "size": 4,
+      "encoding": "u32le",
+      "type": "unsigned",
+      "meaning": "500m rank #1 LE BCD score in copy 0 (default 0x00000300 = 300)",
+      "confidence": "confirmed",
+      "evidence": "16B ranking record bytes 11..14"
+    },
+    {
+      "name": "copy_1_rank0_score",
+      "medium": "cart SRAM",
+      "offset": 1165,
+      "size": 4,
+      "encoding": "u32le",
+      "type": "unsigned",
+      "meaning": "500m rank #1 LE BCD score in copy 1",
+      "confidence": "confirmed",
+      "evidence": "mirror of copy_0_rank0_score at +0x482"
+    },
+    {
+      "name": "copy_2_rank0_score",
+      "medium": "cart SRAM",
+      "offset": 2319,
+      "size": 4,
+      "encoding": "u32le",
+      "type": "unsigned",
+      "meaning": "500m rank #1 LE BCD score in copy 2",
+      "confidence": "confirmed",
+      "evidence": "mirror of copy_0_rank0_score at +0x904"
+    },
+    {
+      "name": "copy_0_rank0_checksum",
+      "medium": "cart SRAM",
+      "offset": 15,
+      "size": 1,
+      "encoding": "u8 sum8",
+      "type": "unsigned",
+      "meaning": "sum8 checksum for copy 0 record 0",
+      "confidence": "confirmed",
+      "evidence": "sum8(0..14) == byte[15]"
+    },
+    {
+      "name": "copy_1_rank0_checksum",
+      "medium": "cart SRAM",
+      "offset": 1169,
+      "size": 1,
+      "encoding": "u8 sum8",
+      "type": "unsigned",
+      "meaning": "sum8 checksum for copy 1 record 0",
+      "confidence": "confirmed",
+      "evidence": "sum8(0..14) == byte[15]"
+    },
+    {
+      "name": "copy_2_rank0_checksum",
+      "medium": "cart SRAM",
+      "offset": 2323,
+      "size": 1,
+      "encoding": "u8 sum8",
+      "type": "unsigned",
+      "meaning": "sum8 checksum for copy 2 record 0",
+      "confidence": "confirmed",
+      "evidence": "sum8(0..14) == byte[15]"
+    }
+  ],
+  "records": [],
+  "program": {
+    "t": "Module",
+    "body": [
+      {
+        "t": "Assign",
+        "targets": [
+          {
+            "t": "Name",
+            "id": "COPIES"
+          }
+        ],
+        "value": {
+          "t": "List",
+          "elts": [
+            {
+              "t": "Constant",
+              "value": 0,
+              "kind": null
+            },
+            {
+              "t": "Constant",
+              "value": 1154,
+              "kind": null
+            },
+            {
+              "t": "Constant",
+              "value": 2308,
+              "kind": null
+            }
+          ]
+        }
+      },
+      {
+        "t": "Assign",
+        "targets": [
+          {
+            "t": "Name",
+            "id": "FOOTER_OFF"
+          }
+        ],
+        "value": {
+          "t": "Constant",
+          "value": 3444,
+          "kind": null
+        }
+      },
+      {
+        "t": "Assign",
+        "targets": [
+          {
+            "t": "Name",
+            "id": "FOOTER_MAGIC"
+          }
+        ],
+        "value": {
+          "t": "Bytes",
+          "v": [
+            77,
+            82,
+            46,
+            32,
+            68,
+            82,
+            73,
+            76,
+            76,
+            69,
+            82
+          ]
+        }
+      },
+      {
+        "t": "Assign",
+        "targets": [
+          {
+            "t": "Name",
+            "id": "COURSES"
+          }
+        ],
+        "value": {
+          "t": "List",
+          "elts": [
+            {
+              "t": "Constant",
+              "value": "500m",
+              "kind": null
+            },
+            {
+              "t": "Constant",
+              "value": "1000m",
+              "kind": null
+            },
+            {
+              "t": "Constant",
+              "value": "Normal",
+              "kind": null
+            },
+            {
+              "t": "Constant",
+              "value": "Hard",
+              "kind": null
+            },
+            {
+              "t": "Constant",
+              "value": "Easy",
+              "kind": null
+            },
+            {
+              "t": "Constant",
+              "value": "Arcade",
+              "kind": null
+            },
+            {
+              "t": "Constant",
+              "value": "TimeAttack",
+              "kind": null
+            }
+          ]
+        }
+      },
+      {
+        "t": "FunctionDef",
+        "name": "bcd_le32",
+        "args": {
+          "t": "arguments",
+          "posonlyargs": [],
+          "args": [
+            {
+              "t": "arg",
+              "arg": "b"
+            }
+          ],
+          "vararg": null,
+          "kwonlyargs": [],
+          "kw_defaults": [],
+          "kwarg": null,
+          "defaults": []
+        },
+        "body": [
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "val"
+              }
+            ],
+            "value": {
+              "t": "Constant",
+              "value": 0,
+              "kind": null
+            }
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "mul"
+              }
+            ],
+            "value": {
+              "t": "Constant",
+              "value": 1,
+              "kind": null
+            }
+          },
+          {
+            "t": "For",
+            "target": {
+              "t": "Name",
+              "id": "byte"
+            },
+            "iter": {
+              "t": "Name",
+              "id": "b"
+            },
+            "body": [
+              {
+                "t": "Assign",
+                "targets": [
+                  {
+                    "t": "Name",
+                    "id": "lo"
+                  }
+                ],
+                "value": {
+                  "t": "BinOp",
+                  "left": {
+                    "t": "Name",
+                    "id": "byte"
+                  },
+                  "op": {
+                    "t": "BitAnd"
+                  },
+                  "right": {
+                    "t": "Constant",
+                    "value": 15,
+                    "kind": null
+                  }
+                }
+              },
+              {
+                "t": "Assign",
+                "targets": [
+                  {
+                    "t": "Name",
+                    "id": "hi"
+                  }
+                ],
+                "value": {
+                  "t": "BinOp",
+                  "left": {
+                    "t": "BinOp",
+                    "left": {
+                      "t": "Name",
+                      "id": "byte"
+                    },
+                    "op": {
+                      "t": "RShift"
+                    },
+                    "right": {
+                      "t": "Constant",
+                      "value": 4,
+                      "kind": null
+                    }
+                  },
+                  "op": {
+                    "t": "BitAnd"
+                  },
+                  "right": {
+                    "t": "Constant",
+                    "value": 15,
+                    "kind": null
+                  }
+                }
+              },
+              {
+                "t": "If",
+                "test": {
+                  "t": "BoolOp",
+                  "op": {
+                    "t": "Or"
+                  },
+                  "values": [
+                    {
+                      "t": "Compare",
+                      "left": {
+                        "t": "Name",
+                        "id": "lo"
+                      },
+                      "ops": [
+                        {
+                          "t": "Gt"
+                        }
+                      ],
+                      "comparators": [
+                        {
+                          "t": "Constant",
+                          "value": 9,
+                          "kind": null
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Compare",
+                      "left": {
+                        "t": "Name",
+                        "id": "hi"
+                      },
+                      "ops": [
+                        {
+                          "t": "Gt"
+                        }
+                      ],
+                      "comparators": [
+                        {
+                          "t": "Constant",
+                          "value": 9,
+                          "kind": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "body": [
+                  {
+                    "t": "Return",
+                    "value": {
+                      "t": "Constant",
+                      "value": null,
+                      "kind": null
+                    }
+                  }
+                ],
+                "orelse": []
+              },
+              {
+                "t": "AugAssign",
+                "target": {
+                  "t": "Name",
+                  "id": "val"
+                },
+                "op": {
+                  "t": "Add"
+                },
+                "value": {
+                  "t": "BinOp",
+                  "left": {
+                    "t": "BinOp",
+                    "left": {
+                      "t": "Name",
+                      "id": "lo"
+                    },
+                    "op": {
+                      "t": "Add"
+                    },
+                    "right": {
+                      "t": "BinOp",
+                      "left": {
+                        "t": "Name",
+                        "id": "hi"
+                      },
+                      "op": {
+                        "t": "Mult"
+                      },
+                      "right": {
+                        "t": "Constant",
+                        "value": 10,
+                        "kind": null
+                      }
+                    }
+                  },
+                  "op": {
+                    "t": "Mult"
+                  },
+                  "right": {
+                    "t": "Name",
+                    "id": "mul"
+                  }
+                }
+              },
+              {
+                "t": "AugAssign",
+                "target": {
+                  "t": "Name",
+                  "id": "mul"
+                },
+                "op": {
+                  "t": "Mult"
+                },
+                "value": {
+                  "t": "Constant",
+                  "value": 100,
+                  "kind": null
+                }
+              }
+            ],
+            "orelse": []
+          },
+          {
+            "t": "Return",
+            "value": {
+              "t": "Name",
+              "id": "val"
+            }
+          }
+        ],
+        "type_params": []
+      },
+      {
+        "t": "FunctionDef",
+        "name": "decode_copy",
+        "args": {
+          "t": "arguments",
+          "posonlyargs": [],
+          "args": [
+            {
+              "t": "arg",
+              "arg": "d"
+            },
+            {
+              "t": "arg",
+              "arg": "base"
+            },
+            {
+              "t": "arg",
+              "arg": "idx"
+            }
+          ],
+          "vararg": null,
+          "kwonlyargs": [],
+          "kw_defaults": [],
+          "kwarg": null,
+          "defaults": []
+        },
+        "body": [
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "ok_recs"
+              }
+            ],
+            "value": {
+              "t": "Constant",
+              "value": 0,
+              "kind": null
+            }
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "courses"
+              }
+            ],
+            "value": {
+              "t": "Dict",
+              "keys": [],
+              "values": []
+            }
+          },
+          {
+            "t": "For",
+            "target": {
+              "t": "Tuple",
+              "elts": [
+                {
+                  "t": "Name",
+                  "id": "c_idx"
+                },
+                {
+                  "t": "Name",
+                  "id": "cname"
+                }
+              ]
+            },
+            "iter": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "enumerate"
+              },
+              "args": [
+                {
+                  "t": "Name",
+                  "id": "COURSES"
+                }
+              ],
+              "keywords": []
+            },
+            "body": [
+              {
+                "t": "Assign",
+                "targets": [
+                  {
+                    "t": "Name",
+                    "id": "recs"
+                  }
+                ],
+                "value": {
+                  "t": "List",
+                  "elts": []
+                }
+              },
+              {
+                "t": "For",
+                "target": {
+                  "t": "Name",
+                  "id": "r"
+                },
+                "iter": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "range"
+                  },
+                  "args": [
+                    {
+                      "t": "Constant",
+                      "value": 10,
+                      "kind": null
+                    }
+                  ],
+                  "keywords": []
+                },
+                "body": [
+                  {
+                    "t": "Assign",
+                    "targets": [
+                      {
+                        "t": "Name",
+                        "id": "off"
+                      }
+                    ],
+                    "value": {
+                      "t": "BinOp",
+                      "left": {
+                        "t": "BinOp",
+                        "left": {
+                          "t": "Name",
+                          "id": "base"
+                        },
+                        "op": {
+                          "t": "Add"
+                        },
+                        "right": {
+                          "t": "BinOp",
+                          "left": {
+                            "t": "Name",
+                            "id": "c_idx"
+                          },
+                          "op": {
+                            "t": "Mult"
+                          },
+                          "right": {
+                            "t": "Constant",
+                            "value": 160,
+                            "kind": null
+                          }
+                        }
+                      },
+                      "op": {
+                        "t": "Add"
+                      },
+                      "right": {
+                        "t": "BinOp",
+                        "left": {
+                          "t": "Name",
+                          "id": "r"
+                        },
+                        "op": {
+                          "t": "Mult"
+                        },
+                        "right": {
+                          "t": "Constant",
+                          "value": 16,
+                          "kind": null
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "t": "Assign",
+                    "targets": [
+                      {
+                        "t": "Name",
+                        "id": "rec"
+                      }
+                    ],
+                    "value": {
+                      "t": "Subscript",
+                      "value": {
+                        "t": "Name",
+                        "id": "d"
+                      },
+                      "slice": {
+                        "t": "Slice",
+                        "lower": {
+                          "t": "Name",
+                          "id": "off"
+                        },
+                        "upper": {
+                          "t": "BinOp",
+                          "left": {
+                            "t": "Name",
+                            "id": "off"
+                          },
+                          "op": {
+                            "t": "Add"
+                          },
+                          "right": {
+                            "t": "Constant",
+                            "value": 16,
+                            "kind": null
+                          }
+                        },
+                        "step": null
+                      }
+                    }
+                  },
+                  {
+                    "t": "Assign",
+                    "targets": [
+                      {
+                        "t": "Name",
+                        "id": "calc"
+                      }
+                    ],
+                    "value": {
+                      "t": "BinOp",
+                      "left": {
+                        "t": "Call",
+                        "func": {
+                          "t": "Name",
+                          "id": "sum"
+                        },
+                        "args": [
+                          {
+                            "t": "Subscript",
+                            "value": {
+                              "t": "Name",
+                              "id": "rec"
+                            },
+                            "slice": {
+                              "t": "Slice",
+                              "lower": {
+                                "t": "Constant",
+                                "value": 0,
+                                "kind": null
+                              },
+                              "upper": {
+                                "t": "Constant",
+                                "value": 15,
+                                "kind": null
+                              },
+                              "step": null
+                            }
+                          }
+                        ],
+                        "keywords": []
+                      },
+                      "op": {
+                        "t": "BitAnd"
+                      },
+                      "right": {
+                        "t": "Constant",
+                        "value": 255,
+                        "kind": null
+                      }
+                    }
+                  },
+                  {
+                    "t": "Assign",
+                    "targets": [
+                      {
+                        "t": "Name",
+                        "id": "ok"
+                      }
+                    ],
+                    "value": {
+                      "t": "Compare",
+                      "left": {
+                        "t": "Name",
+                        "id": "calc"
+                      },
+                      "ops": [
+                        {
+                          "t": "Eq"
+                        }
+                      ],
+                      "comparators": [
+                        {
+                          "t": "Subscript",
+                          "value": {
+                            "t": "Name",
+                            "id": "rec"
+                          },
+                          "slice": {
+                            "t": "Constant",
+                            "value": 15,
+                            "kind": null
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "t": "If",
+                    "test": {
+                      "t": "Name",
+                      "id": "ok"
+                    },
+                    "body": [
+                      {
+                        "t": "AugAssign",
+                        "target": {
+                          "t": "Name",
+                          "id": "ok_recs"
+                        },
+                        "op": {
+                          "t": "Add"
+                        },
+                        "value": {
+                          "t": "Constant",
+                          "value": 1,
+                          "kind": null
+                        }
+                      }
+                    ],
+                    "orelse": []
+                  },
+                  {
+                    "t": "Expr",
+                    "value": {
+                      "t": "Call",
+                      "func": {
+                        "t": "Attribute",
+                        "value": {
+                          "t": "Name",
+                          "id": "recs"
+                        },
+                        "attr": "append"
+                      },
+                      "args": [
+                        {
+                          "t": "Dict",
+                          "keys": [
+                            {
+                              "t": "Constant",
+                              "value": "tag",
+                              "kind": null
+                            },
+                            {
+                              "t": "Constant",
+                              "value": "name_raw",
+                              "kind": null
+                            },
+                            {
+                              "t": "Constant",
+                              "value": "depth_m",
+                              "kind": null
+                            },
+                            {
+                              "t": "Constant",
+                              "value": "score",
+                              "kind": null
+                            },
+                            {
+                              "t": "Constant",
+                              "value": "checksum_ok",
+                              "kind": null
+                            }
+                          ],
+                          "values": [
+                            {
+                              "t": "IfExp",
+                              "test": {
+                                "t": "Compare",
+                                "left": {
+                                  "t": "Constant",
+                                  "value": 32,
+                                  "kind": null
+                                },
+                                "ops": [
+                                  {
+                                    "t": "LtE"
+                                  },
+                                  {
+                                    "t": "Lt"
+                                  }
+                                ],
+                                "comparators": [
+                                  {
+                                    "t": "Subscript",
+                                    "value": {
+                                      "t": "Name",
+                                      "id": "rec"
+                                    },
+                                    "slice": {
+                                      "t": "Constant",
+                                      "value": 0,
+                                      "kind": null
+                                    }
+                                  },
+                                  {
+                                    "t": "Constant",
+                                    "value": 127,
+                                    "kind": null
+                                  }
+                                ]
+                              },
+                              "body": {
+                                "t": "Call",
+                                "func": {
+                                  "t": "Name",
+                                  "id": "chr"
+                                },
+                                "args": [
+                                  {
+                                    "t": "Subscript",
+                                    "value": {
+                                      "t": "Name",
+                                      "id": "rec"
+                                    },
+                                    "slice": {
+                                      "t": "Constant",
+                                      "value": 0,
+                                      "kind": null
+                                    }
+                                  }
+                                ],
+                                "keywords": []
+                              },
+                              "orelse": {
+                                "t": "JoinedStr",
+                                "values": [
+                                  {
+                                    "t": "FormattedValue",
+                                    "value": {
+                                      "t": "Subscript",
+                                      "value": {
+                                        "t": "Name",
+                                        "id": "rec"
+                                      },
+                                      "slice": {
+                                        "t": "Constant",
+                                        "value": 0,
+                                        "kind": null
+                                      }
+                                    },
+                                    "conversion": -1,
+                                    "format_spec": {
+                                      "t": "JoinedStr",
+                                      "values": [
+                                        {
+                                          "t": "Constant",
+                                          "value": "#04x",
+                                          "kind": null
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            {
+                              "t": "Call",
+                              "func": {
+                                "t": "Attribute",
+                                "value": {
+                                  "t": "Subscript",
+                                  "value": {
+                                    "t": "Name",
+                                    "id": "rec"
+                                  },
+                                  "slice": {
+                                    "t": "Slice",
+                                    "lower": {
+                                      "t": "Constant",
+                                      "value": 1,
+                                      "kind": null
+                                    },
+                                    "upper": {
+                                      "t": "Constant",
+                                      "value": 7,
+                                      "kind": null
+                                    },
+                                    "step": null
+                                  }
+                                },
+                                "attr": "hex"
+                              },
+                              "args": [],
+                              "keywords": []
+                            },
+                            {
+                              "t": "Call",
+                              "func": {
+                                "t": "Name",
+                                "id": "bcd_le32"
+                              },
+                              "args": [
+                                {
+                                  "t": "Subscript",
+                                  "value": {
+                                    "t": "Name",
+                                    "id": "rec"
+                                  },
+                                  "slice": {
+                                    "t": "Slice",
+                                    "lower": {
+                                      "t": "Constant",
+                                      "value": 7,
+                                      "kind": null
+                                    },
+                                    "upper": {
+                                      "t": "Constant",
+                                      "value": 11,
+                                      "kind": null
+                                    },
+                                    "step": null
+                                  }
+                                }
+                              ],
+                              "keywords": []
+                            },
+                            {
+                              "t": "Call",
+                              "func": {
+                                "t": "Name",
+                                "id": "bcd_le32"
+                              },
+                              "args": [
+                                {
+                                  "t": "Subscript",
+                                  "value": {
+                                    "t": "Name",
+                                    "id": "rec"
+                                  },
+                                  "slice": {
+                                    "t": "Slice",
+                                    "lower": {
+                                      "t": "Constant",
+                                      "value": 11,
+                                      "kind": null
+                                    },
+                                    "upper": {
+                                      "t": "Constant",
+                                      "value": 15,
+                                      "kind": null
+                                    },
+                                    "step": null
+                                  }
+                                }
+                              ],
+                              "keywords": []
+                            },
+                            {
+                              "t": "Name",
+                              "id": "ok"
+                            }
+                          ]
+                        }
+                      ],
+                      "keywords": []
+                    }
+                  }
+                ],
+                "orelse": []
+              },
+              {
+                "t": "Assign",
+                "targets": [
+                  {
+                    "t": "Subscript",
+                    "value": {
+                      "t": "Name",
+                      "id": "courses"
+                    },
+                    "slice": {
+                      "t": "Name",
+                      "id": "cname"
+                    }
+                  }
+                ],
+                "value": {
+                  "t": "Name",
+                  "id": "recs"
+                }
+              }
+            ],
+            "orelse": []
+          },
+          {
+            "t": "Return",
+            "value": {
+              "t": "Dict",
+              "keys": [
+                {
+                  "t": "Constant",
+                  "value": "copy",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "offset",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "records_ok",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "records_total",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "checksum_ok",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "courses",
+                  "kind": null
+                }
+              ],
+              "values": [
+                {
+                  "t": "Name",
+                  "id": "idx"
+                },
+                {
+                  "t": "JoinedStr",
+                  "values": [
+                    {
+                      "t": "FormattedValue",
+                      "value": {
+                        "t": "Name",
+                        "id": "base"
+                      },
+                      "conversion": -1,
+                      "format_spec": {
+                        "t": "JoinedStr",
+                        "values": [
+                          {
+                            "t": "Constant",
+                            "value": "#06x",
+                            "kind": null
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Name",
+                  "id": "ok_recs"
+                },
+                {
+                  "t": "Constant",
+                  "value": 70,
+                  "kind": null
+                },
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Name",
+                    "id": "ok_recs"
+                  },
+                  "ops": [
+                    {
+                      "t": "Eq"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 70,
+                      "kind": null
+                    }
+                  ]
+                },
+                {
+                  "t": "Name",
+                  "id": "courses"
+                }
+              ]
+            }
+          }
+        ],
+        "type_params": []
+      },
+      {
+        "t": "FunctionDef",
+        "name": "decode",
+        "args": {
+          "t": "arguments",
+          "posonlyargs": [],
+          "args": [
+            {
+              "t": "arg",
+              "arg": "path"
+            }
+          ],
+          "vararg": null,
+          "kwonlyargs": [],
+          "kw_defaults": [],
+          "kwarg": null,
+          "defaults": []
+        },
+        "body": [
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "d"
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Attribute",
+                "value": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "open"
+                  },
+                  "args": [
+                    {
+                      "t": "Name",
+                      "id": "path"
+                    },
+                    {
+                      "t": "Constant",
+                      "value": "rb",
+                      "kind": null
+                    }
+                  ],
+                  "keywords": []
+                },
+                "attr": "read"
+              },
+              "args": [],
+              "keywords": []
+            }
+          },
+          {
+            "t": "If",
+            "test": {
+              "t": "Compare",
+              "left": {
+                "t": "Call",
+                "func": {
+                  "t": "Name",
+                  "id": "len"
+                },
+                "args": [
+                  {
+                    "t": "Name",
+                    "id": "d"
+                  }
+                ],
+                "keywords": []
+              },
+              "ops": [
+                {
+                  "t": "Lt"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Constant",
+                  "value": 3460,
+                  "kind": null
+                }
+              ]
+            },
+            "body": [
+              {
+                "t": "Raise",
+                "exc": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "SystemExit"
+                  },
+                  "args": [
+                    {
+                      "t": "JoinedStr",
+                      "values": [
+                        {
+                          "t": "FormattedValue",
+                          "value": {
+                            "t": "Name",
+                            "id": "path"
+                          },
+                          "conversion": -1,
+                          "format_spec": null
+                        },
+                        {
+                          "t": "Constant",
+                          "value": ": too short (",
+                          "kind": null
+                        },
+                        {
+                          "t": "FormattedValue",
+                          "value": {
+                            "t": "Call",
+                            "func": {
+                              "t": "Name",
+                              "id": "len"
+                            },
+                            "args": [
+                              {
+                                "t": "Name",
+                                "id": "d"
+                              }
+                            ],
+                            "keywords": []
+                          },
+                          "conversion": -1,
+                          "format_spec": null
+                        },
+                        {
+                          "t": "Constant",
+                          "value": " bytes)",
+                          "kind": null
+                        }
+                      ]
+                    }
+                  ],
+                  "keywords": []
+                },
+                "cause": null
+              }
+            ],
+            "orelse": []
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "footer_ok"
+              }
+            ],
+            "value": {
+              "t": "Compare",
+              "left": {
+                "t": "Subscript",
+                "value": {
+                  "t": "Name",
+                  "id": "d"
+                },
+                "slice": {
+                  "t": "Slice",
+                  "lower": {
+                    "t": "Name",
+                    "id": "FOOTER_OFF"
+                  },
+                  "upper": {
+                    "t": "BinOp",
+                    "left": {
+                      "t": "Name",
+                      "id": "FOOTER_OFF"
+                    },
+                    "op": {
+                      "t": "Add"
+                    },
+                    "right": {
+                      "t": "Constant",
+                      "value": 11,
+                      "kind": null
+                    }
+                  },
+                  "step": null
+                }
+              },
+              "ops": [
+                {
+                  "t": "Eq"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Name",
+                  "id": "FOOTER_MAGIC"
+                }
+              ]
+            }
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "copies"
+              }
+            ],
+            "value": {
+              "t": "ListComp",
+              "elt": {
+                "t": "Call",
+                "func": {
+                  "t": "Name",
+                  "id": "decode_copy"
+                },
+                "args": [
+                  {
+                    "t": "Name",
+                    "id": "d"
+                  },
+                  {
+                    "t": "Name",
+                    "id": "off"
+                  },
+                  {
+                    "t": "Name",
+                    "id": "i"
+                  }
+                ],
+                "keywords": []
+              },
+              "generators": [
+                {
+                  "t": "comprehension",
+                  "target": {
+                    "t": "Tuple",
+                    "elts": [
+                      {
+                        "t": "Name",
+                        "id": "i"
+                      },
+                      {
+                        "t": "Name",
+                        "id": "off"
+                      }
+                    ]
+                  },
+                  "iter": {
+                    "t": "Call",
+                    "func": {
+                      "t": "Name",
+                      "id": "enumerate"
+                    },
+                    "args": [
+                      {
+                        "t": "Name",
+                        "id": "COPIES"
+                      }
+                    ],
+                    "keywords": []
+                  },
+                  "ifs": [],
+                  "is_async": 0
+                }
+              ]
+            }
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "any_ok"
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "any"
+              },
+              "args": [
+                {
+                  "t": "GeneratorExp",
+                  "elt": {
+                    "t": "Subscript",
+                    "value": {
+                      "t": "Name",
+                      "id": "c"
+                    },
+                    "slice": {
+                      "t": "Constant",
+                      "value": "checksum_ok",
+                      "kind": null
+                    }
+                  },
+                  "generators": [
+                    {
+                      "t": "comprehension",
+                      "target": {
+                        "t": "Name",
+                        "id": "c"
+                      },
+                      "iter": {
+                        "t": "Name",
+                        "id": "copies"
+                      },
+                      "ifs": [],
+                      "is_async": 0
+                    }
+                  ]
+                }
+              ],
+              "keywords": []
+            }
+          },
+          {
+            "t": "Return",
+            "value": {
+              "t": "Dict",
+              "keys": [
+                {
+                  "t": "Constant",
+                  "value": "file",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "medium",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "size",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "footer_magic",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "footer_ok",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "copies",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "checksum_ok",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "valid",
+                  "kind": null
+                }
+              ],
+              "values": [
+                {
+                  "t": "Name",
+                  "id": "path"
+                },
+                {
+                  "t": "Constant",
+                  "value": "cartridge SRAM",
+                  "kind": null
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "len"
+                  },
+                  "args": [
+                    {
+                      "t": "Name",
+                      "id": "d"
+                    }
+                  ],
+                  "keywords": []
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Attribute",
+                    "value": {
+                      "t": "Subscript",
+                      "value": {
+                        "t": "Name",
+                        "id": "d"
+                      },
+                      "slice": {
+                        "t": "Slice",
+                        "lower": {
+                          "t": "Name",
+                          "id": "FOOTER_OFF"
+                        },
+                        "upper": {
+                          "t": "BinOp",
+                          "left": {
+                            "t": "Name",
+                            "id": "FOOTER_OFF"
+                          },
+                          "op": {
+                            "t": "Add"
+                          },
+                          "right": {
+                            "t": "Constant",
+                            "value": 11,
+                            "kind": null
+                          }
+                        },
+                        "step": null
+                      }
+                    },
+                    "attr": "decode"
+                  },
+                  "args": [
+                    {
+                      "t": "Constant",
+                      "value": "ascii",
+                      "kind": null
+                    },
+                    {
+                      "t": "Constant",
+                      "value": "replace",
+                      "kind": null
+                    }
+                  ],
+                  "keywords": []
+                },
+                {
+                  "t": "Name",
+                  "id": "footer_ok"
+                },
+                {
+                  "t": "Name",
+                  "id": "copies"
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "bool"
+                  },
+                  "args": [
+                    {
+                      "t": "BoolOp",
+                      "op": {
+                        "t": "And"
+                      },
+                      "values": [
+                        {
+                          "t": "Name",
+                          "id": "footer_ok"
+                        },
+                        {
+                          "t": "Name",
+                          "id": "any_ok"
+                        }
+                      ]
+                    }
+                  ],
+                  "keywords": []
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "bool"
+                  },
+                  "args": [
+                    {
+                      "t": "BoolOp",
+                      "op": {
+                        "t": "And"
+                      },
+                      "values": [
+                        {
+                          "t": "Name",
+                          "id": "footer_ok"
+                        },
+                        {
+                          "t": "Name",
+                          "id": "any_ok"
+                        }
+                      ]
+                    }
+                  ],
+                  "keywords": []
+                }
+              ]
+            }
+          }
+        ],
+        "type_params": []
+      },
+      {
+        "t": "FunctionDef",
+        "name": "main",
+        "args": {
+          "t": "arguments",
+          "posonlyargs": [],
+          "args": [
+            {
+              "t": "arg",
+              "arg": "argv"
+            }
+          ],
+          "vararg": null,
+          "kwonlyargs": [],
+          "kw_defaults": [],
+          "kwarg": null,
+          "defaults": []
+        },
+        "body": [
+          {
+            "t": "If",
+            "test": {
+              "t": "BoolOp",
+              "op": {
+                "t": "And"
+              },
+              "values": [
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Call",
+                    "func": {
+                      "t": "Name",
+                      "id": "len"
+                    },
+                    "args": [
+                      {
+                        "t": "Name",
+                        "id": "argv"
+                      }
+                    ],
+                    "keywords": []
+                  },
+                  "ops": [
+                    {
+                      "t": "Eq"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": 4,
+                      "kind": null
+                    }
+                  ]
+                },
+                {
+                  "t": "Compare",
+                  "left": {
+                    "t": "Subscript",
+                    "value": {
+                      "t": "Name",
+                      "id": "argv"
+                    },
+                    "slice": {
+                      "t": "Constant",
+                      "value": 1,
+                      "kind": null
+                    }
+                  },
+                  "ops": [
+                    {
+                      "t": "Eq"
+                    }
+                  ],
+                  "comparators": [
+                    {
+                      "t": "Constant",
+                      "value": "--fix",
+                      "kind": null
+                    }
+                  ]
+                }
+              ]
+            },
+            "body": [
+              {
+                "t": "Assign",
+                "targets": [
+                  {
+                    "t": "Name",
+                    "id": "d"
+                  }
+                ],
+                "value": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "bytearray"
+                  },
+                  "args": [
+                    {
+                      "t": "Call",
+                      "func": {
+                        "t": "Attribute",
+                        "value": {
+                          "t": "Call",
+                          "func": {
+                            "t": "Name",
+                            "id": "open"
+                          },
+                          "args": [
+                            {
+                              "t": "Subscript",
+                              "value": {
+                                "t": "Name",
+                                "id": "argv"
+                              },
+                              "slice": {
+                                "t": "Constant",
+                                "value": 2,
+                                "kind": null
+                              }
+                            },
+                            {
+                              "t": "Constant",
+                              "value": "rb",
+                              "kind": null
+                            }
+                          ],
+                          "keywords": []
+                        },
+                        "attr": "read"
+                      },
+                      "args": [],
+                      "keywords": []
+                    }
+                  ],
+                  "keywords": []
+                }
+              },
+              {
+                "t": "For",
+                "target": {
+                  "t": "Name",
+                  "id": "base"
+                },
+                "iter": {
+                  "t": "Name",
+                  "id": "COPIES"
+                },
+                "body": [
+                  {
+                    "t": "For",
+                    "target": {
+                      "t": "Name",
+                      "id": "i"
+                    },
+                    "iter": {
+                      "t": "Call",
+                      "func": {
+                        "t": "Name",
+                        "id": "range"
+                      },
+                      "args": [
+                        {
+                          "t": "Constant",
+                          "value": 70,
+                          "kind": null
+                        }
+                      ],
+                      "keywords": []
+                    },
+                    "body": [
+                      {
+                        "t": "Assign",
+                        "targets": [
+                          {
+                            "t": "Name",
+                            "id": "off"
+                          }
+                        ],
+                        "value": {
+                          "t": "BinOp",
+                          "left": {
+                            "t": "Name",
+                            "id": "base"
+                          },
+                          "op": {
+                            "t": "Add"
+                          },
+                          "right": {
+                            "t": "BinOp",
+                            "left": {
+                              "t": "Name",
+                              "id": "i"
+                            },
+                            "op": {
+                              "t": "Mult"
+                            },
+                            "right": {
+                              "t": "Constant",
+                              "value": 16,
+                              "kind": null
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "t": "If",
+                        "test": {
+                          "t": "Compare",
+                          "left": {
+                            "t": "BinOp",
+                            "left": {
+                              "t": "Name",
+                              "id": "off"
+                            },
+                            "op": {
+                              "t": "Add"
+                            },
+                            "right": {
+                              "t": "Constant",
+                              "value": 16,
+                              "kind": null
+                            }
+                          },
+                          "ops": [
+                            {
+                              "t": "LtE"
+                            }
+                          ],
+                          "comparators": [
+                            {
+                              "t": "Call",
+                              "func": {
+                                "t": "Name",
+                                "id": "len"
+                              },
+                              "args": [
+                                {
+                                  "t": "Name",
+                                  "id": "d"
+                                }
+                              ],
+                              "keywords": []
+                            }
+                          ]
+                        },
+                        "body": [
+                          {
+                            "t": "Assign",
+                            "targets": [
+                              {
+                                "t": "Subscript",
+                                "value": {
+                                  "t": "Name",
+                                  "id": "d"
+                                },
+                                "slice": {
+                                  "t": "BinOp",
+                                  "left": {
+                                    "t": "Name",
+                                    "id": "off"
+                                  },
+                                  "op": {
+                                    "t": "Add"
+                                  },
+                                  "right": {
+                                    "t": "Constant",
+                                    "value": 15,
+                                    "kind": null
+                                  }
+                                }
+                              }
+                            ],
+                            "value": {
+                              "t": "BinOp",
+                              "left": {
+                                "t": "Call",
+                                "func": {
+                                  "t": "Name",
+                                  "id": "sum"
+                                },
+                                "args": [
+                                  {
+                                    "t": "Subscript",
+                                    "value": {
+                                      "t": "Name",
+                                      "id": "d"
+                                    },
+                                    "slice": {
+                                      "t": "Slice",
+                                      "lower": {
+                                        "t": "Name",
+                                        "id": "off"
+                                      },
+                                      "upper": {
+                                        "t": "BinOp",
+                                        "left": {
+                                          "t": "Name",
+                                          "id": "off"
+                                        },
+                                        "op": {
+                                          "t": "Add"
+                                        },
+                                        "right": {
+                                          "t": "Constant",
+                                          "value": 15,
+                                          "kind": null
+                                        }
+                                      },
+                                      "step": null
+                                    }
+                                  }
+                                ],
+                                "keywords": []
+                              },
+                              "op": {
+                                "t": "BitAnd"
+                              },
+                              "right": {
+                                "t": "Constant",
+                                "value": 255,
+                                "kind": null
+                              }
+                            }
+                          }
+                        ],
+                        "orelse": []
+                      }
+                    ],
+                    "orelse": []
+                  }
+                ],
+                "orelse": []
+              },
+              {
+                "t": "Expr",
+                "value": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Attribute",
+                    "value": {
+                      "t": "Call",
+                      "func": {
+                        "t": "Name",
+                        "id": "open"
+                      },
+                      "args": [
+                        {
+                          "t": "Subscript",
+                          "value": {
+                            "t": "Name",
+                            "id": "argv"
+                          },
+                          "slice": {
+                            "t": "Constant",
+                            "value": 3,
+                            "kind": null
+                          }
+                        },
+                        {
+                          "t": "Constant",
+                          "value": "wb",
+                          "kind": null
+                        }
+                      ],
+                      "keywords": []
+                    },
+                    "attr": "write"
+                  },
+                  "args": [
+                    {
+                      "t": "Call",
+                      "func": {
+                        "t": "Name",
+                        "id": "bytes"
+                      },
+                      "args": [
+                        {
+                          "t": "Name",
+                          "id": "d"
+                        }
+                      ],
+                      "keywords": []
+                    }
+                  ],
+                  "keywords": []
+                }
+              },
+              {
+                "t": "Expr",
+                "value": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "print"
+                  },
+                  "args": [
+                    {
+                      "t": "JoinedStr",
+                      "values": [
+                        {
+                          "t": "FormattedValue",
+                          "value": {
+                            "t": "Subscript",
+                            "value": {
+                              "t": "Name",
+                              "id": "argv"
+                            },
+                            "slice": {
+                              "t": "Constant",
+                              "value": 2,
+                              "kind": null
+                            }
+                          },
+                          "conversion": -1,
+                          "format_spec": null
+                        },
+                        {
+                          "t": "Constant",
+                          "value": " -> ",
+                          "kind": null
+                        },
+                        {
+                          "t": "FormattedValue",
+                          "value": {
+                            "t": "Subscript",
+                            "value": {
+                              "t": "Name",
+                              "id": "argv"
+                            },
+                            "slice": {
+                              "t": "Constant",
+                              "value": 3,
+                              "kind": null
+                            }
+                          },
+                          "conversion": -1,
+                          "format_spec": null
+                        },
+                        {
+                          "t": "Constant",
+                          "value": ": recomputed sum8 checksums on all 3x70 ranking records",
+                          "kind": null
+                        }
+                      ]
+                    }
+                  ],
+                  "keywords": []
+                }
+              },
+              {
+                "t": "Return",
+                "value": null
+              }
+            ],
+            "orelse": []
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "res"
+              }
+            ],
+            "value": {
+              "t": "ListComp",
+              "elt": {
+                "t": "Call",
+                "func": {
+                  "t": "Name",
+                  "id": "decode"
+                },
+                "args": [
+                  {
+                    "t": "Name",
+                    "id": "p"
+                  }
+                ],
+                "keywords": []
+              },
+              "generators": [
+                {
+                  "t": "comprehension",
+                  "target": {
+                    "t": "Name",
+                    "id": "p"
+                  },
+                  "iter": {
+                    "t": "Subscript",
+                    "value": {
+                      "t": "Name",
+                      "id": "argv"
+                    },
+                    "slice": {
+                      "t": "Slice",
+                      "lower": {
+                        "t": "Constant",
+                        "value": 1,
+                        "kind": null
+                      },
+                      "upper": null,
+                      "step": null
+                    }
+                  },
+                  "ifs": [],
+                  "is_async": 0
+                }
+              ]
+            }
+          },
+          {
+            "t": "Expr",
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "print"
+              },
+              "args": [
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Attribute",
+                    "value": {
+                      "t": "Name",
+                      "id": "json"
+                    },
+                    "attr": "dumps"
+                  },
+                  "args": [
+                    {
+                      "t": "IfExp",
+                      "test": {
+                        "t": "Compare",
+                        "left": {
+                          "t": "Call",
+                          "func": {
+                            "t": "Name",
+                            "id": "len"
+                          },
+                          "args": [
+                            {
+                              "t": "Name",
+                              "id": "res"
+                            }
+                          ],
+                          "keywords": []
+                        },
+                        "ops": [
+                          {
+                            "t": "Eq"
+                          }
+                        ],
+                        "comparators": [
+                          {
+                            "t": "Constant",
+                            "value": 1,
+                            "kind": null
+                          }
+                        ]
+                      },
+                      "body": {
+                        "t": "Subscript",
+                        "value": {
+                          "t": "Name",
+                          "id": "res"
+                        },
+                        "slice": {
+                          "t": "Constant",
+                          "value": 0,
+                          "kind": null
+                        }
+                      },
+                      "orelse": {
+                        "t": "Name",
+                        "id": "res"
+                      }
+                    }
+                  ],
+                  "keywords": [
+                    {
+                      "t": "keyword",
+                      "arg": "indent",
+                      "value": {
+                        "t": "Constant",
+                        "value": 2,
+                        "kind": null
+                      }
+                    },
+                    {
+                      "t": "keyword",
+                      "arg": "ensure_ascii",
+                      "value": {
+                        "t": "Constant",
+                        "value": false,
+                        "kind": null
+                      }
+                    }
+                  ]
+                }
+              ],
+              "keywords": []
+            }
+          }
+        ],
+        "type_params": []
+      }
+    ],
+    "type_ignores": []
+  },
+  "copy_groups": [
+    {
+      "name": "ranking_copies",
+      "fields": [
+        "ranking_copy_0",
+        "ranking_copy_1",
+        "ranking_copy_2"
+      ]
+    },
+    {
+      "name": "rank0_score",
+      "fields": [
+        "copy_0_rank0_score",
+        "copy_1_rank0_score",
+        "copy_2_rank0_score"
+      ]
+    }
+  ],
+  "schema_rules": {
+    "outer_guards": [],
+    "checksums": [
+      {
+        "name": "csum_000f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 0,
+            "end": 15
+          }
+        ],
+        "stored_offset": 15,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_001f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 16,
+            "end": 31
+          }
+        ],
+        "stored_offset": 31,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_002f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 32,
+            "end": 47
+          }
+        ],
+        "stored_offset": 47,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_003f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 48,
+            "end": 63
+          }
+        ],
+        "stored_offset": 63,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_004f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 64,
+            "end": 79
+          }
+        ],
+        "stored_offset": 79,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_005f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 80,
+            "end": 95
+          }
+        ],
+        "stored_offset": 95,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_006f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 96,
+            "end": 111
+          }
+        ],
+        "stored_offset": 111,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_007f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 112,
+            "end": 127
+          }
+        ],
+        "stored_offset": 127,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_008f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 128,
+            "end": 143
+          }
+        ],
+        "stored_offset": 143,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_009f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 144,
+            "end": 159
+          }
+        ],
+        "stored_offset": 159,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_00af",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 160,
+            "end": 175
+          }
+        ],
+        "stored_offset": 175,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_00bf",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 176,
+            "end": 191
+          }
+        ],
+        "stored_offset": 191,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_00cf",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 192,
+            "end": 207
+          }
+        ],
+        "stored_offset": 207,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_00df",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 208,
+            "end": 223
+          }
+        ],
+        "stored_offset": 223,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_00ef",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 224,
+            "end": 239
+          }
+        ],
+        "stored_offset": 239,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_00ff",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 240,
+            "end": 255
+          }
+        ],
+        "stored_offset": 255,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_010f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 256,
+            "end": 271
+          }
+        ],
+        "stored_offset": 271,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_011f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 272,
+            "end": 287
+          }
+        ],
+        "stored_offset": 287,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_012f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 288,
+            "end": 303
+          }
+        ],
+        "stored_offset": 303,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_013f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 304,
+            "end": 319
+          }
+        ],
+        "stored_offset": 319,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_014f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 320,
+            "end": 335
+          }
+        ],
+        "stored_offset": 335,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_015f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 336,
+            "end": 351
+          }
+        ],
+        "stored_offset": 351,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_016f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 352,
+            "end": 367
+          }
+        ],
+        "stored_offset": 367,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_017f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 368,
+            "end": 383
+          }
+        ],
+        "stored_offset": 383,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_018f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 384,
+            "end": 399
+          }
+        ],
+        "stored_offset": 399,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_019f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 400,
+            "end": 415
+          }
+        ],
+        "stored_offset": 415,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_01af",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 416,
+            "end": 431
+          }
+        ],
+        "stored_offset": 431,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_01bf",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 432,
+            "end": 447
+          }
+        ],
+        "stored_offset": 447,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_01cf",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 448,
+            "end": 463
+          }
+        ],
+        "stored_offset": 463,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_01df",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 464,
+            "end": 479
+          }
+        ],
+        "stored_offset": 479,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_01ef",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 480,
+            "end": 495
+          }
+        ],
+        "stored_offset": 495,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_01ff",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 496,
+            "end": 511
+          }
+        ],
+        "stored_offset": 511,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_020f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 512,
+            "end": 527
+          }
+        ],
+        "stored_offset": 527,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_021f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 528,
+            "end": 543
+          }
+        ],
+        "stored_offset": 543,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_022f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 544,
+            "end": 559
+          }
+        ],
+        "stored_offset": 559,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_023f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 560,
+            "end": 575
+          }
+        ],
+        "stored_offset": 575,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_024f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 576,
+            "end": 591
+          }
+        ],
+        "stored_offset": 591,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_025f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 592,
+            "end": 607
+          }
+        ],
+        "stored_offset": 607,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_026f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 608,
+            "end": 623
+          }
+        ],
+        "stored_offset": 623,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_027f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 624,
+            "end": 639
+          }
+        ],
+        "stored_offset": 639,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_028f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 640,
+            "end": 655
+          }
+        ],
+        "stored_offset": 655,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_029f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 656,
+            "end": 671
+          }
+        ],
+        "stored_offset": 671,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_02af",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 672,
+            "end": 687
+          }
+        ],
+        "stored_offset": 687,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_02bf",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 688,
+            "end": 703
+          }
+        ],
+        "stored_offset": 703,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_02cf",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 704,
+            "end": 719
+          }
+        ],
+        "stored_offset": 719,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_02df",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 720,
+            "end": 735
+          }
+        ],
+        "stored_offset": 735,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_02ef",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 736,
+            "end": 751
+          }
+        ],
+        "stored_offset": 751,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_02ff",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 752,
+            "end": 767
+          }
+        ],
+        "stored_offset": 767,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_030f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 768,
+            "end": 783
+          }
+        ],
+        "stored_offset": 783,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_031f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 784,
+            "end": 799
+          }
+        ],
+        "stored_offset": 799,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_032f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 800,
+            "end": 815
+          }
+        ],
+        "stored_offset": 815,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_033f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 816,
+            "end": 831
+          }
+        ],
+        "stored_offset": 831,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_034f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 832,
+            "end": 847
+          }
+        ],
+        "stored_offset": 847,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_035f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 848,
+            "end": 863
+          }
+        ],
+        "stored_offset": 863,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_036f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 864,
+            "end": 879
+          }
+        ],
+        "stored_offset": 879,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_037f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 880,
+            "end": 895
+          }
+        ],
+        "stored_offset": 895,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_038f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 896,
+            "end": 911
+          }
+        ],
+        "stored_offset": 911,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_039f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 912,
+            "end": 927
+          }
+        ],
+        "stored_offset": 927,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_03af",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 928,
+            "end": 943
+          }
+        ],
+        "stored_offset": 943,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_03bf",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 944,
+            "end": 959
+          }
+        ],
+        "stored_offset": 959,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_03cf",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 960,
+            "end": 975
+          }
+        ],
+        "stored_offset": 975,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_03df",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 976,
+            "end": 991
+          }
+        ],
+        "stored_offset": 991,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_03ef",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 992,
+            "end": 1007
+          }
+        ],
+        "stored_offset": 1007,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_03ff",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1008,
+            "end": 1023
+          }
+        ],
+        "stored_offset": 1023,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_040f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1024,
+            "end": 1039
+          }
+        ],
+        "stored_offset": 1039,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_041f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1040,
+            "end": 1055
+          }
+        ],
+        "stored_offset": 1055,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_042f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1056,
+            "end": 1071
+          }
+        ],
+        "stored_offset": 1071,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_043f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1072,
+            "end": 1087
+          }
+        ],
+        "stored_offset": 1087,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_044f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1088,
+            "end": 1103
+          }
+        ],
+        "stored_offset": 1103,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_045f",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1104,
+            "end": 1119
+          }
+        ],
+        "stored_offset": 1119,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0491",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1154,
+            "end": 1169
+          }
+        ],
+        "stored_offset": 1169,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_04a1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1170,
+            "end": 1185
+          }
+        ],
+        "stored_offset": 1185,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_04b1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1186,
+            "end": 1201
+          }
+        ],
+        "stored_offset": 1201,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_04c1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1202,
+            "end": 1217
+          }
+        ],
+        "stored_offset": 1217,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_04d1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1218,
+            "end": 1233
+          }
+        ],
+        "stored_offset": 1233,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_04e1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1234,
+            "end": 1249
+          }
+        ],
+        "stored_offset": 1249,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_04f1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1250,
+            "end": 1265
+          }
+        ],
+        "stored_offset": 1265,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0501",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1266,
+            "end": 1281
+          }
+        ],
+        "stored_offset": 1281,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0511",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1282,
+            "end": 1297
+          }
+        ],
+        "stored_offset": 1297,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0521",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1298,
+            "end": 1313
+          }
+        ],
+        "stored_offset": 1313,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0531",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1314,
+            "end": 1329
+          }
+        ],
+        "stored_offset": 1329,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0541",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1330,
+            "end": 1345
+          }
+        ],
+        "stored_offset": 1345,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0551",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1346,
+            "end": 1361
+          }
+        ],
+        "stored_offset": 1361,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0561",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1362,
+            "end": 1377
+          }
+        ],
+        "stored_offset": 1377,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0571",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1378,
+            "end": 1393
+          }
+        ],
+        "stored_offset": 1393,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0581",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1394,
+            "end": 1409
+          }
+        ],
+        "stored_offset": 1409,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0591",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1410,
+            "end": 1425
+          }
+        ],
+        "stored_offset": 1425,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_05a1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1426,
+            "end": 1441
+          }
+        ],
+        "stored_offset": 1441,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_05b1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1442,
+            "end": 1457
+          }
+        ],
+        "stored_offset": 1457,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_05c1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1458,
+            "end": 1473
+          }
+        ],
+        "stored_offset": 1473,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_05d1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1474,
+            "end": 1489
+          }
+        ],
+        "stored_offset": 1489,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_05e1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1490,
+            "end": 1505
+          }
+        ],
+        "stored_offset": 1505,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_05f1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1506,
+            "end": 1521
+          }
+        ],
+        "stored_offset": 1521,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0601",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1522,
+            "end": 1537
+          }
+        ],
+        "stored_offset": 1537,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0611",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1538,
+            "end": 1553
+          }
+        ],
+        "stored_offset": 1553,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0621",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1554,
+            "end": 1569
+          }
+        ],
+        "stored_offset": 1569,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0631",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1570,
+            "end": 1585
+          }
+        ],
+        "stored_offset": 1585,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0641",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1586,
+            "end": 1601
+          }
+        ],
+        "stored_offset": 1601,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0651",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1602,
+            "end": 1617
+          }
+        ],
+        "stored_offset": 1617,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0661",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1618,
+            "end": 1633
+          }
+        ],
+        "stored_offset": 1633,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0671",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1634,
+            "end": 1649
+          }
+        ],
+        "stored_offset": 1649,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0681",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1650,
+            "end": 1665
+          }
+        ],
+        "stored_offset": 1665,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0691",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1666,
+            "end": 1681
+          }
+        ],
+        "stored_offset": 1681,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_06a1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1682,
+            "end": 1697
+          }
+        ],
+        "stored_offset": 1697,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_06b1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1698,
+            "end": 1713
+          }
+        ],
+        "stored_offset": 1713,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_06c1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1714,
+            "end": 1729
+          }
+        ],
+        "stored_offset": 1729,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_06d1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1730,
+            "end": 1745
+          }
+        ],
+        "stored_offset": 1745,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_06e1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1746,
+            "end": 1761
+          }
+        ],
+        "stored_offset": 1761,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_06f1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1762,
+            "end": 1777
+          }
+        ],
+        "stored_offset": 1777,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0701",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1778,
+            "end": 1793
+          }
+        ],
+        "stored_offset": 1793,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0711",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1794,
+            "end": 1809
+          }
+        ],
+        "stored_offset": 1809,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0721",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1810,
+            "end": 1825
+          }
+        ],
+        "stored_offset": 1825,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0731",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1826,
+            "end": 1841
+          }
+        ],
+        "stored_offset": 1841,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0741",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1842,
+            "end": 1857
+          }
+        ],
+        "stored_offset": 1857,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0751",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1858,
+            "end": 1873
+          }
+        ],
+        "stored_offset": 1873,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0761",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1874,
+            "end": 1889
+          }
+        ],
+        "stored_offset": 1889,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0771",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1890,
+            "end": 1905
+          }
+        ],
+        "stored_offset": 1905,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0781",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1906,
+            "end": 1921
+          }
+        ],
+        "stored_offset": 1921,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0791",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1922,
+            "end": 1937
+          }
+        ],
+        "stored_offset": 1937,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_07a1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1938,
+            "end": 1953
+          }
+        ],
+        "stored_offset": 1953,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_07b1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1954,
+            "end": 1969
+          }
+        ],
+        "stored_offset": 1969,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_07c1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1970,
+            "end": 1985
+          }
+        ],
+        "stored_offset": 1985,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_07d1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 1986,
+            "end": 2001
+          }
+        ],
+        "stored_offset": 2001,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_07e1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2002,
+            "end": 2017
+          }
+        ],
+        "stored_offset": 2017,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_07f1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2018,
+            "end": 2033
+          }
+        ],
+        "stored_offset": 2033,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0801",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2034,
+            "end": 2049
+          }
+        ],
+        "stored_offset": 2049,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0811",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2050,
+            "end": 2065
+          }
+        ],
+        "stored_offset": 2065,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0821",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2066,
+            "end": 2081
+          }
+        ],
+        "stored_offset": 2081,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0831",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2082,
+            "end": 2097
+          }
+        ],
+        "stored_offset": 2097,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0841",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2098,
+            "end": 2113
+          }
+        ],
+        "stored_offset": 2113,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0851",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2114,
+            "end": 2129
+          }
+        ],
+        "stored_offset": 2129,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0861",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2130,
+            "end": 2145
+          }
+        ],
+        "stored_offset": 2145,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0871",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2146,
+            "end": 2161
+          }
+        ],
+        "stored_offset": 2161,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0881",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2162,
+            "end": 2177
+          }
+        ],
+        "stored_offset": 2177,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0891",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2178,
+            "end": 2193
+          }
+        ],
+        "stored_offset": 2193,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_08a1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2194,
+            "end": 2209
+          }
+        ],
+        "stored_offset": 2209,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_08b1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2210,
+            "end": 2225
+          }
+        ],
+        "stored_offset": 2225,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_08c1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2226,
+            "end": 2241
+          }
+        ],
+        "stored_offset": 2241,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_08d1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2242,
+            "end": 2257
+          }
+        ],
+        "stored_offset": 2257,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_08e1",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2258,
+            "end": 2273
+          }
+        ],
+        "stored_offset": 2273,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0913",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2308,
+            "end": 2323
+          }
+        ],
+        "stored_offset": 2323,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0923",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2324,
+            "end": 2339
+          }
+        ],
+        "stored_offset": 2339,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0933",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2340,
+            "end": 2355
+          }
+        ],
+        "stored_offset": 2355,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0943",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2356,
+            "end": 2371
+          }
+        ],
+        "stored_offset": 2371,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0953",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2372,
+            "end": 2387
+          }
+        ],
+        "stored_offset": 2387,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0963",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2388,
+            "end": 2403
+          }
+        ],
+        "stored_offset": 2403,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0973",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2404,
+            "end": 2419
+          }
+        ],
+        "stored_offset": 2419,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0983",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2420,
+            "end": 2435
+          }
+        ],
+        "stored_offset": 2435,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0993",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2436,
+            "end": 2451
+          }
+        ],
+        "stored_offset": 2451,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_09a3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2452,
+            "end": 2467
+          }
+        ],
+        "stored_offset": 2467,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_09b3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2468,
+            "end": 2483
+          }
+        ],
+        "stored_offset": 2483,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_09c3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2484,
+            "end": 2499
+          }
+        ],
+        "stored_offset": 2499,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_09d3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2500,
+            "end": 2515
+          }
+        ],
+        "stored_offset": 2515,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_09e3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2516,
+            "end": 2531
+          }
+        ],
+        "stored_offset": 2531,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_09f3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2532,
+            "end": 2547
+          }
+        ],
+        "stored_offset": 2547,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0a03",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2548,
+            "end": 2563
+          }
+        ],
+        "stored_offset": 2563,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0a13",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2564,
+            "end": 2579
+          }
+        ],
+        "stored_offset": 2579,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0a23",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2580,
+            "end": 2595
+          }
+        ],
+        "stored_offset": 2595,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0a33",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2596,
+            "end": 2611
+          }
+        ],
+        "stored_offset": 2611,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0a43",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2612,
+            "end": 2627
+          }
+        ],
+        "stored_offset": 2627,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0a53",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2628,
+            "end": 2643
+          }
+        ],
+        "stored_offset": 2643,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0a63",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2644,
+            "end": 2659
+          }
+        ],
+        "stored_offset": 2659,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0a73",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2660,
+            "end": 2675
+          }
+        ],
+        "stored_offset": 2675,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0a83",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2676,
+            "end": 2691
+          }
+        ],
+        "stored_offset": 2691,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0a93",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2692,
+            "end": 2707
+          }
+        ],
+        "stored_offset": 2707,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0aa3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2708,
+            "end": 2723
+          }
+        ],
+        "stored_offset": 2723,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0ab3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2724,
+            "end": 2739
+          }
+        ],
+        "stored_offset": 2739,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0ac3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2740,
+            "end": 2755
+          }
+        ],
+        "stored_offset": 2755,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0ad3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2756,
+            "end": 2771
+          }
+        ],
+        "stored_offset": 2771,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0ae3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2772,
+            "end": 2787
+          }
+        ],
+        "stored_offset": 2787,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0af3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2788,
+            "end": 2803
+          }
+        ],
+        "stored_offset": 2803,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0b03",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2804,
+            "end": 2819
+          }
+        ],
+        "stored_offset": 2819,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0b13",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2820,
+            "end": 2835
+          }
+        ],
+        "stored_offset": 2835,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0b23",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2836,
+            "end": 2851
+          }
+        ],
+        "stored_offset": 2851,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0b33",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2852,
+            "end": 2867
+          }
+        ],
+        "stored_offset": 2867,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0b43",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2868,
+            "end": 2883
+          }
+        ],
+        "stored_offset": 2883,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0b53",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2884,
+            "end": 2899
+          }
+        ],
+        "stored_offset": 2899,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0b63",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2900,
+            "end": 2915
+          }
+        ],
+        "stored_offset": 2915,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0b73",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2916,
+            "end": 2931
+          }
+        ],
+        "stored_offset": 2931,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0b83",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2932,
+            "end": 2947
+          }
+        ],
+        "stored_offset": 2947,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0b93",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2948,
+            "end": 2963
+          }
+        ],
+        "stored_offset": 2963,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0ba3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2964,
+            "end": 2979
+          }
+        ],
+        "stored_offset": 2979,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0bb3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2980,
+            "end": 2995
+          }
+        ],
+        "stored_offset": 2995,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0bc3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 2996,
+            "end": 3011
+          }
+        ],
+        "stored_offset": 3011,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0bd3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3012,
+            "end": 3027
+          }
+        ],
+        "stored_offset": 3027,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0be3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3028,
+            "end": 3043
+          }
+        ],
+        "stored_offset": 3043,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0bf3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3044,
+            "end": 3059
+          }
+        ],
+        "stored_offset": 3059,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0c03",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3060,
+            "end": 3075
+          }
+        ],
+        "stored_offset": 3075,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0c13",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3076,
+            "end": 3091
+          }
+        ],
+        "stored_offset": 3091,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0c23",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3092,
+            "end": 3107
+          }
+        ],
+        "stored_offset": 3107,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0c33",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3108,
+            "end": 3123
+          }
+        ],
+        "stored_offset": 3123,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0c43",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3124,
+            "end": 3139
+          }
+        ],
+        "stored_offset": 3139,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0c53",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3140,
+            "end": 3155
+          }
+        ],
+        "stored_offset": 3155,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0c63",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3156,
+            "end": 3171
+          }
+        ],
+        "stored_offset": 3171,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0c73",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3172,
+            "end": 3187
+          }
+        ],
+        "stored_offset": 3187,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0c83",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3188,
+            "end": 3203
+          }
+        ],
+        "stored_offset": 3203,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0c93",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3204,
+            "end": 3219
+          }
+        ],
+        "stored_offset": 3219,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0ca3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3220,
+            "end": 3235
+          }
+        ],
+        "stored_offset": 3235,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0cb3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3236,
+            "end": 3251
+          }
+        ],
+        "stored_offset": 3251,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0cc3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3252,
+            "end": 3267
+          }
+        ],
+        "stored_offset": 3267,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0cd3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3268,
+            "end": 3283
+          }
+        ],
+        "stored_offset": 3283,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0ce3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3284,
+            "end": 3299
+          }
+        ],
+        "stored_offset": 3299,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0cf3",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3300,
+            "end": 3315
+          }
+        ],
+        "stored_offset": 3315,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0d03",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3316,
+            "end": 3331
+          }
+        ],
+        "stored_offset": 3331,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0d13",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3332,
+            "end": 3347
+          }
+        ],
+        "stored_offset": 3347,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0d23",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3348,
+            "end": 3363
+          }
+        ],
+        "stored_offset": 3363,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0d33",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3364,
+            "end": 3379
+          }
+        ],
+        "stored_offset": 3379,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0d43",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3380,
+            "end": 3395
+          }
+        ],
+        "stored_offset": 3395,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0d53",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3396,
+            "end": 3411
+          }
+        ],
+        "stored_offset": 3411,
+        "stored_width": 1,
+        "endian": "little"
+      },
+      {
+        "name": "csum_0d63",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 3412,
+            "end": 3427
+          }
+        ],
+        "stored_offset": 3427,
+        "stored_width": 1,
+        "endian": "little"
+      }
+    ],
+    "cjk_encoding": null,
+    "repair_supported": true,
+    "tags": [],
+    "validator_hook": "ws_non_blank"
+  }
+}

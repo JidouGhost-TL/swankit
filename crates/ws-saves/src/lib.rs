@@ -217,6 +217,7 @@ impl Format {
                 "primitives",
                 "program",
                 "copy_groups",
+                "schema_rules",
             ];
             let object = definition
                 .as_object()
@@ -752,6 +753,9 @@ impl Format {
     /// Whether this save definition declares a checksum/mirror repair routine
     /// (false for checksum-less `refuse_repair` definitions or programs without `--fix`).
     pub fn repair_supported(&self) -> bool {
+        if let Some(supported) = self.definition["schema_rules"]["repair_supported"].as_bool() {
+            return supported;
+        }
         fn json_contains_str(val: &Json, needle: &str) -> bool {
             match val {
                 Json::String(s) => s == needle,

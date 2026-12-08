@@ -1,1 +1,834 @@
-{"schema":"swankit-save-def/2","id":"Golden_Axe_Japan","implementation":"generated","media":[{"kind":"cartridge-eeprom","sizes":[128]}],"blocks":[],"validity":{"policy":"program","exclude":["work_area","current","working_copy"]},"checksums":{},"primitives":{},"entry":{"mode":"direct","decode":"decode_image","fix":"repair_image"},"fields":[{"name":"signature","medium":"cart EEPROM","offset":0,"size":16,"encoding":"ascii","type":"bytes","meaning":"16-byte ASCII save signature \"GOLDEN AXE      \".","confidence":"confirmed","evidence":"ROM 0x3d7b98..0x3d7bba compares 16 bytes against ROM 0x3b4caa."},{"name":"record_block_a","medium":"cart EEPROM","offset":16,"size":10,"encoding":"bytes","type":"bytes","meaning":"First 10-byte saved game/ranking block (RAM 0x125e..0x1267).","confidence":"confirmed","evidence":"ROM 0x3d7be3..0x3d7bf6 (save) and 0x3d7c46..0x3d7c59 (load) copy 10 bytes."},{"name":"record_block_b","medium":"cart EEPROM","offset":26,"size":10,"encoding":"bytes","type":"bytes","meaning":"Second 10-byte saved game/ranking block (RAM 0x1268..0x1271).","confidence":"confirmed","evidence":"ROM 0x3d7bf9..0x3d7c0c (save) and 0x3d7c5c..0x3d7c6f (load) copy 10 bytes."},{"name":"setting_0188","medium":"cart EEPROM","offset":36,"size":1,"encoding":"u8","type":"unsigned","meaning":"Saved configuration byte (RAM 0x0188).","confidence":"confirmed","evidence":"ROM 0x3d7c0f (save) and 0x3d7c72 (load)."},{"name":"setting_0066","medium":"cart EEPROM","offset":37,"size":1,"encoding":"u8","type":"unsigned","meaning":"Saved configuration byte (RAM 0x0066).","confidence":"confirmed","evidence":"ROM 0x3d7c15 (save) and 0x3d7c78 (load)."},{"name":"setting_00fa","medium":"cart EEPROM","offset":38,"size":1,"encoding":"u8","type":"unsigned","meaning":"Saved configuration byte (RAM 0x00fa).","confidence":"confirmed","evidence":"ROM 0x3d7c1b (save) and 0x3d7c7e (load)."},{"name":"setting_0058","medium":"cart EEPROM","offset":39,"size":1,"encoding":"u8","type":"unsigned","meaning":"Saved configuration byte (RAM 0x0058).","confidence":"confirmed","evidence":"ROM 0x3d7c21 (save) and 0x3d7c84 (load)."},{"name":"unused","medium":"cart EEPROM","offset":40,"size":88,"encoding":"bytes","type":"bytes","meaning":"Unused remainder of 128-byte EEPROM (game only reads/writes 0x28 bytes).","confidence":"confirmed","evidence":"ROM 0x3d7b8c/0x3d7c2c/0x3d7c3e transfer cx=0x28 bytes."}],"records":[],"program":{"t":"Module","body":[{"t":"Assign","targets":[{"t":"Name","id":"MAGIC","ctx":{"t":"Store"}}],"value":{"t":"Bytes","v":[71,79,76,68,69,78,32,65,88,69,32,32,32,32,32,32]},"type_comment":null},{"t":"FunctionDef","name":"decode_image","args":{"t":"arguments","posonlyargs":[],"args":[{"t":"arg","arg":"data","annotation":null,"type_comment":null},{"t":"arg","arg":"name","annotation":null,"type_comment":null}],"vararg":null,"kwonlyargs":[],"kw_defaults":[],"kwarg":null,"defaults":[]},"body":[{"t":"If","test":{"t":"Compare","left":{"t":"Call","func":{"t":"Name","id":"len","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"data","ctx":{"t":"Load"}}],"keywords":[]},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":128,"kind":null}]},"body":[{"t":"Return","value":{"t":"Dict","keys":[{"t":"Constant","value":"valid","kind":null},{"t":"Constant","value":"error","kind":null}],"values":[{"t":"Constant","value":false,"kind":null},{"t":"Constant","value":"expected 128-byte cartridge EEPROM","kind":null}]}}],"orelse":[]},{"t":"Assign","targets":[{"t":"Name","id":"sig_ok","ctx":{"t":"Store"}}],"value":{"t":"Compare","left":{"t":"Call","func":{"t":"Name","id":"bytes","ctx":{"t":"Load"}},"args":[{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Constant","value":0,"kind":null},"upper":{"t":"Constant","value":16,"kind":null},"step":null},"ctx":{"t":"Load"}}],"keywords":[]},"ops":[{"t":"Eq"}],"comparators":[{"t":"Name","id":"MAGIC","ctx":{"t":"Load"}}]},"type_comment":null},{"t":"Return","value":{"t":"Dict","keys":[{"t":"Constant","value":"valid","kind":null},{"t":"Constant","value":"signature_valid","kind":null},{"t":"Constant","value":"signature","kind":null},{"t":"Constant","value":"record_block_a","kind":null},{"t":"Constant","value":"record_block_b","kind":null},{"t":"Constant","value":"setting_0188","kind":null},{"t":"Constant","value":"setting_0066","kind":null},{"t":"Constant","value":"setting_00fa","kind":null},{"t":"Constant","value":"setting_0058","kind":null}],"values":[{"t":"Name","id":"sig_ok","ctx":{"t":"Load"}},{"t":"Name","id":"sig_ok","ctx":{"t":"Load"}},{"t":"Call","func":{"t":"Attribute","value":{"t":"Call","func":{"t":"Name","id":"bytes","ctx":{"t":"Load"}},"args":[{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Constant","value":0,"kind":null},"upper":{"t":"Constant","value":16,"kind":null},"step":null},"ctx":{"t":"Load"}}],"keywords":[]},"attr":"decode","ctx":{"t":"Load"}},"args":[{"t":"Constant","value":"ascii","kind":null},{"t":"Constant","value":"replace","kind":null}],"keywords":[]},{"t":"Call","func":{"t":"Name","id":"list","ctx":{"t":"Load"}},"args":[{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Constant","value":16,"kind":null},"upper":{"t":"Constant","value":26,"kind":null},"step":null},"ctx":{"t":"Load"}}],"keywords":[]},{"t":"Call","func":{"t":"Name","id":"list","ctx":{"t":"Load"}},"args":[{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Constant","value":26,"kind":null},"upper":{"t":"Constant","value":36,"kind":null},"step":null},"ctx":{"t":"Load"}}],"keywords":[]},{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Constant","value":36,"kind":null},"ctx":{"t":"Load"}},{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Constant","value":37,"kind":null},"ctx":{"t":"Load"}},{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Constant","value":38,"kind":null},"ctx":{"t":"Load"}},{"t":"Subscript","value":{"t":"Name","id":"data","ctx":{"t":"Load"}},"slice":{"t":"Constant","value":39,"kind":null},"ctx":{"t":"Load"}}]}}],"decorator_list":[],"returns":null,"type_comment":null,"type_params":[]},{"t":"FunctionDef","name":"repair_image","args":{"t":"arguments","posonlyargs":[],"args":[{"t":"arg","arg":"data","annotation":null,"type_comment":null}],"vararg":null,"kwonlyargs":[],"kw_defaults":[],"kwarg":null,"defaults":[]},"body":[{"t":"If","test":{"t":"Compare","left":{"t":"Call","func":{"t":"Name","id":"len","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"data","ctx":{"t":"Load"}}],"keywords":[]},"ops":[{"t":"NotEq"}],"comparators":[{"t":"Constant","value":128,"kind":null}]},"body":[{"t":"Raise","exc":{"t":"Call","func":{"t":"Name","id":"ValueError","ctx":{"t":"Load"}},"args":[{"t":"Constant","value":"expected 128-byte cartridge EEPROM","kind":null}],"keywords":[]},"cause":null}],"orelse":[]},{"t":"Assign","targets":[{"t":"Name","id":"out","ctx":{"t":"Store"}}],"value":{"t":"Call","func":{"t":"Name","id":"bytearray","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"data","ctx":{"t":"Load"}}],"keywords":[]},"type_comment":null},{"t":"Assign","targets":[{"t":"Subscript","value":{"t":"Name","id":"out","ctx":{"t":"Load"}},"slice":{"t":"Slice","lower":{"t":"Constant","value":0,"kind":null},"upper":{"t":"Constant","value":16,"kind":null},"step":null},"ctx":{"t":"Store"}}],"value":{"t":"Name","id":"MAGIC","ctx":{"t":"Load"}},"type_comment":null},{"t":"Return","value":{"t":"Call","func":{"t":"Name","id":"bytes","ctx":{"t":"Load"}},"args":[{"t":"Name","id":"out","ctx":{"t":"Load"}}],"keywords":[]}}],"decorator_list":[],"returns":null,"type_comment":null,"type_params":[]}],"type_ignores":[]}}
+{
+  "schema": "swankit-save-def/2",
+  "id": "Golden_Axe_Japan",
+  "implementation": "generated",
+  "media": [
+    {
+      "kind": "cartridge-eeprom",
+      "sizes": [
+        128
+      ]
+    }
+  ],
+  "blocks": [],
+  "validity": {
+    "policy": "program",
+    "exclude": [
+      "work_area",
+      "current",
+      "working_copy"
+    ]
+  },
+  "checksums": {},
+  "primitives": {},
+  "entry": {
+    "mode": "direct",
+    "decode": "decode_image",
+    "fix": "repair_image"
+  },
+  "fields": [
+    {
+      "name": "signature",
+      "medium": "cart EEPROM",
+      "offset": 0,
+      "size": 16,
+      "encoding": "ascii",
+      "type": "bytes",
+      "meaning": "16-byte ASCII save signature \"GOLDEN AXE      \".",
+      "confidence": "confirmed",
+      "evidence": "ROM 0x3d7b98..0x3d7bba compares 16 bytes against ROM 0x3b4caa."
+    },
+    {
+      "name": "record_block_a",
+      "medium": "cart EEPROM",
+      "offset": 16,
+      "size": 10,
+      "encoding": "bytes",
+      "type": "bytes",
+      "meaning": "First 10-byte saved game/ranking block (RAM 0x125e..0x1267).",
+      "confidence": "confirmed",
+      "evidence": "ROM 0x3d7be3..0x3d7bf6 (save) and 0x3d7c46..0x3d7c59 (load) copy 10 bytes."
+    },
+    {
+      "name": "record_block_b",
+      "medium": "cart EEPROM",
+      "offset": 26,
+      "size": 10,
+      "encoding": "bytes",
+      "type": "bytes",
+      "meaning": "Second 10-byte saved game/ranking block (RAM 0x1268..0x1271).",
+      "confidence": "confirmed",
+      "evidence": "ROM 0x3d7bf9..0x3d7c0c (save) and 0x3d7c5c..0x3d7c6f (load) copy 10 bytes."
+    },
+    {
+      "name": "setting_0188",
+      "medium": "cart EEPROM",
+      "offset": 36,
+      "size": 1,
+      "encoding": "u8",
+      "type": "unsigned",
+      "meaning": "Saved configuration byte (RAM 0x0188).",
+      "confidence": "confirmed",
+      "evidence": "ROM 0x3d7c0f (save) and 0x3d7c72 (load)."
+    },
+    {
+      "name": "setting_0066",
+      "medium": "cart EEPROM",
+      "offset": 37,
+      "size": 1,
+      "encoding": "u8",
+      "type": "unsigned",
+      "meaning": "Saved configuration byte (RAM 0x0066).",
+      "confidence": "confirmed",
+      "evidence": "ROM 0x3d7c15 (save) and 0x3d7c78 (load)."
+    },
+    {
+      "name": "setting_00fa",
+      "medium": "cart EEPROM",
+      "offset": 38,
+      "size": 1,
+      "encoding": "u8",
+      "type": "unsigned",
+      "meaning": "Saved configuration byte (RAM 0x00fa).",
+      "confidence": "confirmed",
+      "evidence": "ROM 0x3d7c1b (save) and 0x3d7c7e (load)."
+    },
+    {
+      "name": "setting_0058",
+      "medium": "cart EEPROM",
+      "offset": 39,
+      "size": 1,
+      "encoding": "u8",
+      "type": "unsigned",
+      "meaning": "Saved configuration byte (RAM 0x0058).",
+      "confidence": "confirmed",
+      "evidence": "ROM 0x3d7c21 (save) and 0x3d7c84 (load)."
+    },
+    {
+      "name": "unused",
+      "medium": "cart EEPROM",
+      "offset": 40,
+      "size": 88,
+      "encoding": "bytes",
+      "type": "bytes",
+      "meaning": "Unused remainder of 128-byte EEPROM (game only reads/writes 0x28 bytes).",
+      "confidence": "confirmed",
+      "evidence": "ROM 0x3d7b8c/0x3d7c2c/0x3d7c3e transfer cx=0x28 bytes."
+    }
+  ],
+  "records": [],
+  "program": {
+    "t": "Module",
+    "body": [
+      {
+        "t": "Assign",
+        "targets": [
+          {
+            "t": "Name",
+            "id": "MAGIC",
+            "ctx": {
+              "t": "Store"
+            }
+          }
+        ],
+        "value": {
+          "t": "Bytes",
+          "v": [
+            71,
+            79,
+            76,
+            68,
+            69,
+            78,
+            32,
+            65,
+            88,
+            69,
+            32,
+            32,
+            32,
+            32,
+            32,
+            32
+          ]
+        },
+        "type_comment": null
+      },
+      {
+        "t": "FunctionDef",
+        "name": "decode_image",
+        "args": {
+          "t": "arguments",
+          "posonlyargs": [],
+          "args": [
+            {
+              "t": "arg",
+              "arg": "data",
+              "annotation": null,
+              "type_comment": null
+            },
+            {
+              "t": "arg",
+              "arg": "name",
+              "annotation": null,
+              "type_comment": null
+            }
+          ],
+          "vararg": null,
+          "kwonlyargs": [],
+          "kw_defaults": [],
+          "kwarg": null,
+          "defaults": []
+        },
+        "body": [
+          {
+            "t": "If",
+            "test": {
+              "t": "Compare",
+              "left": {
+                "t": "Call",
+                "func": {
+                  "t": "Name",
+                  "id": "len",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "args": [
+                  {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  }
+                ],
+                "keywords": []
+              },
+              "ops": [
+                {
+                  "t": "NotEq"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Constant",
+                  "value": 128,
+                  "kind": null
+                }
+              ]
+            },
+            "body": [
+              {
+                "t": "Return",
+                "value": {
+                  "t": "Dict",
+                  "keys": [
+                    {
+                      "t": "Constant",
+                      "value": "valid",
+                      "kind": null
+                    },
+                    {
+                      "t": "Constant",
+                      "value": "error",
+                      "kind": null
+                    }
+                  ],
+                  "values": [
+                    {
+                      "t": "Constant",
+                      "value": false,
+                      "kind": null
+                    },
+                    {
+                      "t": "Constant",
+                      "value": "expected 128-byte cartridge EEPROM",
+                      "kind": null
+                    }
+                  ]
+                }
+              }
+            ],
+            "orelse": []
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "sig_ok",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Compare",
+              "left": {
+                "t": "Call",
+                "func": {
+                  "t": "Name",
+                  "id": "bytes",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "args": [
+                  {
+                    "t": "Subscript",
+                    "value": {
+                      "t": "Name",
+                      "id": "data",
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    },
+                    "slice": {
+                      "t": "Slice",
+                      "lower": {
+                        "t": "Constant",
+                        "value": 0,
+                        "kind": null
+                      },
+                      "upper": {
+                        "t": "Constant",
+                        "value": 16,
+                        "kind": null
+                      },
+                      "step": null
+                    },
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  }
+                ],
+                "keywords": []
+              },
+              "ops": [
+                {
+                  "t": "Eq"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Name",
+                  "id": "MAGIC",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ]
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Return",
+            "value": {
+              "t": "Dict",
+              "keys": [
+                {
+                  "t": "Constant",
+                  "value": "valid",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "signature_valid",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "signature",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "record_block_a",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "record_block_b",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "setting_0188",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "setting_0066",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "setting_00fa",
+                  "kind": null
+                },
+                {
+                  "t": "Constant",
+                  "value": "setting_0058",
+                  "kind": null
+                }
+              ],
+              "values": [
+                {
+                  "t": "Name",
+                  "id": "sig_ok",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                {
+                  "t": "Name",
+                  "id": "sig_ok",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Attribute",
+                    "value": {
+                      "t": "Call",
+                      "func": {
+                        "t": "Name",
+                        "id": "bytes",
+                        "ctx": {
+                          "t": "Load"
+                        }
+                      },
+                      "args": [
+                        {
+                          "t": "Subscript",
+                          "value": {
+                            "t": "Name",
+                            "id": "data",
+                            "ctx": {
+                              "t": "Load"
+                            }
+                          },
+                          "slice": {
+                            "t": "Slice",
+                            "lower": {
+                              "t": "Constant",
+                              "value": 0,
+                              "kind": null
+                            },
+                            "upper": {
+                              "t": "Constant",
+                              "value": 16,
+                              "kind": null
+                            },
+                            "step": null
+                          },
+                          "ctx": {
+                            "t": "Load"
+                          }
+                        }
+                      ],
+                      "keywords": []
+                    },
+                    "attr": "decode",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [
+                    {
+                      "t": "Constant",
+                      "value": "ascii",
+                      "kind": null
+                    },
+                    {
+                      "t": "Constant",
+                      "value": "replace",
+                      "kind": null
+                    }
+                  ],
+                  "keywords": []
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "list",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [
+                    {
+                      "t": "Subscript",
+                      "value": {
+                        "t": "Name",
+                        "id": "data",
+                        "ctx": {
+                          "t": "Load"
+                        }
+                      },
+                      "slice": {
+                        "t": "Slice",
+                        "lower": {
+                          "t": "Constant",
+                          "value": 16,
+                          "kind": null
+                        },
+                        "upper": {
+                          "t": "Constant",
+                          "value": 26,
+                          "kind": null
+                        },
+                        "step": null
+                      },
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    }
+                  ],
+                  "keywords": []
+                },
+                {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "list",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [
+                    {
+                      "t": "Subscript",
+                      "value": {
+                        "t": "Name",
+                        "id": "data",
+                        "ctx": {
+                          "t": "Load"
+                        }
+                      },
+                      "slice": {
+                        "t": "Slice",
+                        "lower": {
+                          "t": "Constant",
+                          "value": 26,
+                          "kind": null
+                        },
+                        "upper": {
+                          "t": "Constant",
+                          "value": 36,
+                          "kind": null
+                        },
+                        "step": null
+                      },
+                      "ctx": {
+                        "t": "Load"
+                      }
+                    }
+                  ],
+                  "keywords": []
+                },
+                {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "slice": {
+                    "t": "Constant",
+                    "value": 36,
+                    "kind": null
+                  },
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "slice": {
+                    "t": "Constant",
+                    "value": 37,
+                    "kind": null
+                  },
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "slice": {
+                    "t": "Constant",
+                    "value": 38,
+                    "kind": null
+                  },
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                {
+                  "t": "Subscript",
+                  "value": {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "slice": {
+                    "t": "Constant",
+                    "value": 39,
+                    "kind": null
+                  },
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "decorator_list": [],
+        "returns": null,
+        "type_comment": null,
+        "type_params": []
+      },
+      {
+        "t": "FunctionDef",
+        "name": "repair_image",
+        "args": {
+          "t": "arguments",
+          "posonlyargs": [],
+          "args": [
+            {
+              "t": "arg",
+              "arg": "data",
+              "annotation": null,
+              "type_comment": null
+            }
+          ],
+          "vararg": null,
+          "kwonlyargs": [],
+          "kw_defaults": [],
+          "kwarg": null,
+          "defaults": []
+        },
+        "body": [
+          {
+            "t": "If",
+            "test": {
+              "t": "Compare",
+              "left": {
+                "t": "Call",
+                "func": {
+                  "t": "Name",
+                  "id": "len",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "args": [
+                  {
+                    "t": "Name",
+                    "id": "data",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  }
+                ],
+                "keywords": []
+              },
+              "ops": [
+                {
+                  "t": "NotEq"
+                }
+              ],
+              "comparators": [
+                {
+                  "t": "Constant",
+                  "value": 128,
+                  "kind": null
+                }
+              ]
+            },
+            "body": [
+              {
+                "t": "Raise",
+                "exc": {
+                  "t": "Call",
+                  "func": {
+                    "t": "Name",
+                    "id": "ValueError",
+                    "ctx": {
+                      "t": "Load"
+                    }
+                  },
+                  "args": [
+                    {
+                      "t": "Constant",
+                      "value": "expected 128-byte cartridge EEPROM",
+                      "kind": null
+                    }
+                  ],
+                  "keywords": []
+                },
+                "cause": null
+              }
+            ],
+            "orelse": []
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Name",
+                "id": "out",
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "bytearray",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "Name",
+                  "id": "data",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ],
+              "keywords": []
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Assign",
+            "targets": [
+              {
+                "t": "Subscript",
+                "value": {
+                  "t": "Name",
+                  "id": "out",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                },
+                "slice": {
+                  "t": "Slice",
+                  "lower": {
+                    "t": "Constant",
+                    "value": 0,
+                    "kind": null
+                  },
+                  "upper": {
+                    "t": "Constant",
+                    "value": 16,
+                    "kind": null
+                  },
+                  "step": null
+                },
+                "ctx": {
+                  "t": "Store"
+                }
+              }
+            ],
+            "value": {
+              "t": "Name",
+              "id": "MAGIC",
+              "ctx": {
+                "t": "Load"
+              }
+            },
+            "type_comment": null
+          },
+          {
+            "t": "Return",
+            "value": {
+              "t": "Call",
+              "func": {
+                "t": "Name",
+                "id": "bytes",
+                "ctx": {
+                  "t": "Load"
+                }
+              },
+              "args": [
+                {
+                  "t": "Name",
+                  "id": "out",
+                  "ctx": {
+                    "t": "Load"
+                  }
+                }
+              ],
+              "keywords": []
+            }
+          }
+        ],
+        "decorator_list": [],
+        "returns": null,
+        "type_comment": null,
+        "type_params": []
+      }
+    ],
+    "type_ignores": []
+  },
+  "schema_rules": {
+    "outer_guards": [
+      {
+        "kind": "magic",
+        "offset": 0,
+        "bytes": [
+          71,
+          79,
+          76,
+          68,
+          69,
+          78,
+          32,
+          65,
+          88,
+          69,
+          32,
+          32,
+          32,
+          32,
+          32,
+          32
+        ]
+      }
+    ],
+    "checksums": [],
+    "cjk_encoding": null,
+    "repair_supported": true,
+    "tags": []
+  }
+}
