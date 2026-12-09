@@ -34,8 +34,13 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
     })
 }
 
-/// Deterministic encoder for big-endian token-counted bit-flag LZSS streams.
+/// Deterministic encoder for big-endian token-counted bit-flag LZSS streams using a zero flags byte.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
+    encode_with_flags(src, 0)
+}
+
+/// Deterministic encoder for big-endian token-counted bit-flag LZSS streams with an explicit 8-bit header flags byte.
+pub fn encode_with_flags(src: &[u8], flags: u8) -> Result<Vec<u8>> {
     input_size(src)?;
     let mut body = Writer::new();
     let mut tokens: u16 = 0;
@@ -145,7 +150,7 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
         flush_lits(&mut enc, &mut tokens, pending_start, pending_lits)?;
     }
 
-    body.u8(0);
+    body.u8(flags);
     body.u16_be(tokens);
     body.bytes(&enc.out);
     Ok(body.into_vec())

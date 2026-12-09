@@ -42,6 +42,9 @@ pub(crate) struct AssetFraming {
     pub format_header: Vec<u8>,
     /// Trailing decoded framing bytes stripped after codec decode (`format.trailer_bytes`).
     pub format_trailer: Vec<u8>,
+    /// Codec-internal stream header tag/flags word captured during decode so
+    /// replacement preserves it instead of zeroing it.
+    pub codec_tag: Option<u16>,
 }
 
 fn lzss_u16_params(asset: &Asset) -> Result<(u16, lzss_u16_zero::Prehistory)> {
@@ -636,6 +639,7 @@ pub(crate) fn decode_asset_with_framing(
     let codec_offset = offset
         .checked_add(codec_head)
         .ok_or_else(|| malformed(format!("{id}: offset + codec_params.header_bytes overflow")))?;
+    let mut codec_tag = None;
     let (length, codec_trailer, decoded) = 'decode: {
         let outcome = match asset.codec {
             Codec::Raw => {
@@ -712,8 +716,16 @@ pub(crate) fn decode_asset_with_framing(
             }
             Codec::Lzss11_5 => lzss_11_5::decode(window, MAX_DECODED)?,
             Codec::Flag16Distance11 => flag16_distance11::decode(window, MAX_DECODED)?,
-            Codec::PlanarRle => planar_rle::decode(window, MAX_DECODED)?,
-            Codec::LzssTokenBe => lzss_token_be::decode(window, MAX_DECODED)?,
+            Codec::PlanarRle => {
+                let outcome = planar_rle::decode(window, MAX_DECODED)?;
+                codec_tag = Some(u16::from_le_bytes([window[0], window[1]]));
+                outcome
+            }
+            Codec::LzssTokenBe => {
+                let outcome = lzss_token_be::decode(window, MAX_DECODED)?;
+                codec_tag = Some(u16::from(window[0]));
+                outcome
+            }
             Codec::NibbleLzssRing8 => nibble_lzss_ring8::decode(window, MAX_DECODED)?,
             Codec::ByteLzssRing8 => byte_lzss_ring8::decode(window, MAX_DECODED)?,
             Codec::ZeroRle16 => {
@@ -763,7 +775,11 @@ pub(crate) fn decode_asset_with_framing(
                 rle16_bit15::decode(window, MAX_ASSET_BYTES)?
             }
             Codec::TileXorPack => tile_xor_pack::decode(window, MAX_DECODED)?,
-            Codec::Lzss11_5Direct => lzss_11_5_direct::decode(window, MAX_DECODED)?,
+            Codec::Lzss11_5Direct => {
+                let outcome = lzss_11_5_direct::decode(window, MAX_DECODED)?;
+                codec_tag = Some(u16::from_le_bytes([window[2], window[3]]));
+                outcome
+            }
             Codec::HuffmanStatic => {
                 let (tree_offset, tree_length, decoded_length) = huffman_static_params(asset)?;
                 if decoded_length.is_none() && declared.is_none() {
@@ -953,6 +969,7 @@ pub(crate) fn decode_asset_with_framing(
             codec_trailer,
             format_header,
             format_trailer,
+            codec_tag,
         },
     ))
 }
@@ -1615,9 +1632,13 @@ pub(crate) fn encode_payload_with_framing(
         ))),
         Codec::PlanarRle => {
             let (w, h, bpp) = planar_rle_geometry(asset, decoded.len())?;
-            planar_rle::encode(decoded, 0, w, h, bpp)
+            let flags = framing.and_then(|f| f.codec_tag).unwrap_or(0);
+            planar_rle::encode(decoded, flags, w, h, bpp)
         }
-        Codec::LzssTokenBe => lzss_token_be::encode(decoded),
+        Codec::LzssTokenBe => {
+            let flags = framing.and_then(|f| f.codec_tag).unwrap_or(0) as u8;
+            lzss_token_be::encode_with_flags(decoded, flags)
+        }
         Codec::LzssBeUnits => Err(malformed(format!(
             "{}: ws-lzss-be-units assets are decode-only",
             asset.id
@@ -1669,7 +1690,10 @@ pub(crate) fn encode_payload_with_framing(
         }
         Codec::Rle16Bit15 => rle16_bit15::encode(decoded),
         Codec::TileXorPack => tile_xor_pack::encode(decoded),
-        Codec::Lzss11_5Direct => lzss_11_5_direct::encode(decoded),
+        Codec::Lzss11_5Direct => {
+            let tag = framing.and_then(|f| f.codec_tag).unwrap_or(0);
+            lzss_11_5_direct::encode_with_tag(decoded, tag)
+        }
         Codec::HuffmanStatic => {
             let (_, _, decoded_length) = huffman_static_params(asset)?;
             if let Some(size) = decoded_length {
@@ -2209,5 +2233,160 @@ mod tests {
                 "{id}: unexpected error: {err}"
             );
         }
+    }
+
+    #[test]
+    fn lzss_11_5_direct_replace_preserves_stream_header_tag() {
+        let orig_payload: Vec<u8> = (0..64u8).map(|i| (i / 4).wrapping_mul(11)).collect();
+        let tag_bytes = [0x61u8, 0x73u8];
+        let tag = u16::from_le_bytes(tag_bytes);
+        let compressed =
+            ws_compress::lzss_11_5_direct::encode_with_tag(&orig_payload, tag).unwrap();
+        assert_eq!(&compressed[2..4], &tag_bytes);
+
+        let mut rom = vec![0u8; 65536];
+        let offset = 0x200usize;
+        rom[offset..offset + compressed.len()].copy_from_slice(&compressed);
+        crate::fix_checksum(&mut rom).unwrap();
+        let sha = sha256_hex(&rom);
+
+        let doc = serde_json::json!({
+            "schema": crate::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha },
+            "assets": [{
+                "id": "tagged_tiles",
+                "kind": "tiles",
+                "offset": offset,
+                "length": compressed.len(),
+                "codec": "ws-lzss-11-5-direct",
+                "format": { "bpp": 2, "layout": "planar", "width": 4 }
+            }]
+        });
+        let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+        let cm = Charmaps::default();
+
+        let (stored, framing) = decode_asset_with_framing(&map, &cm, &rom, "tagged_tiles").unwrap();
+        assert_eq!(stored.decoded, orig_payload);
+        assert_eq!(framing.codec_tag, Some(tag));
+
+        // Standalone encode_payload still defaults to a zero 2-byte header tag.
+        let new_payload = vec![0x55u8; 64];
+        let standalone = encode_payload(map.asset("tagged_tiles").unwrap(), &new_payload).unwrap();
+        assert_eq!(&standalone[2..4], &[0x00, 0x00]);
+
+        // Full replace() preserves the original 2-byte header tag in the ROM and decodes cleanly.
+        let rep = crate::Replacement {
+            id: "tagged_tiles".into(),
+            input: crate::ReplaceInput::Bytes(new_payload.clone()),
+        };
+        let outcome = crate::replace(&map, &cm, &rom, &rep).unwrap();
+        assert_eq!(
+            &outcome.rom[offset + 2..offset + 4],
+            &tag_bytes,
+            "2-byte lzss-11-5-direct header tag must be preserved in replaced ROM"
+        );
+        let raw_dec =
+            ws_compress::lzss_11_5_direct::decode(&outcome.rom[offset..], MAX_DECODED).unwrap();
+        assert_eq!(raw_dec.bytes, new_payload);
+        let (redecoded, reframing) =
+            decode_asset_with_framing(&outcome.map, &cm, &outcome.rom, "tagged_tiles").unwrap();
+        assert_eq!(redecoded.decoded, new_payload);
+        assert_eq!(reframing.codec_tag, Some(tag));
+    }
+
+    #[test]
+    fn sibling_stream_header_tags_preserved_on_replace() {
+        let orig_tiles: Vec<u8> = (0..32u8).map(|i| i.wrapping_mul(5)).collect();
+        let planar_flags = 0x1234u16;
+        let planar_enc =
+            ws_compress::planar_rle::encode(&orig_tiles, planar_flags, 2, 1, 2).unwrap();
+        assert_eq!(&planar_enc[0..2], &planar_flags.to_le_bytes());
+
+        let token_flags = 0x5Au8;
+        let orig_blob: Vec<u8> = (0..64u8).map(|i| (i / 3).wrapping_mul(7)).collect();
+        let token_enc =
+            ws_compress::lzss_token_be::encode_with_flags(&orig_blob, token_flags).unwrap();
+        assert_eq!(token_enc[0], token_flags);
+
+        let mut rom = vec![0u8; 65536];
+        let planar_off = 0x200usize;
+        let token_off = 0x400usize;
+        rom[planar_off..planar_off + planar_enc.len()].copy_from_slice(&planar_enc);
+        rom[token_off..token_off + token_enc.len()].copy_from_slice(&token_enc);
+        crate::fix_checksum(&mut rom).unwrap();
+        let sha = sha256_hex(&rom);
+
+        let doc = serde_json::json!({
+            "schema": crate::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha },
+            "assets": [
+                {
+                    "id": "planar_tagged",
+                    "kind": "tiles",
+                    "offset": planar_off,
+                    "length": planar_enc.len(),
+                    "codec": "ws-planar-rle",
+                    "format": { "bpp": 2, "layout": "planar", "width": 2, "height": 1 }
+                },
+                {
+                    "id": "token_tagged",
+                    "kind": "other",
+                    "offset": token_off,
+                    "length": token_enc.len(),
+                    "codec": "ws-lzss-token-be"
+                }
+            ]
+        });
+        let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+        let cm = Charmaps::default();
+
+        // Replace planar-rle asset and verify flags preserved.
+        let new_tiles = vec![0xAAu8; 32];
+        let standalone_planar =
+            encode_payload(map.asset("planar_tagged").unwrap(), &new_tiles).unwrap();
+        assert_eq!(&standalone_planar[0..2], &[0x00, 0x00]);
+        let out_planar = crate::replace(
+            &map,
+            &cm,
+            &rom,
+            &crate::Replacement {
+                id: "planar_tagged".into(),
+                input: crate::ReplaceInput::Bytes(new_tiles.clone()),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            &out_planar.rom[planar_off..planar_off + 2],
+            &planar_flags.to_le_bytes()
+        );
+        assert_eq!(
+            decode_asset(&out_planar.map, &cm, &out_planar.rom, "planar_tagged")
+                .unwrap()
+                .decoded,
+            new_tiles
+        );
+
+        // Replace lzss-token-be asset and verify flags byte preserved.
+        let new_blob = vec![0x42u8; 64];
+        let standalone_token =
+            encode_payload(map.asset("token_tagged").unwrap(), &new_blob).unwrap();
+        assert_eq!(standalone_token[0], 0x00);
+        let out_token = crate::replace(
+            &map,
+            &cm,
+            &rom,
+            &crate::Replacement {
+                id: "token_tagged".into(),
+                input: crate::ReplaceInput::Bytes(new_blob.clone()),
+            },
+        )
+        .unwrap();
+        assert_eq!(out_token.rom[token_off], token_flags);
+        assert_eq!(
+            decode_asset(&out_token.map, &cm, &out_token.rom, "token_tagged")
+                .unwrap()
+                .decoded,
+            new_blob
+        );
     }
 }
