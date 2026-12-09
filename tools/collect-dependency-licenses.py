@@ -68,6 +68,24 @@ SHARED_FORMATKIT_ARCHIVES = {
         "commit": "20be5ddc39cbc1d98c5953c770bf04f3bb0b8555",
         "notices": PATCH_WORKSPACE_NOTICES,
     },
+    ("formatkit-audio", "0.2.3"): {
+        "checksum": "ba4b7386739759caffdf50f00ce88dad5546f84aee9937588874451ef8360a03",
+        "core_checksum": "12e8478148ecb398a709dc5687d5492de4e44f354854746d2959c30150bb9431",
+        "commit": "effd06a9a7044aeb27332bb32b0e2c15b6c88fa6",
+        "notices": PATCH_WORKSPACE_NOTICES,
+    },
+    ("formatkit-image", "0.2.3"): {
+        "checksum": "710e4ec4fd785eb5e3c199fccba0756a1901b502b4db358a40cbe65a472f8548",
+        "core_checksum": "12e8478148ecb398a709dc5687d5492de4e44f354854746d2959c30150bb9431",
+        "commit": "effd06a9a7044aeb27332bb32b0e2c15b6c88fa6",
+        "notices": PATCH_WORKSPACE_NOTICES,
+    },
+    ("formatkit-schema", "0.2.3"): {
+        "checksum": "89c071cad2cd82e3931b680244a745b271ee241e5a966ffb9c66273b201e3e84",
+        "core_checksum": "12e8478148ecb398a709dc5687d5492de4e44f354854746d2959c30150bb9431",
+        "commit": "effd06a9a7044aeb27332bb32b0e2c15b6c88fa6",
+        "notices": PATCH_WORKSPACE_NOTICES,
+    },
 }
 
 

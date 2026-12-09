@@ -2,6 +2,14 @@
 
 All notable changes to `swankit` are documented in this file.
 
+## [0.2.6] - 2026-12-09
+
+### Fixed
+- **Schema Bridge & Save Validation (`ws-saves`, `swankit`, `ws-assets`)**: Fixed schema diff typing, repair guard validation, slot activation, and raw-byte blank checks.
+
+### Changed
+- **Dependencies**: Upgraded workspace dependencies to `formatkit` `=0.2.3`.
+
 ## [0.2.5] - 2026-12-08
 
 ### Changed

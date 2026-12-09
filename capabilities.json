@@ -1,5 +1,5 @@
 {
-  "formatkit_version": "0.2.2",
+  "formatkit_version": "0.2.3",
   "formats": [
     {
       "capabilities": [
@@ -1038,5 +1038,5 @@
   ],
   "schema": "formatkit.capabilities.v1",
   "tool": "swankit",
-  "version": "0.2.5"
+  "version": "0.2.6"
 }
