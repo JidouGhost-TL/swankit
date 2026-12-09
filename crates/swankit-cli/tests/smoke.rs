@@ -1276,3 +1276,66 @@ fn lzs2_asset_map_is_extractable_and_refuses_replacement() {
     .success());
     assert!(!std::path::Path::new(&rejected).exists());
 }
+
+#[test]
+fn checksum_cli_verifies_and_fixes_rom_footer() {
+    let fixture = Fixture::new();
+    let mut rom = vec![0u8; 65536];
+    let n = rom.len();
+    // Minimal valid WonderSwan footer with intentionally wrong checksum.
+    rom[n - 16] = 0xea;
+    rom[n - 10] = 0x01; // publisher
+    rom[n - 9] = 0x01; // color
+    rom[n - 8] = 0x01; // game id
+    rom[n - 6] = 0x02; // 4 Mbit declared
+    rom[n - 2..].copy_from_slice(&0xdead_u16.to_le_bytes());
+
+    let bad_rom = fixture.put("bad.wsc", &rom);
+
+    // Help works.
+    let help = ok(&["checksum", "--help"]);
+    assert!(String::from_utf8_lossy(&help.stdout).contains("checksum ROM"));
+
+    // Verify-only reports invalid checksum.
+    let check = value(&["checksum", &bad_rom, "--json"]);
+    assert_eq!(check["valid"], false);
+    assert_eq!(check["fixed"], false);
+    assert_eq!(check["checksum_footer"], 0xdead);
+    assert_ne!(check["checksum_computed"], 0xdead);
+
+    // --output without --fix is refused.
+    let fixed_path = fixture.path("fixed.wsc");
+    assert!(!command(&["checksum", &bad_rom, "--output", &fixed_path])
+        .status
+        .success());
+
+    // --fix --output writes a valid ROM.
+    let fixed = value(&[
+        "checksum",
+        &bad_rom,
+        "--fix",
+        "--output",
+        &fixed_path,
+        "--json",
+    ]);
+    assert_eq!(fixed["fixed"], true);
+    assert_eq!(fixed["was_valid"], false);
+    assert_eq!(fixed["valid"], true);
+    assert_eq!(fixed["checksum_before"], 0xdead);
+    assert_eq!(fixed["checksum_after"], check["checksum_computed"]);
+
+    // Verify-only on the fixed ROM reports valid.
+    let recheck = value(&["checksum", &fixed_path, "--json"]);
+    assert_eq!(recheck["valid"], true);
+    assert_eq!(recheck["checksum_footer"], fixed["checksum_after"]);
+
+    // In-place --fix without --force refuses to overwrite.
+    assert!(!command(&["checksum", &bad_rom, "--fix"]).status.success());
+
+    // In-place --fix --force overwrites cleanly.
+    let inplace = value(&["checksum", &bad_rom, "--fix", "--force", "--json"]);
+    assert_eq!(inplace["valid"], true);
+    assert_eq!(inplace["fixed"], true);
+    let recheck_inplace = value(&["checksum", &bad_rom, "--json"]);
+    assert_eq!(recheck_inplace["valid"], true);
+}

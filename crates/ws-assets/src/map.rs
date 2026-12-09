@@ -1057,11 +1057,8 @@ impl AssetMap {
                     )));
                 }
             }
-            for p in a.relations.palette.iter().chain(&a.relations.palettes) {
-                if !ids.contains(p.as_str()) && !self.palettes.contains_key(p) {
-                    return Err(malformed(format!("{}: unknown palette {p:?}", a.id)));
-                }
-            }
+            // Palette relations may point to IDs omitted from a subset map;
+            // rendering/extraction falls back to grayscale while verify() flags dangling targets.
             if let Some(c) = &a.relations.charmap {
                 if !self.charmaps.contains_key(c) {
                     return Err(malformed(format!("{}: unknown charmap {c:?}", a.id)));

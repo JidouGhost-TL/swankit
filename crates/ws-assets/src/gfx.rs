@@ -52,6 +52,25 @@ fn grayscale(colors: usize) -> [Rgba; 16] {
     out
 }
 
+fn is_all_black(palette: &[Rgba; 16], colors: usize) -> bool {
+    let n = colors.clamp(1, 16);
+    palette[..n]
+        .iter()
+        .all(|c| c[0] == 0 && c[1] == 0 && c[2] == 0)
+}
+
+fn fallback_if_all_black(palette: [Rgba; 16], colors: usize) -> [Rgba; 16] {
+    if is_all_black(&palette, colors) {
+        grayscale(colors)
+    } else {
+        palette
+    }
+}
+
+fn has_palette_target(map: &AssetMap, name: &str) -> bool {
+    map.palettes.contains_key(name) || map.asset(name).is_ok()
+}
+
 /// Hardware palettes provided by palette assets and inline palettes.
 pub fn palette_colors(
     map: &AssetMap,
@@ -154,7 +173,7 @@ pub fn palette_colors(
     Ok(set)
 }
 
-fn preview_palette(
+pub(crate) fn preview_palette(
     map: &AssetMap,
     charmaps: &Charmaps,
     rom: &[u8],
@@ -164,14 +183,18 @@ fn preview_palette(
     let Some(name) = asset.relations.palette.as_deref() else {
         return Ok(grayscale(colors));
     };
+    if !has_palette_target(map, name) {
+        return Ok(grayscale(colors));
+    }
     let index = asset.format.palette_index.unwrap_or_default().usize()?;
     let set = palette_colors(map, charmaps, rom, &[name])?;
-    set.get(index).copied().flatten().ok_or_else(|| {
+    let pal = set.get(index).copied().flatten().ok_or_else(|| {
         malformed(format!(
             "{}: preview palette {index} not provided",
             asset.id
         ))
-    })
+    })?;
+    Ok(fallback_if_all_black(pal, colors))
 }
 
 /// A tile set's decoded tiles plus the geometry used to draw it as a sheet.
@@ -504,6 +527,7 @@ fn scene_palettes(
     charmaps: &Charmaps,
     rom: &[u8],
     asset: &Asset,
+    colors: usize,
 ) -> Result<PaletteSet> {
     let names: Vec<&str> = asset
         .relations
@@ -511,13 +535,16 @@ fn scene_palettes(
         .iter()
         .chain(&asset.relations.palettes)
         .map(String::as_str)
+        .filter(|name| has_palette_target(map, name))
         .collect();
     if names.is_empty() {
-        let mut set: PaletteSet = vec![None; PALETTES];
-        set.iter_mut().for_each(|p| *p = Some(grayscale(4)));
-        return Ok(set);
+        return Ok(vec![Some(grayscale(colors)); PALETTES]);
     }
-    palette_colors(map, charmaps, rom, &names)
+    let mut set = palette_colors(map, charmaps, rom, &names)?;
+    for pal in set.iter_mut().flatten() {
+        *pal = fallback_if_all_black(*pal, colors);
+    }
+    Ok(set)
 }
 
 fn cell_pixel(vram: &Vram, e: MapEntry, x: usize, y: usize) -> Option<u8> {
@@ -532,7 +559,7 @@ pub fn render_tilemap(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str)
     let asset = map.asset(id)?;
     let c = cells(map, charmaps, rom, asset)?;
     let v = vram(map, charmaps, rom, asset)?;
-    let pals = scene_palettes(map, charmaps, rom, asset)?;
+    let pals = scene_palettes(map, charmaps, rom, asset, v.format.colors())?;
     let mut image = blank(c.width * 8, c.height * 8, [255, 0, 255, 255])?;
     for (i, e) in c.entries.iter().enumerate() {
         let pal = pals[usize::from(e.palette)];
@@ -651,7 +678,7 @@ fn draw_layer(
     let asset = map.asset(&layer.tilemap)?;
     let c = cells(map, charmaps, rom, asset)?;
     let v = vram(map, charmaps, rom, asset)?;
-    let pals = scene_palettes(map, charmaps, rom, asset)?;
+    let pals = scene_palettes(map, charmaps, rom, asset, v.format.colors())?;
     for (i, e) in c.entries.iter().enumerate() {
         let Some(pal) = pals[usize::from(e.palette)] else {
             continue;
@@ -705,11 +732,9 @@ fn screen_sprites(
             s.x = (i32::from(s.x) + t.x).rem_euclid(256) as u8;
             s.y = (i32::from(s.y) + t.y).rem_euclid(256) as u8;
         }
-        resources.push((
-            sprites,
-            vram(map, charmaps, rom, asset)?,
-            scene_palettes(map, charmaps, rom, asset)?,
-        ));
+        let v = vram(map, charmaps, rom, asset)?;
+        let pals = scene_palettes(map, charmaps, rom, asset, v.format.colors())?;
+        resources.push((sprites, v, pals));
     }
     let placed: Vec<Placed> = resources
         .iter()
@@ -949,7 +974,7 @@ pub(crate) fn unrender_tilemap_with(
     let asset = map.asset(id)?;
     let c = cells(map, charmaps, rom, asset)?;
     let v = vram(map, charmaps, rom, asset)?;
-    let pals = scene_palettes(map, charmaps, rom, asset)?;
+    let pals = scene_palettes(map, charmaps, rom, asset, v.format.colors())?;
     if image.width as usize != c.width * 8 || image.height as usize != c.height * 8 {
         return Err(malformed(format!(
             "{id}: image must be {}x{} like the extracted tilemap",
@@ -1306,9 +1331,13 @@ pub fn render_tilemap_with_options(
     let c = cells(map, charmaps, rom, asset)?;
     let v = vram(map, charmaps, rom, asset)?;
     let pals = if let Some(pal_id) = options.palette_id.filter(|s| !s.is_empty()) {
-        palette_colors(map, charmaps, rom, &[pal_id])?
+        let mut set = palette_colors(map, charmaps, rom, &[pal_id])?;
+        for pal in set.iter_mut().flatten() {
+            *pal = fallback_if_all_black(*pal, v.format.colors());
+        }
+        set
     } else {
-        scene_palettes(map, charmaps, rom, asset)?
+        scene_palettes(map, charmaps, rom, asset, v.format.colors())?
     };
     let fallback_pal = pals
         .iter()
@@ -1416,7 +1445,8 @@ pub fn render_tilemap_composite(
 
     // Resolve palettes (explicit palette_id -> tilemap relations -> tileset relation -> grayscale).
     let mut palettes: [Option<[Rgba; 16]>; PALETTES] = [None; PALETTES];
-    let pal_names: Vec<&str> = if let Some(id) = params.palette_id.filter(|s| !s.is_empty()) {
+    let explicit_palette = params.palette_id.filter(|s| !s.is_empty());
+    let pal_names: Vec<&str> = if let Some(id) = explicit_palette {
         vec![id]
     } else if let Some(asset) = params.tm_asset.filter(|a| !a.relations.palettes.is_empty()) {
         asset
@@ -1424,10 +1454,19 @@ pub fn render_tilemap_composite(
             .palettes
             .iter()
             .map(String::as_str)
+            .filter(|name| has_palette_target(map, name))
             .collect()
-    } else if let Some(p) = params.tm_asset.and_then(|a| a.relations.palette.as_deref()) {
+    } else if let Some(p) = params
+        .tm_asset
+        .and_then(|a| a.relations.palette.as_deref())
+        .filter(|name| has_palette_target(map, name))
+    {
         vec![p]
-    } else if let Some(p) = params.ts_asset.and_then(|a| a.relations.palette.as_deref()) {
+    } else if let Some(p) = params
+        .ts_asset
+        .and_then(|a| a.relations.palette.as_deref())
+        .filter(|name| has_palette_target(map, name))
+    {
         vec![p]
     } else {
         Vec::new()
@@ -1436,7 +1475,7 @@ pub fn render_tilemap_composite(
     if !pal_names.is_empty() {
         let loaded_pals = palette_colors(map, charmaps, rom, &pal_names)?;
         for (dst, src) in palettes.iter_mut().zip(loaded_pals) {
-            *dst = src;
+            *dst = src.map(|p| fallback_if_all_black(p, format.colors()));
         }
     }
     let fallback_pal = palettes

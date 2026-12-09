@@ -1382,15 +1382,6 @@ fn kind_from_name(name: &str) -> Option<Kind> {
 }
 
 fn infer_kind(entry: &FormatkitEntry) -> Kind {
-    if let Some(inner) = entry
-        .mapping
-        .as_ref()
-        .and_then(|m| m.inner_format.as_deref())
-    {
-        if let Some(k) = kind_from_name(inner) {
-            return k;
-        }
-    }
     if let Some(fid) = entry.format_id.as_deref() {
         if fid.starts_with("ws.tiles.") {
             return Kind::Tiles;
@@ -1424,6 +1415,15 @@ fn infer_kind(entry: &FormatkitEntry) -> Kind {
         }
         if fid.starts_with("ws.data.table") || fid == "ws.data.schema" {
             return Kind::DataTable;
+        }
+    }
+    if let Some(inner) = entry
+        .mapping
+        .as_ref()
+        .and_then(|m| m.inner_format.as_deref())
+    {
+        if let Some(k) = kind_from_name(inner) {
+            return k;
         }
     }
     match entry.mapping.as_ref().map(|m| m.kind) {

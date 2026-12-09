@@ -32,6 +32,7 @@ impl Args {
                     | "--skip-validation"
                     | "--no-repair"
                     | "--auto-link"
+                    | "--fix"
             ) {
                 if !out.flags.insert(word.clone()) {
                     return Err(format!("duplicate option: {word}").into());

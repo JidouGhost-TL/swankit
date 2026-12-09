@@ -98,24 +98,7 @@ pub(crate) fn font_palette(
         FontFormat::Bpp2 => 4,
         _ => 16,
     };
-    let palette: Vec<[u8; 4]> = match asset.relations.palette.as_deref() {
-        Some(name) => {
-            let index = asset.format.palette_index.unwrap_or_default().usize()?;
-            palette_colors(map, charmaps, rom, &[name])?
-                .get(index)
-                .copied()
-                .flatten()
-                .ok_or_else(|| malformed(format!("{}: preview palette missing", asset.id)))?
-                .to_vec()
-        }
-        None => (0..16)
-            .map(|i| {
-                let g = 255 - (i.min(colors - 1) * 255 / (colors - 1)) as u8;
-                [g, g, g, 255]
-            })
-            .collect(),
-    };
-    Ok(palette)
+    Ok(crate::gfx::preview_palette(map, charmaps, rom, asset, colors)?.to_vec())
 }
 
 /// Render decoded font bytes as a glyph sheet with optional palette override

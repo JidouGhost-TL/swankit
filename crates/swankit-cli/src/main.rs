@@ -34,6 +34,7 @@ const HELP: &str = "swankit: WonderSwan format tools
   --version, -V [--json] (show package version or build identity JSON)
   capabilities [--json]
   info ROM [--json]
+  checksum ROM [--fix] [--output ROM] [--force] [--json]
   detect FILE... [--json]
   tiles FILE --format 2bpp|4bpp-planar|4bpp-packed --offset N --length N --output PNG
   tiles SNAPSHOT --snapshot [--color] [--profile hardware|java] [--line-ports FILE] --output PNG
@@ -172,8 +173,8 @@ fn command_help(words: &[String]) -> Result<bool> {
         }
         ["wg-adapter"] => wg::ADAPTER_HELP.to_owned(),
         ["wg-decode"] => wg::DECODE_HELP.to_owned(),
-        ["info" | "detect" | "capabilities" | "tiles" | "extract" | "patch" | "wg-server"
-        | "interop"]
+        ["info" | "checksum" | "detect" | "capabilities" | "tiles" | "extract" | "patch"
+        | "wg-server" | "interop"]
         | ["extract", "text" | "font" | "sound" | "codec"]
         | ["patch", "apply" | "create"] => {
             let prefix = path.join(" ");
@@ -306,6 +307,58 @@ fn run(words: Vec<String>) -> Result<()> {
                 info.game_id, info.version, info.mapper, info.save, info.checksum_footer, info.checksum_computed, info.checksum_ok,
                 info.orientation, info.bus_width, info.rom_speed_cycles, info.declared_rom_bytes, info.declared_size_matches, info.reset_segment, info.reset_offset);
             emit(&serde_json::to_value(info)?, &plain, json_mode, None, false)
+        }
+        "checksum" => {
+            let fix = a.flag("--fix");
+            let output = a.value("--output");
+            let force = a.flag("--force");
+            a.finish(2)?;
+            if output.is_some() && !fix {
+                return Err("--output requires --fix".into());
+            }
+            let input_path = &a.positional[1];
+            let mut bytes = io::read(input_path, MAX_FILE)?;
+            let info = Toolkit::new()?.info(&bytes)?;
+            if !fix {
+                let value = json!({
+                    "rom": input_path,
+                    "bytes": bytes.len(),
+                    "checksum_footer": info.checksum_footer,
+                    "checksum_footer_hex": format!("{:04x}", info.checksum_footer),
+                    "checksum_computed": info.checksum_computed,
+                    "checksum_computed_hex": format!("{:04x}", info.checksum_computed),
+                    "valid": info.checksum_ok,
+                    "fixed": false,
+                });
+                let plain = format!(
+                    "Checksum: {:04x}, computed: {:04x}, valid: {}",
+                    info.checksum_footer, info.checksum_computed, info.checksum_ok
+                );
+                emit(&value, &plain, json_mode, None, false)
+            } else {
+                let fixed_sum = ws_assets::fix_checksum(&mut bytes)?;
+                let target = output.as_deref().unwrap_or(input_path);
+                io::write(target, &bytes, force)?;
+                let value = json!({
+                    "rom": input_path,
+                    "output": target,
+                    "bytes": bytes.len(),
+                    "checksum_before": info.checksum_footer,
+                    "checksum_before_hex": format!("{:04x}", info.checksum_footer),
+                    "checksum_after": fixed_sum,
+                    "checksum_after_hex": format!("{:04x}", fixed_sum),
+                    "was_valid": info.checksum_ok,
+                    "valid": true,
+                    "fixed": true,
+                });
+                let plain = format!(
+                    "Checksum: {:04x} -> {:04x} (wrote {} bytes to {target})",
+                    info.checksum_footer,
+                    fixed_sum,
+                    bytes.len()
+                );
+                emit(&value, &plain, json_mode, None, false)
+            }
         }
         "detect" => {
             if a.positional.len() < 2 {
