@@ -200,7 +200,22 @@ impl Toolkit {
             )?;
         }
         if options.repair {
-            definition.fix_with_context(&mut candidate, name, context)?;
+            if let Err(err) = definition.fix_with_context(&mut candidate, name, context) {
+                let allow_skip = options.skip_validation
+                    && definition
+                        .verify_schema_with_context(&candidate, context)
+                        .is_ok_and(|report| {
+                            let is_blank = candidate.iter().all(|&b| b == 0x00)
+                                || candidate.iter().all(|&b| b == 0xFF);
+                            report.outer_guards_ok
+                                && report.inner_guards_ok
+                                && report.checksums.is_empty()
+                                && !is_blank
+                        });
+                if !allow_skip {
+                    return Err(err);
+                }
+            }
         }
         if check_usable
             && !options.skip_validation

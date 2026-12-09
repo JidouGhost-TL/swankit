@@ -47,6 +47,7 @@ type ValidatorFn<'a> =
 /// Host extension hooks for WonderSwan save schemas.
 pub struct WsSaveHooks<'a> {
     context: Option<&'a DecodeContext>,
+    raw_bytes: Option<&'a [u8]>,
     digest: WsDigestProvider,
     charmaps: BTreeMap<String, Charmap>,
     validators: BTreeMap<String, ValidatorFn<'a>>,
@@ -65,6 +66,7 @@ impl<'a> WsSaveHooks<'a> {
     pub fn new() -> Self {
         Self {
             context: None,
+            raw_bytes: None,
             digest: WsDigestProvider,
             charmaps: BTreeMap::new(),
             validators: BTreeMap::new(),
@@ -79,6 +81,13 @@ impl<'a> WsSaveHooks<'a> {
             context: Some(context),
             ..Self::new()
         }
+    }
+
+    /// Bind the exact raw save bytes for raw-byte validators such as `ws_non_blank`.
+    #[must_use]
+    pub fn with_raw_bytes(mut self, raw_bytes: &'a [u8]) -> Self {
+        self.raw_bytes = Some(raw_bytes);
+        self
     }
 
     /// Access the bound external [`DecodeContext`], if any.
@@ -1020,68 +1029,76 @@ impl SchemaHooks for WsSaveHooks<'_> {
             };
         }
         if name == "ws_non_blank" || name == "ws_any_checksum_active" {
-            let mut has_non_zero = false;
-            let mut has_non_ff = false;
-            fn scan_val(v: &SchemaValue, nz: &mut bool, nff: &mut bool) {
-                match v {
-                    SchemaValue::UInt(u) => {
-                        if *u != 0 {
-                            *nz = true;
-                        }
-                        if !matches!(*u, 0xFF | 0xFFFF | 0xFFFF_FFFF | u64::MAX) {
-                            *nff = true;
-                        }
-                    }
-                    SchemaValue::Int(i) => {
-                        if *i != 0 {
-                            *nz = true;
-                        }
-                        if *i != -1 {
-                            *nff = true;
-                        }
-                    }
-                    SchemaValue::Bytes(bs) => {
-                        for &b in bs {
-                            if b != 0 {
+            let (has_non_zero, has_non_ff) = if let Some(raw) = self.raw_bytes {
+                (
+                    raw.iter().any(|&b| b != 0x00),
+                    raw.iter().any(|&b| b != 0xFF),
+                )
+            } else {
+                let mut nz = false;
+                let mut nff = false;
+                fn scan_val(v: &SchemaValue, nz: &mut bool, nff: &mut bool) {
+                    match v {
+                        SchemaValue::UInt(u) => {
+                            if *u != 0 {
                                 *nz = true;
                             }
-                            if b != 0xFF {
+                            if !matches!(*u, 0xFF | 0xFFFF | 0xFF_FFFF | 0xFFFF_FFFF | u64::MAX) {
                                 *nff = true;
                             }
                         }
-                    }
-                    SchemaValue::String(s) => {
-                        if s.chars().any(|c| c != '\0') {
-                            *nz = true;
+                        SchemaValue::Int(i) => {
+                            if *i != 0 {
+                                *nz = true;
+                            }
+                            if *i != -1 {
+                                *nff = true;
+                            }
                         }
-                        if s.chars().any(|c| c != '\0' && c != '\u{FFFD}') {
-                            *nff = true;
+                        SchemaValue::Bytes(bs) => {
+                            for &b in bs {
+                                if b != 0 {
+                                    *nz = true;
+                                }
+                                if b != 0xFF {
+                                    *nff = true;
+                                }
+                            }
                         }
-                    }
-                    SchemaValue::Array(arr) => {
-                        for item in arr {
-                            scan_val(item, nz, nff);
+                        SchemaValue::String(s) => {
+                            if s.chars().any(|c| c != '\0') {
+                                *nz = true;
+                            }
+                            if s.chars().any(|c| c != '\0' && c != '\u{FFFD}') {
+                                *nff = true;
+                            }
                         }
-                    }
-                    SchemaValue::Object(map) => {
-                        for item in map.values() {
-                            scan_val(item, nz, nff);
+                        SchemaValue::Array(arr) => {
+                            for item in arr {
+                                scan_val(item, nz, nff);
+                            }
                         }
+                        SchemaValue::Object(map) => {
+                            for item in map.values() {
+                                scan_val(item, nz, nff);
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
-            }
-            scan_val(&doc.value, &mut has_non_zero, &mut has_non_ff);
-            for gap in &doc.unclaimed_gaps {
-                for &b in &gap.bytes {
-                    if b != 0 {
-                        has_non_zero = true;
-                    }
-                    if b != 0xFF {
-                        has_non_ff = true;
+                scan_val(&doc.value, &mut nz, &mut nff);
+                for gap in &doc.unclaimed_gaps {
+                    for &b in &gap.bytes {
+                        if b != 0 {
+                            nz = true;
+                        }
+                        if b != 0xFF {
+                            nff = true;
+                        }
                     }
                 }
-            }
+                (nz, nff)
+            };
             if !has_non_zero {
                 return Err(SchemaError::HookFailed {
                     kind: "validator",
@@ -2714,7 +2731,7 @@ fn slice_is_non_blank(bytes: &[u8], range: ByteRange) -> bool {
     !slice.is_empty() && slice.iter().any(|&b| b != 0) && slice.iter().any(|&b| b != 0xFF)
 }
 
-fn guard_matches_bytes(guard: &GuardSpec, bytes: &[u8]) -> bool {
+fn guard_matches_bytes(guard: &GuardSpec, bytes: &[u8], default_endian: Endian) -> bool {
     match guard {
         GuardSpec::Magic {
             offset,
@@ -2738,13 +2755,18 @@ fn guard_matches_bytes(guard: &GuardSpec, bytes: &[u8]) -> bool {
             else {
                 return false;
             };
-            let is_be = matches!(endian, Some(Endian::Big));
+            let is_be = matches!(endian.unwrap_or(default_endian), Endian::Big);
             let val = match len {
                 1 => u64::from(slice[0]),
                 2 => u64::from(if is_be {
                     u16::from_be_bytes([slice[0], slice[1]])
                 } else {
                     u16::from_le_bytes([slice[0], slice[1]])
+                }),
+                3 => u64::from(if is_be {
+                    u32::from_be_bytes([0, slice[0], slice[1], slice[2]])
+                } else {
+                    u32::from_le_bytes([slice[0], slice[1], slice[2], 0])
                 }),
                 4 => u64::from(if is_be {
                     u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]])
@@ -2763,11 +2785,86 @@ fn guard_matches_bytes(guard: &GuardSpec, bytes: &[u8]) -> bool {
             };
             allowed.contains(&val)
         }
-        _ => true,
+        _ => false,
     }
 }
 
-fn filter_schema_for_bytes(format: &Format, schema: &mut SchemaDoc, bytes: &[u8]) -> Result<()> {
+fn transform_slice_bounds(
+    buf_len: usize,
+    offset: usize,
+    length: Option<usize>,
+) -> Option<(usize, usize)> {
+    if offset > buf_len {
+        return None;
+    }
+    let end = match length {
+        Some(len) => offset.checked_add(len)?,
+        None => buf_len,
+    };
+    if end > buf_len {
+        return None;
+    }
+    Some((offset, end))
+}
+
+fn apply_schema_transforms_forward(
+    transforms: &[TransformSpec],
+    bytes: &[u8],
+    hooks: &dyn SchemaHooks,
+) -> Option<Vec<u8>> {
+    let mut buf = bytes.to_vec();
+    for transform in transforms {
+        match transform {
+            TransformSpec::XorKeyMask {
+                offset,
+                length,
+                key,
+            } => {
+                if key.is_empty() {
+                    return None;
+                }
+                let (start, end) = transform_slice_bounds(buf.len(), *offset, *length)?;
+                for (i, b) in buf[start..end].iter_mut().enumerate() {
+                    *b ^= key[i % key.len()];
+                }
+            }
+            TransformSpec::DynamicRotate {
+                offset,
+                length,
+                seed,
+                step,
+            } => {
+                let (start, end) = transform_slice_bounds(buf.len(), *offset, *length)?;
+                for (i, b) in buf[start..end].iter_mut().enumerate() {
+                    let rot = u32::from(seed.wrapping_add((i as u8).wrapping_mul(*step)) & 7);
+                    *b = b.rotate_left(rot);
+                }
+            }
+            TransformSpec::EepromRev8 { offset, length } => {
+                let (start, end) = transform_slice_bounds(buf.len(), *offset, *length)?;
+                if !(end - start).is_multiple_of(8) {
+                    return None;
+                }
+                for chunk in buf[start..end].chunks_exact_mut(8) {
+                    chunk.reverse();
+                }
+            }
+            TransformSpec::Hook { name, params } => {
+                buf = hooks.transform_forward(name, &buf, params).ok()?;
+            }
+            _ => return None,
+        }
+    }
+    Some(buf)
+}
+
+fn filter_schema_for_bytes(
+    format: &Format,
+    schema: &mut SchemaDoc,
+    bytes: &[u8],
+    hooks: &dyn SchemaHooks,
+    require_active_checksum: bool,
+) -> Result<()> {
     let Some(rules) = parse_declarative_schema_rules(format)? else {
         return Ok(());
     };
@@ -2781,24 +2878,37 @@ fn filter_schema_for_bytes(format: &Format, schema: &mut SchemaDoc, bytes: &[u8]
         .unwrap_or(&rules.any_outer_guards);
 
     if !any_outer.is_empty() {
-        if let Some(matched) = any_outer
-            .iter()
-            .find(|group| group.iter().all(|g| guard_matches_bytes(g, bytes)))
-        {
+        if let Some(matched) = any_outer.iter().find(|group| {
+            group
+                .iter()
+                .all(|g| guard_matches_bytes(g, bytes, schema.endian))
+        }) {
             schema.outer_guards.extend(matched.iter().cloned());
         } else if let Some(first) = any_outer.first() {
             schema.outer_guards.extend(first.iter().cloned());
         }
     }
 
+    let needs_logical = !non_blank_map.is_empty()
+        || !slot_guards_map.is_empty()
+        || schema.metadata.validator_hook.as_deref() == Some("ws_any_checksum_active");
+    let logical_buf = if needs_logical && !schema.transforms.is_empty() {
+        apply_schema_transforms_forward(&schema.transforms, bytes, hooks)
+    } else {
+        None
+    };
+    let logical = logical_buf.as_deref().unwrap_or(bytes);
+
     if !non_blank_map.is_empty() || !slot_guards_map.is_empty() {
         schema.checksums.retain(|cs| {
             let nb_ok = non_blank_map
                 .get(&cs.name)
-                .is_none_or(|&range| slice_is_non_blank(bytes, range));
-            let guards_ok = slot_guards_map
-                .get(&cs.name)
-                .is_none_or(|guards| guards.iter().all(|g| guard_matches_bytes(g, bytes)));
+                .is_none_or(|&range| slice_is_non_blank(logical, range));
+            let guards_ok = slot_guards_map.get(&cs.name).is_none_or(|guards| {
+                guards
+                    .iter()
+                    .all(|g| guard_matches_bytes(g, logical, schema.endian))
+            });
             nb_ok && guards_ok
         });
     }
@@ -2807,12 +2917,14 @@ fn filter_schema_for_bytes(format: &Format, schema: &mut SchemaDoc, bytes: &[u8]
         let any_active = schema.checksums.iter().any(|cs| {
             cs.condition
                 .as_ref()
-                .is_none_or(|g| guard_matches_bytes(g, bytes))
+                .is_none_or(|g| guard_matches_bytes(g, logical, schema.endian))
         });
         if !any_active {
-            schema
-                .outer_guards
-                .push(GuardSpec::ExactSize { bytes: usize::MAX });
+            if require_active_checksum {
+                schema
+                    .outer_guards
+                    .push(GuardSpec::ExactSize { bytes: usize::MAX });
+            }
         } else {
             schema.metadata.validator_hook = Some("ws_non_blank".to_owned());
         }
@@ -2829,17 +2941,19 @@ pub fn verify_via_schema(
     bytes: &[u8],
     context: &DecodeContext,
 ) -> Result<VerificationReport> {
-    let hooks = WsSaveHooks::with_context(context);
     if let Some(carrier) = detect_freya_carrier(format) {
         let schema = def_to_schema_doc(format)?;
         if bytes.len() == crate::freya::MEDIA_SIZE {
             let file = crate::freya::read_file(bytes, carrier.filename.as_bytes())?;
+            let hooks = WsSaveHooks::with_context(context).with_raw_bytes(file.bytes);
             return Ok(formatkit_schema::verify(&schema, file.bytes, &hooks));
         }
+        let hooks = WsSaveHooks::with_context(context).with_raw_bytes(bytes);
         return Ok(formatkit_schema::verify(&schema, bytes, &hooks));
     }
+    let hooks = WsSaveHooks::with_context(context).with_raw_bytes(bytes);
     let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
-    filter_schema_for_bytes(format, &mut schema, bytes)?;
+    filter_schema_for_bytes(format, &mut schema, bytes, &hooks, true)?;
     Ok(formatkit_schema::verify(&schema, bytes, &hooks))
 }
 
@@ -2852,17 +2966,19 @@ pub fn decode_via_schema(
     bytes: &[u8],
     context: &DecodeContext,
 ) -> Result<DecodedDoc> {
-    let hooks = WsSaveHooks::with_context(context);
     if let Some(carrier) = detect_freya_carrier(format) {
         let schema = def_to_schema_doc(format)?;
         if bytes.len() == crate::freya::MEDIA_SIZE {
             let file = crate::freya::read_file(bytes, carrier.filename.as_bytes())?;
+            let hooks = WsSaveHooks::with_context(context).with_raw_bytes(file.bytes);
             return formatkit_schema::decode(&schema, file.bytes, &hooks).map_err(CoreError::from);
         }
+        let hooks = WsSaveHooks::with_context(context).with_raw_bytes(bytes);
         return formatkit_schema::decode(&schema, bytes, &hooks).map_err(CoreError::from);
     }
+    let hooks = WsSaveHooks::with_context(context).with_raw_bytes(bytes);
     let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
-    filter_schema_for_bytes(format, &mut schema, bytes)?;
+    filter_schema_for_bytes(format, &mut schema, bytes, &hooks, true)?;
     formatkit_schema::decode(&schema, bytes, &hooks).map_err(CoreError::from)
 }
 
@@ -2879,22 +2995,42 @@ pub fn patch_via_schema(
     edits: &[FieldEdit],
     context: &DecodeContext,
 ) -> Result<Vec<u8>> {
-    let hooks = WsSaveHooks::with_context(context);
     if let Some(carrier) = detect_freya_carrier(format) {
         let schema = def_to_schema_doc(format)?;
         if bytes.len() == crate::freya::MEDIA_SIZE {
             let file = crate::freya::read_file(bytes, carrier.filename.as_bytes())?;
+            let hooks = WsSaveHooks::with_context(context).with_raw_bytes(file.bytes);
             let patched_payload = formatkit_schema::patch(&schema, file.bytes, edits, &hooks)
                 .map_err(CoreError::from)?;
             let mut out = bytes.to_vec();
             crate::freya::write_file(&mut out, carrier.filename.as_bytes(), &patched_payload)?;
             return Ok(out);
         }
+        let hooks = WsSaveHooks::with_context(context).with_raw_bytes(bytes);
         return formatkit_schema::patch(&schema, bytes, edits, &hooks).map_err(CoreError::from);
     }
-    let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
-    filter_schema_for_bytes(format, &mut schema, bytes)?;
-    formatkit_schema::patch(&schema, bytes, edits, &hooks).map_err(CoreError::from)
+    let hooks = WsSaveHooks::with_context(context).with_raw_bytes(bytes);
+    let base_schema = def_to_schema_doc_for_len(format, bytes.len())?;
+    let mut pre_schema = base_schema.clone();
+    filter_schema_for_bytes(format, &mut pre_schema, bytes, &hooks, edits.is_empty())?;
+    let patched =
+        formatkit_schema::patch(&pre_schema, bytes, edits, &hooks).map_err(CoreError::from)?;
+    if !edits.is_empty() {
+        let post_hooks = WsSaveHooks::with_context(context).with_raw_bytes(&patched);
+        let mut post_schema = base_schema;
+        filter_schema_for_bytes(format, &mut post_schema, &patched, &post_hooks, true)?;
+        let newly_activated = post_schema
+            .checksums
+            .iter()
+            .any(|cs| !pre_schema.checksums.iter().any(|p| p.name == cs.name));
+        let deferred_active_check =
+            pre_schema.metadata.validator_hook.as_deref() == Some("ws_any_checksum_active");
+        if newly_activated || deferred_active_check {
+            return formatkit_schema::patch(&post_schema, &patched, &[], &post_hooks)
+                .map_err(CoreError::from);
+        }
+    }
+    Ok(patched)
 }
 
 /// Repair `bytes` strictly via `formatkit-schema` with ZERO `engine.rs` fallback:
@@ -2918,8 +3054,9 @@ pub fn repair_via_schema_strict(
         bytes.copy_from_slice(&patched);
         return Ok(());
     }
+    let hooks = WsSaveHooks::with_context(context).with_raw_bytes(bytes);
     let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
-    filter_schema_for_bytes(format, &mut schema, bytes)?;
+    filter_schema_for_bytes(format, &mut schema, bytes, &hooks, true)?;
     if schema.checksums.is_empty() {
         return Err(bad("schema declares no active checksums for strict repair"));
     }
@@ -2928,12 +3065,13 @@ pub fn repair_via_schema_strict(
     {
         return Err(bad("refusing to repair blank save image"));
     }
-    let hooks = WsSaveHooks::with_context(context);
     let patched = formatkit_schema::patch(&schema, bytes, &[], &hooks).map_err(CoreError::from)?;
+    drop(hooks);
     if patched.len() != bytes.len() {
         return Err(bad("repair changes image size"));
     }
-    let report = formatkit_schema::verify(&schema, &patched, &hooks);
+    let verify_hooks = WsSaveHooks::with_context(context).with_raw_bytes(&patched);
+    let report = formatkit_schema::verify(&schema, &patched, &verify_hooks);
     if report.checksums.is_empty() {
         return Err(bad("schema declares no active checksums for strict repair"));
     }
@@ -3152,4 +3290,216 @@ pub(crate) fn patch_single_field_via_schema(
         formatkit_schema::patch(&schema, bytes, &[edit], &hooks).map_err(CoreError::from)?;
     bytes.copy_from_slice(&patched);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use formatkit_core::Endian;
+    use formatkit_schema::{GuardSpec, ScalarWidth};
+    use serde_json::json;
+
+    #[test]
+    fn p1_2_fix_with_context_rejects_non_blank_save_with_failing_inner_guard() {
+        let def = json!({
+            "schema": "swankit-save-def/2",
+            "id": "synthetic.p1_2_inner_guard",
+            "implementation": "schema",
+            "media": [{ "kind": "cartridge-eeprom", "sizes": [16] }],
+            "primitives": {},
+            "checksums": {},
+            "validity": {},
+            "blocks": [],
+            "records": [],
+            "fields": [
+                { "name": "tag", "offset": 0, "medium": "cartridge-eeprom", "size": 2, "encoding": "u16le", "type": "unsigned" },
+                { "name": "score", "offset": 4, "medium": "cartridge-eeprom", "size": 2, "encoding": "u16le", "type": "unsigned" }
+            ],
+            "schema_rules": {
+                "repair_supported": true,
+                "outer_guards": [{ "kind": "exact_size", "bytes": 16 }],
+                "inner_guards": [{ "kind": "magic", "offset": 0, "bytes": [0x53, 0x56] }]
+            }
+        });
+        let fmt = Format::from_json(&def.to_string()).expect("parse synthetic format");
+        let ctx = DecodeContext::default();
+
+        // Non-blank image with valid outer guard (size == 16) but failing inner guard (wrong magic).
+        let mut invalid = vec![0x11u8; 16];
+        assert!(
+            fmt.fix_with_context(&mut invalid, "bad.eep", &ctx).is_err(),
+            "fix_with_context must reject non-blank save whose inner guard fails"
+        );
+
+        // Non-blank image with matching inner guard succeeds as a valid checksum-free no-op.
+        let mut valid = vec![0x11u8; 16];
+        valid[0] = 0x53;
+        valid[1] = 0x56;
+        assert!(fmt.fix_with_context(&mut valid, "ok.eep", &ctx).is_ok());
+    }
+
+    #[test]
+    fn p1_3_guard_matches_bytes_supports_u24_and_schema_endian() {
+        let le_bytes = [0x34, 0x12, 0xAB, 0x00];
+        let be_bytes = [0xAB, 0x12, 0x34, 0x00];
+
+        let guard_default_endian = GuardSpec::Version {
+            offset: 0,
+            width: ScalarWidth::U24,
+            endian: None,
+            allowed: vec![0x00AB_1234],
+        };
+        assert!(guard_matches_bytes(
+            &guard_default_endian,
+            &le_bytes,
+            Endian::Little
+        ));
+        assert!(!guard_matches_bytes(
+            &guard_default_endian,
+            &be_bytes,
+            Endian::Little
+        ));
+        assert!(guard_matches_bytes(
+            &guard_default_endian,
+            &be_bytes,
+            Endian::Big
+        ));
+        assert!(!guard_matches_bytes(
+            &guard_default_endian,
+            &le_bytes,
+            Endian::Big
+        ));
+
+        let guard_explicit_be = GuardSpec::Version {
+            offset: 0,
+            width: ScalarWidth::U24,
+            endian: Some(Endian::Big),
+            allowed: vec![0x00AB_1234],
+        };
+        assert!(guard_matches_bytes(
+            &guard_explicit_be,
+            &be_bytes,
+            Endian::Little
+        ));
+    }
+
+    #[test]
+    fn p1_3_patch_via_schema_activates_blank_slot_and_resigns_checksum() {
+        // Two 8-byte slots: bytes [0..6] data + [6..8] u16 sum checksum; slot 1 at [8..16].
+        // Also wrap the whole buffer in a reversible XOR transform (0x5A) so we exercise
+        // forward transform evaluation in filter_schema_for_bytes too!
+        let def = json!({
+            "schema": "swankit-save-def/2",
+            "id": "synthetic.p1_3_two_slot_xor",
+            "implementation": "schema",
+            "media": [{ "kind": "cartridge-eeprom", "sizes": [16] }],
+            "primitives": {},
+            "checksums": {},
+            "validity": {},
+            "blocks": [],
+            "records": [],
+            "fields": [
+                { "name": "slot0_hp", "offset": 0, "medium": "cartridge-eeprom", "size": 2, "encoding": "u16le", "type": "unsigned" },
+                { "name": "slot1_hp", "offset": 8, "medium": "cartridge-eeprom", "size": 2, "encoding": "u16le", "type": "unsigned" }
+            ],
+            "schema_rules": {
+                "transforms": [
+                    { "kind": "xor_key_mask", "offset": 0, "length": 16, "key": [90] }
+                ],
+                "checksums": [
+                    {
+                        "name": "slot0",
+                        "algorithm": { "kind": "sum16" },
+                        "covered_ranges": [{ "start": 0, "end": 6 }],
+                        "stored_offset": 6,
+                        "stored_width": 2
+                    },
+                    {
+                        "name": "slot1",
+                        "algorithm": { "kind": "sum16" },
+                        "covered_ranges": [{ "start": 8, "end": 14 }],
+                        "stored_offset": 14,
+                        "stored_width": 2
+                    }
+                ],
+                "slot_non_blank": {
+                    "slot0": { "start": 0, "end": 8 },
+                    "slot1": { "start": 8, "end": 16 }
+                }
+            }
+        });
+        let fmt = Format::from_json(&def.to_string()).expect("parse synthetic format");
+        let ctx = DecodeContext::default();
+
+        // Build logical image: slot 0 active (hp=100, valid checksum=100), slot 1 blank (all 0x00).
+        let mut logical = [0u8; 16];
+        logical[0..2].copy_from_slice(&100u16.to_le_bytes());
+        logical[6..8].copy_from_slice(&100u16.to_le_bytes());
+        // Encrypt with XOR 0x5A.
+        let raw: Vec<u8> = logical.iter().map(|&b| b ^ 0x5A).collect();
+
+        // Initially only slot0 is active and valid.
+        let rep0 = verify_via_schema(&fmt, &raw, &ctx).expect("verify initial");
+        assert!(rep0.ok, "initial verify failed: {:?}", rep0.issues);
+        assert_eq!(rep0.checksums.len(), 1);
+        assert_eq!(rep0.checksums[0].name, "slot0");
+
+        // Patch slot1_hp = 250, activating previously-blank slot 1!
+        let patched = patch_via_schema(
+            &fmt,
+            &raw,
+            &[FieldEdit::new("slot1_hp", SchemaValue::UInt(250))],
+            &ctx,
+        )
+        .expect("patch activating slot 1");
+
+        // Both slot0 and newly-activated slot1 must now be active and pass verification!
+        let rep1 = verify_via_schema(&fmt, &patched, &ctx).expect("verify post-patch");
+        assert!(rep1.ok, "post-patch verify failed: {:?}", rep1.issues);
+        assert_eq!(rep1.checksums.len(), 2);
+        assert!(rep1.checksums.iter().all(|c| c.ok));
+    }
+
+    #[test]
+    fn p1_4_ws_non_blank_accepts_u16_0x00ff_surrounded_by_ff_and_rejects_blank() {
+        let def = json!({
+            "schema": "swankit-save-def/2",
+            "id": "synthetic.p1_4_u16_00ff",
+            "implementation": "schema",
+            "media": [{ "kind": "cartridge-eeprom", "sizes": [8] }],
+            "primitives": {},
+            "checksums": {},
+            "validity": {},
+            "blocks": [],
+            "records": [],
+            "fields": [
+                { "name": "val", "offset": 0, "medium": "cartridge-eeprom", "size": 2, "encoding": "u16le", "type": "unsigned" }
+            ],
+            "schema_rules": {
+                "validator_hook": "ws_non_blank"
+            }
+        });
+        let fmt = Format::from_json(&def.to_string()).expect("parse synthetic format");
+        let ctx = DecodeContext::default();
+
+        // Valid save: u16 = 0x00FF (bytes [0xFF, 0x00]) surrounded by 0xFF bytes.
+        let mut valid = [0xFFu8; 8];
+        valid[0..2].copy_from_slice(&0x00FFu16.to_le_bytes());
+        let rep_valid = verify_via_schema(&fmt, &valid, &ctx).expect("verify valid");
+        assert!(
+            rep_valid.ok,
+            "u16 = 0x00FF surrounded by 0xFF must NOT be rejected as blank: {:?}",
+            rep_valid.issues
+        );
+
+        // Blank all-0xFF save must be rejected.
+        let blank_ff = [0xFFu8; 8];
+        let rep_ff = verify_via_schema(&fmt, &blank_ff, &ctx).expect("verify all-ff");
+        assert!(!rep_ff.ok, "all-0xFF save must be rejected");
+
+        // Blank all-0x00 save must be rejected.
+        let blank_00 = [0x00u8; 8];
+        let rep_00 = verify_via_schema(&fmt, &blank_00, &ctx).expect("verify all-00");
+        assert!(!rep_00.ok, "all-0x00 save must be rejected");
+    }
 }

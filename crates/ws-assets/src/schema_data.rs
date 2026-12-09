@@ -124,19 +124,18 @@ fn parse_edit_list(items: &[JsonValue], asset_id: &str) -> Result<Vec<FieldEdit>
 }
 
 /// Convert a JSON value into a `formatkit_schema::Value`, decoding explicit
-/// `{"bytes": [u8, ...]}` or raw byte arrays when appropriate.
+/// `{"bytes": [u8, ...]}` objects into [`SchemaValue::Bytes`].
 fn json_to_schema_edit_value(val: &JsonValue) -> SchemaValue {
+    if let Some(obj) = val.as_object() {
+        if obj.len() == 1 {
+            if let Some(JsonValue::Array(arr)) = obj.get("bytes") {
+                if is_byte_array(arr) {
+                    return SchemaValue::Bytes(json_to_bytes(arr));
+                }
+            }
+        }
+    }
     SchemaValue::from_json(val)
-}
-
-fn is_text_entry_object(v: &JsonValue) -> bool {
-    v.as_object()
-        .is_some_and(|m| m.len() == 2 && m.contains_key("raw") && m.contains_key("text"))
-}
-
-fn is_flags_object(v: &JsonValue) -> bool {
-    v.as_object()
-        .is_some_and(|m| m.len() == 2 && m.contains_key("raw") && m.contains_key("active"))
 }
 
 fn is_byte_array(items: &[JsonValue]) -> bool {
@@ -157,66 +156,115 @@ fn is_indexed_collection_key(prefix: &str) -> bool {
     matches!(tail, "rows" | "lut" | "entries" | "records")
 }
 
-/// Diff `edited` (a full or partial decoded value JSON) against `orig` (the
-/// decoded `Value::to_json()` of the original bytes) to synthesize minimal
-/// [`FieldEdit`]s while conserving all untouched bytes.
+/// Diff `edited` (a full or partial decoded value JSON) directly against `orig`
+/// (the decoded [`SchemaValue`] of the original bytes) to synthesize minimal
+/// [`FieldEdit`]s while conserving all untouched bytes and preserving exact
+/// schema value types (`Bytes` vs `Array`, `TextEntry`, `Flags`, etc.).
 fn collect_value_edits(
     prefix: &str,
-    orig: &JsonValue,
+    orig: &SchemaValue,
     edited: &JsonValue,
     asset_id: &str,
     out: &mut Vec<FieldEdit>,
 ) -> Result<()> {
-    if orig == edited {
-        return Ok(());
-    }
-    // Special composite value shapes produced by `Value::to_json()`.
-    if is_text_entry_object(orig) {
-        if let Some(s) = edited.as_str() {
-            out.push(FieldEdit::new(prefix, SchemaValue::String(s.to_owned())));
-            return Ok(());
-        }
-        if let Some(m) = edited.as_object() {
-            if let Some(JsonValue::String(s)) = m.get("text") {
-                if orig.get("text") != Some(&JsonValue::String(s.clone())) {
-                    out.push(FieldEdit::new(prefix, SchemaValue::String(s.clone())));
+    match orig {
+        SchemaValue::TextEntry { raw, text } => {
+            if let Some(s) = edited.as_str() {
+                if text.as_deref() != Some(s) {
+                    out.push(FieldEdit::new(prefix, SchemaValue::String(s.to_owned())));
+                }
+                return Ok(());
+            }
+            if let Some(m) = edited.as_object() {
+                let mut recognized = false;
+                if let Some(text_val) = m.get("text") {
+                    recognized = true;
+                    if let Some(s) = text_val.as_str() {
+                        if text.as_deref() != Some(s) {
+                            out.push(FieldEdit::new(prefix, SchemaValue::String(s.to_owned())));
+                            return Ok(());
+                        }
+                    } else if text_val.is_null() && text.is_none() {
+                        // unchanged null text
+                    } else {
+                        return Err(malformed(format!(
+                            "{asset_id}: unsupported replacement for text entry `{prefix}`"
+                        )));
+                    }
+                }
+                if let Some(JsonValue::Array(arr)) = m.get("raw") {
+                    if is_byte_array(arr) {
+                        recognized = true;
+                        let new_raw = json_to_bytes(arr);
+                        if new_raw != *raw {
+                            out.push(FieldEdit::new(prefix, SchemaValue::Bytes(new_raw)));
+                            return Ok(());
+                        }
+                    }
+                }
+                if recognized {
                     return Ok(());
                 }
             }
-            if let Some(JsonValue::Array(arr)) = m.get("raw") {
-                if is_byte_array(arr) && orig.get("raw") != Some(&JsonValue::Array(arr.clone())) {
-                    out.push(FieldEdit::new(
-                        prefix,
-                        SchemaValue::Bytes(json_to_bytes(arr)),
-                    ));
-                    return Ok(());
-                }
-            }
+            Err(malformed(format!(
+                "{asset_id}: unsupported replacement for text entry `{prefix}`"
+            )))
         }
-        return Err(malformed(format!(
-            "{asset_id}: unsupported replacement for text entry `{prefix}`"
-        )));
-    }
-    if is_flags_object(orig) {
-        if let Some(u) = edited.as_u64() {
-            out.push(FieldEdit::new(prefix, SchemaValue::UInt(u)));
-            return Ok(());
-        }
-        if let Some(m) = edited.as_object() {
-            if let Some(raw_val) = m.get("raw") {
-                if let Some(u) = raw_val.as_u64() {
+        SchemaValue::Flags { raw, .. } => {
+            if let Some(u) = edited.as_u64() {
+                if u != *raw {
                     out.push(FieldEdit::new(prefix, SchemaValue::UInt(u)));
+                }
+                return Ok(());
+            }
+            if let Some(m) = edited.as_object() {
+                if let Some(u) = m.get("raw").and_then(JsonValue::as_u64) {
+                    if u != *raw {
+                        out.push(FieldEdit::new(prefix, SchemaValue::UInt(u)));
+                    }
                     return Ok(());
                 }
             }
+            Err(malformed(format!(
+                "{asset_id}: unsupported replacement for bitflags `{prefix}`"
+            )))
         }
-        return Err(malformed(format!(
-            "{asset_id}: unsupported replacement for bitflags `{prefix}`"
-        )));
-    }
-
-    match (orig, edited) {
-        (JsonValue::Object(orig_map), JsonValue::Object(edit_map)) => {
+        SchemaValue::Bytes(orig_bytes) => {
+            let new_bytes = if let Some(arr) = edited.as_array() {
+                if !is_byte_array(arr) {
+                    return Err(malformed(format!(
+                        "{asset_id}: byte array `{prefix}` contains values outside 0..=255"
+                    )));
+                }
+                json_to_bytes(arr)
+            } else if let Some(arr) = edited
+                .as_object()
+                .filter(|m| m.len() == 1)
+                .and_then(|m| m.get("bytes"))
+                .and_then(JsonValue::as_array)
+            {
+                if !is_byte_array(arr) {
+                    return Err(malformed(format!(
+                        "{asset_id}: byte array `{prefix}` contains values outside 0..=255"
+                    )));
+                }
+                json_to_bytes(arr)
+            } else {
+                return Err(malformed(format!(
+                    "{asset_id}: expected byte array for `{prefix}`"
+                )));
+            };
+            if new_bytes != *orig_bytes {
+                out.push(FieldEdit::new(prefix, SchemaValue::Bytes(new_bytes)));
+            }
+            Ok(())
+        }
+        SchemaValue::Object(orig_map) => {
+            let Some(edit_map) = edited.as_object() else {
+                return Err(malformed(format!(
+                    "{asset_id}: replacement JSON at `{prefix}` does not match decoded object"
+                )));
+            };
             for (k, new_v) in edit_map {
                 if k == "_variant" {
                     continue;
@@ -240,8 +288,23 @@ fn collect_value_edits(
             }
             Ok(())
         }
-        (JsonValue::Array(orig_arr), JsonValue::Array(edit_arr)) => {
-            if is_indexed_collection_key(prefix) {
+        SchemaValue::Array(orig_arr) => {
+            let Some(edit_arr) = edited.as_array() else {
+                return Err(malformed(format!(
+                    "{asset_id}: expected array for `{prefix}`"
+                )));
+            };
+            let has_composite_elems = orig_arr.iter().any(|v| {
+                matches!(
+                    v,
+                    SchemaValue::Object(_)
+                        | SchemaValue::TextEntry { .. }
+                        | SchemaValue::Flags { .. }
+                        | SchemaValue::Bytes(_)
+                        | SchemaValue::Array(_)
+                )
+            });
+            if has_composite_elems || is_indexed_collection_key(prefix) {
                 if edit_arr.len() != orig_arr.len() {
                     return Err(malformed(format!(
                         "{asset_id}: `{prefix}` length mismatch ({} vs original {})",
@@ -250,21 +313,14 @@ fn collect_value_edits(
                     )));
                 }
                 for (i, (ov, nv)) in orig_arr.iter().zip(edit_arr.iter()).enumerate() {
-                    if ov == nv {
-                        continue;
-                    }
                     let elem_path = format!("{prefix}[{i}]");
                     collect_value_edits(&elem_path, ov, nv, asset_id, out)?;
                 }
                 Ok(())
-            } else if is_byte_array(orig_arr) && is_byte_array(edit_arr) {
-                out.push(FieldEdit::new(
-                    prefix,
-                    SchemaValue::Bytes(json_to_bytes(edit_arr)),
-                ));
-                Ok(())
             } else {
-                out.push(FieldEdit::new(prefix, SchemaValue::from_json(edited)));
+                if orig.to_json() != *edited {
+                    out.push(FieldEdit::new(prefix, SchemaValue::from_json(edited)));
+                }
                 Ok(())
             }
         }
@@ -274,7 +330,9 @@ fn collect_value_edits(
                     "{asset_id}: replacement JSON root does not match decoded schema structure"
                 )));
             }
-            out.push(FieldEdit::new(prefix, SchemaValue::from_json(edited)));
+            if orig.to_json() != *edited {
+                out.push(FieldEdit::new(prefix, json_to_schema_edit_value(edited)));
+            }
             Ok(())
         }
     }
@@ -305,9 +363,8 @@ pub fn patch_schema_json(asset: &Asset, old: &[u8], input: &JsonValue) -> Result
                     asset.id, doc.id
                 ))
             })?;
-            let orig_json = decoded_doc.value.to_json();
             let mut diff_edits = Vec::new();
-            collect_value_edits("", &orig_json, input, &asset.id, &mut diff_edits)?;
+            collect_value_edits("", &decoded_doc.value, input, &asset.id, &mut diff_edits)?;
             diff_edits
         }
     } else {
@@ -323,4 +380,137 @@ pub fn patch_schema_json(asset: &Asset, old: &[u8], input: &JsonValue) -> Result
             asset.id, doc.id
         ))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use formatkit_core::Endian;
+    use formatkit_schema::{BodySpec, FieldSpec, FieldType, SchemaDoc};
+    use serde_json::json;
+
+    fn make_synthetic_asset(schema: &SchemaDoc) -> Asset {
+        let schema_json = serde_json::to_value(schema).expect("serialize schema");
+        serde_json::from_value(json!({
+            "id": "synthetic.schema_data",
+            "kind": "data-table",
+            "offset": 0,
+            "format": {
+                "schema": schema_json
+            }
+        }))
+        .expect("build synthetic asset")
+    }
+
+    #[test]
+    fn patch_array_of_small_ints_bytes_and_custom_struct_array() {
+        let schema = SchemaDoc::new(
+            "synthetic.array_and_bytes",
+            Endian::Little,
+            BodySpec::SparseFields {
+                fields: vec![
+                    FieldSpec::new(
+                        "small_u8_arr",
+                        0,
+                        FieldType::Array {
+                            elem: Box::new(FieldType::U8),
+                            count: 3,
+                            stride: None,
+                        },
+                    ),
+                    FieldSpec::new(
+                        "small_u16_arr",
+                        4,
+                        FieldType::Array {
+                            elem: Box::new(FieldType::U16),
+                            count: 2,
+                            stride: None,
+                        },
+                    ),
+                    FieldSpec::new("raw_tag", 8, FieldType::Bytes { len: 4 }),
+                    FieldSpec::new(
+                        "units",
+                        12,
+                        FieldType::Array {
+                            elem: Box::new(FieldType::Struct {
+                                fields: vec![
+                                    FieldSpec::new("hp", 0, FieldType::U16),
+                                    FieldSpec::new("mp", 2, FieldType::U8),
+                                ],
+                                size: Some(4),
+                            }),
+                            count: 2,
+                            stride: Some(4),
+                        },
+                    ),
+                ],
+            },
+        );
+        let asset = make_synthetic_asset(&schema);
+
+        // 20-byte buffer:
+        // [0..3]: small_u8_arr = [1, 2, 3], [3] = 0xAA (untouched gap)
+        // [4..8]: small_u16_arr = [10, 20]
+        // [8..12]: raw_tag = [0x11, 0x22, 0x33, 0x44]
+        // [12..16]: units[0] = { hp: 100, mp: 5 }, [15] = 0xBB (untouched)
+        // [16..20]: units[1] = { hp: 200, mp: 9 }, [19] = 0xCC (untouched)
+        let mut orig = [0u8; 20];
+        orig[0..3].copy_from_slice(&[1, 2, 3]);
+        orig[3] = 0xAA;
+        orig[4..6].copy_from_slice(&10u16.to_le_bytes());
+        orig[6..8].copy_from_slice(&20u16.to_le_bytes());
+        orig[8..12].copy_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+        orig[12..14].copy_from_slice(&100u16.to_le_bytes());
+        orig[14] = 5;
+        orig[15] = 0xBB;
+        orig[16..18].copy_from_slice(&200u16.to_le_bytes());
+        orig[18] = 9;
+        orig[19] = 0xCC;
+
+        // 1. Full/partial decoded JSON diff mode:
+        //    - small_u8_arr & small_u16_arr have all elements <= 255 and must NOT be misclassified as Bytes.
+        //    - raw_tag is Bytes and must be patched as Bytes.
+        //    - units is an arbitrary array-of-struct key (not rows|lut|entries|records) and must recurse.
+        let diff_input = json!({
+            "small_u8_arr": [4, 5, 6],
+            "small_u16_arr": [30, 40],
+            "raw_tag": [0x55, 0x66, 0x77, 0x88],
+            "units": [
+                { "hp": 100, "mp": 5 },
+                { "hp": 250, "mp": 9 }
+            ]
+        });
+        let patched_diff = patch_schema_json(&asset, &orig, &diff_input).expect("diff patch");
+        assert_eq!(&patched_diff[0..3], &[4, 5, 6]);
+        assert_eq!(patched_diff[3], 0xAA);
+        assert_eq!(u16::from_le_bytes([patched_diff[4], patched_diff[5]]), 30);
+        assert_eq!(u16::from_le_bytes([patched_diff[6], patched_diff[7]]), 40);
+        assert_eq!(&patched_diff[8..12], &[0x55, 0x66, 0x77, 0x88]);
+        assert_eq!(
+            u16::from_le_bytes([patched_diff[12], patched_diff[13]]),
+            100
+        );
+        assert_eq!(patched_diff[15], 0xBB);
+        assert_eq!(
+            u16::from_le_bytes([patched_diff[16], patched_diff[17]]),
+            250
+        );
+        assert_eq!(patched_diff[19], 0xCC);
+
+        // 2. Edit-list mode:
+        //    - Patch small_u8_arr / small_u16_arr (<= 255) as arrays.
+        //    - Patch raw_tag via explicit {"bytes": [u8, ...]}.
+        let edit_list = json!([
+            { "path": "small_u8_arr", "value": [7, 8, 9] },
+            { "path": "small_u16_arr", "value": [50, 60] },
+            { "path": "raw_tag", "value": { "bytes": [0xDE, 0xAD, 0xBE, 0xEF] } }
+        ]);
+        let patched_list = patch_schema_json(&asset, &orig, &edit_list).expect("edit-list patch");
+        assert_eq!(&patched_list[0..3], &[7, 8, 9]);
+        assert_eq!(patched_list[3], 0xAA);
+        assert_eq!(u16::from_le_bytes([patched_list[4], patched_list[5]]), 50);
+        assert_eq!(u16::from_le_bytes([patched_list[6], patched_list[7]]), 60);
+        assert_eq!(&patched_list[8..12], &[0xDE, 0xAD, 0xBE, 0xEF]);
+        assert_eq!(&patched_list[12..20], &orig[12..20]);
+    }
 }

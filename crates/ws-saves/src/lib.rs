@@ -804,7 +804,13 @@ impl Format {
             Err(strict_err) => {
                 let report = schema_bridge::verify_via_schema(self, bytes, context)?;
                 let is_blank = bytes.iter().all(|&b| b == 0x00) || bytes.iter().all(|&b| b == 0xFF);
-                if report.outer_guards_ok && report.checksums.is_empty() && !is_blank {
+                if report.ok
+                    && report.outer_guards_ok
+                    && report.inner_guards_ok
+                    && report.issues.is_empty()
+                    && report.checksums.is_empty()
+                    && !is_blank
+                {
                     Ok(())
                 } else {
                     Err(strict_err)
