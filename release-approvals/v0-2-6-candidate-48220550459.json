@@ -1,0 +1,33 @@
+{
+  "schema": "swankit-release-approval/2",
+  "accepted": true,
+  "independent_review": true,
+  "tag": "v0.2.6",
+  "source_commit": "ba3977ab42fd5721f03ef8913c81098523434dc9",
+  "lock_sha256": "c2ce96fedd5321ab0f921ab2bd005ec9348746fba6f8779767489db998ae3dad",
+  "manifest_sha256": "3f0f132260566e44296a9a3c437f44ce328006bd29dd3b73af8b8b6a007a0c3e",
+  "run_id": 48220550459,
+  "artifact_id": 16246131144,
+  "artifact_digest": "sha256:f77e18204f4ed7a7287e492822ae339ba0cecfbf455f062677b0fe63945f928a",
+  "corpus": {
+    "scope": "workspace-all-features-release-corpus",
+    "cargo_args": [
+      "--workspace",
+      "--all-features",
+      "--locked",
+      "--release",
+      "--test",
+      "corpus"
+    ],
+    "exit_code": 0,
+    "required": true,
+    "write": false,
+    "tests_passed": 41,
+    "groups_passed": 16,
+    "tests_failed": 0,
+    "tests_ignored": 0,
+    "tests_filtered": 0,
+    "source_commit": "ba3977ab42fd5721f03ef8913c81098523434dc9",
+    "wheel_sha256": "910d7dadcfd5cb3cb09d09d3c1e2cc32d1b69fdc7b9ea46a478cb229d465612a"
+  }
+}
