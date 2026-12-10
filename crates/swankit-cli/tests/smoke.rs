@@ -1242,7 +1242,7 @@ fn fixed_stride_footer_is_extractable_and_protected_from_replacement() {
 }
 
 #[test]
-fn lzs2_asset_map_is_extractable_and_refuses_replacement() {
+fn lzs2_asset_map_extracts_and_replaces_in_place() {
     let fixture = Fixture::new();
     let mut rom = vec![0; 65536];
     rom[16..20].copy_from_slice(b"LZS2");
@@ -1266,15 +1266,34 @@ fn lzs2_asset_map_is_extractable_and_refuses_replacement() {
     let index: Value =
         serde_json::from_slice(&fs::read(output.join("index.json")).unwrap()).unwrap();
     assert_eq!(index["assets"][0]["stored_length"], 20);
-    let edited = fixture.put("edited.bin", b"AAAAA");
-    let rejected = fixture.path("rejected.wsc");
-    assert!(!command(&[
-        "assets", "replace", &input, &map, "--id", "block", "--from", &edited, "-o", &rejected,
-        "--force"
-    ])
-    .status
-    .success());
-    assert!(!std::path::Path::new(&rejected).exists());
+
+    let edited = fixture.put("edited.bin", b"BBBBB");
+    let patched = fixture.path("patched.wsc");
+    let map_out = fixture.path("patched.map.json");
+    let replaced = value(&[
+        "assets",
+        "replace",
+        &input,
+        &map,
+        "--id",
+        "block",
+        "--from",
+        &edited,
+        "-o",
+        &patched,
+        "--map-out",
+        &map_out,
+        "--json",
+    ]);
+    assert_eq!(replaced["output"], patched);
+
+    let out2 = fixture.path("out2");
+    let reextract = value(&["assets", "extract", &patched, &map_out, &out2, "--json"]);
+    assert_eq!(reextract["failures"], 0);
+    assert_eq!(
+        fs::read(std::path::Path::new(&out2).join("block.bin")).unwrap(),
+        b"BBBBB"
+    );
 }
 
 #[test]
@@ -1540,5 +1559,156 @@ fn assets_upright_and_replace_batch_cli_round_trip() {
             .to_string_lossy(),
         16,
         8,
+    );
+}
+
+#[test]
+fn assets_replace_batch_help_and_from_alias_and_tile_usage_errors_and_upright() {
+    // replace-batch --help prints clear schema help including "input" / "from" alias.
+    let rb_help = ok(&["assets", "replace-batch", "--help"]);
+    let rb_text = String::from_utf8_lossy(&rb_help.stdout);
+    assert!(rb_text.contains("replace-batch"));
+    assert!(rb_text.contains("\"replacements\""));
+    assert!(rb_text.contains("\"from\""));
+
+    // tile-usage --help works.
+    let tu_help = ok(&["assets", "tile-usage", "--help"]);
+    let tu_text = String::from_utf8_lossy(&tu_help.stdout);
+    assert!(tu_text.contains("tile-usage"));
+    assert!(tu_text.contains("--upright"));
+
+    let f = Fixture::new();
+    let mut rom = vec![0u8; 65536];
+    let n = rom.len();
+    // Minimal vertical ROM header.
+    rom[n - 16] = 0xea;
+    rom[n - 9] = 0x01;
+    rom[n - 6] = 0x00;
+    rom[n - 4] = 0x01; // Vertical
+    let tm_off = 0x100usize;
+    let words: [u16; 6] = [10, 20, 30, 40, 10, 50];
+    for (i, w) in words.iter().enumerate() {
+        rom[tm_off + i * 2..tm_off + i * 2 + 2].copy_from_slice(&w.to_le_bytes());
+    }
+    let blob_off = 0x200usize;
+    rom[blob_off..blob_off + 4].copy_from_slice(b"ABCD");
+    ws_assets::fix_checksum(&mut rom).unwrap();
+
+    let rom_path = f.put("vert.wsc", &rom);
+    let map_path = f.json(
+        "vert.map.json",
+        json!({
+            "schema": "swankit-asset-map/1",
+            "rom": { "sha256": ws_assets::sha256_hex(&rom), "size": rom.len() },
+            "assets": [
+                {
+                    "id": "tm_vert",
+                    "kind": "tilemap",
+                    "offset": tm_off,
+                    "length": 12,
+                    "format": { "width": 3, "height": 2, "entry": "ws-word" }
+                },
+                {
+                    "id": "tm_no_width",
+                    "kind": "tilemap",
+                    "offset": tm_off,
+                    "length": 12,
+                    "format": { "height": 2, "entry": "ws-word" }
+                },
+                {
+                    "id": "raw_blob",
+                    "kind": "other",
+                    "offset": blob_off,
+                    "length": 4
+                }
+            ]
+        }),
+    );
+
+    // tile-usage --upright rotates 3x2 -> 2x3 and transforms (col, row) 90° CCW.
+    let upright = value(&[
+        "assets",
+        "tile-usage",
+        &rom_path,
+        &map_path,
+        "--id",
+        "tm_vert",
+        "--upright",
+        "--json",
+    ]);
+    assert_eq!(upright["upright_rotated"], true);
+    assert_eq!(upright["width"], 2);
+    assert_eq!(upright["height"], 3);
+    assert_eq!(
+        upright["shared_tiles"][0]["cells"],
+        json!([{"col": 1, "row": 1}, {"col": 0, "row": 2}])
+    );
+
+    // tile-usage errors return non-zero exit status (missing width, invalid ID, non-tilemap).
+    for bad_id in ["tm_no_width", "does_not_exist", "raw_blob"] {
+        let out = command(&[
+            "assets",
+            "tile-usage",
+            &rom_path,
+            &map_path,
+            "--id",
+            bad_id,
+            "--json",
+        ]);
+        assert!(
+            !out.status.success(),
+            "expected non-zero exit for tile-usage --id {bad_id}"
+        );
+        let err_json: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert!(err_json["error"].is_string());
+    }
+
+    // replace-batch accepts "from" as an alias for "input".
+    let new_blob = f.put("new.bin", b"WXYZ");
+    let spec_path = f.json(
+        "spec_from.json",
+        json!({ "replacements": [{ "id": "raw_blob", "from": new_blob }] }),
+    );
+    let patched = f.path("patched_from.wsc");
+    let res = value(&[
+        "assets",
+        "replace-batch",
+        &rom_path,
+        &map_path,
+        "--spec",
+        &spec_path,
+        "-o",
+        &patched,
+        "--json",
+    ]);
+    assert_eq!(res["replaced"], 1);
+    assert_eq!(
+        &fs::read(&patched).unwrap()[blob_off..blob_off + 4],
+        b"WXYZ"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn broken_pipe_exits_cleanly_without_panic() {
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_swankit"))
+        .args(["capabilities", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Immediately close the read end of stdout to trigger EPIPE in the child.
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("panicked"),
+        "expected no Rust panic on broken pipe, got stderr: {stderr}"
+    );
+    assert!(
+        output.status.success(),
+        "expected clean exit 0 on broken pipe, got status: {:?}, stderr: {stderr}",
+        output.status
     );
 }

@@ -40,6 +40,8 @@ buffer limits and child lifecycle requirements.
 ```sh
 swankit info cartridge.wsc
 swankit info cartridge.wsc --json
+swankit checksum cartridge.wsc --json
+swankit checksum cartridge.wsc --fix --output fixed.wsc --json
 swankit detect cartridge.ws save.eeprom update.ips --json
 ```
 
@@ -47,6 +49,10 @@ swankit detect cartridge.ws save.eeprom update.ips --json
 reset address, orientation, bus width, ROM cycles, save declaration, actual and
 declared sizes and checksum status. Checksum and declared-size mismatches remain
 visible facts. The JSON contains numeric codes rather than presentation hex.
+
+`checksum` verifies the 16-bit WonderSwan footer checksum (sum of all bytes
+preceding the final two bytes modulo 65,536). With `--fix`, it writes the
+recomputed checksum to `--output ROM` (or in place with `--force`).
 
 `detect` classifies by owner content probes. ROM and IPS checks do not trust
 extensions. Headerless codecs, tiles, text and driver sequences have no global
@@ -126,12 +132,15 @@ field or require a correct input checksum.
 ```sh
 swankit map verify cartridge.wsc assets.json --json
 swankit map markdown assets.json
-swankit assets export cartridge.wsc --asset-map assets.json -o extracted
+swankit assets export cartridge.wsc --asset-map assets.json -o extracted [--upright]
 swankit assets verify cartridge.wsc assets.json --json
-swankit assets extract cartridge.wsc assets.json extracted
+swankit assets extract cartridge.wsc assets.json extracted [--upright]
+swankit assets tile-usage cartridge.wsc assets.json --id bg_map [--upright] [--json]
 swankit assets replace cartridge.wsc assets.json --id message \
   --from extracted/message.txt --text-framing lf \
   -o edited.wsc --map-out edited-assets.json
+swankit assets replace-batch cartridge.wsc assets.json --spec edits.json \
+  -o edited.wsc --map-out edited-assets.json [--upright] [--json]
 ```
 
 All `map` and `assets` commands accept both `formatkit.asset-map.v1` and
@@ -141,6 +150,21 @@ test-decodes every `mapped` entry, reporting mapped bytes and ROM coverage.
 `map markdown` prints a Markdown summary table of the map's entries.
 `assets export ROM --asset-map MAP -o DIR` exports all mapped assets to `DIR`
 with the same output safety and `--force` / `--json` semantics as `assets extract`.
+
+`assets tile-usage` audits how many tilemap cells reference each tile index,
+separating shared tiles (`count > 1`) from unique tiles (`count == 1`). It
+accepts `--id` (or alias `--tilemap`) and `--upright` (which rotates reported
+`(col, row)` cell coordinates 90 degrees CCW on vertical ROMs to match
+`--upright` extracted PNGs).
+
+`assets replace-batch` applies multiple replacements in one atomic pass and
+recomputes the ROM footer checksum once. `--spec` points to a JSON file in
+either array form (`[{"id": "ASSET_ID", "input": "file.png"}]`) or wrapped form
+(`{"replacements": [...]}`); `"from"` is accepted as an alias for `"input"`,
+and each entry may also set optional `"upright"` (bool) and `"text_framing"`
+(`"lf"`). Passing `--upright` rotates rendered tile, font, sprite, tilemap, and
+screen PNGs 90 degrees CCW on extract and 90 degrees CW on replace when the ROM
+header declares vertical orientation (a no-op on horizontal ROMs).
 
 Each mapped text `.txt` is one decoded string plus one framing LF, including
 empty strings and strings containing CR or LF. Default `.txt` replacement

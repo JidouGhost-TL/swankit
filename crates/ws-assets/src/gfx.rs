@@ -1575,6 +1575,7 @@ pub struct TileUsageReport {
     pub id: String,
     pub width: usize,
     pub height: usize,
+    pub upright_rotated: bool,
     pub total_cells: usize,
     pub distinct_tiles: usize,
     pub shared_count: usize,
@@ -1591,21 +1592,50 @@ pub fn tile_usage(
     rom: &[u8],
     id: &str,
 ) -> Result<TileUsageReport> {
+    tile_usage_with(map, charmaps, rom, id, false)
+}
+
+/// Like [`tile_usage`], optionally transforming reported `(col, row)` coordinates
+/// by 90 degrees CCW when `upright` is true and the ROM header declares vertical
+/// orientation, matching `--upright` extracted PNGs.
+pub fn tile_usage_with(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    id: &str,
+    upright: bool,
+) -> Result<TileUsageReport> {
     let asset = map.asset(id)?;
     if asset.kind != Kind::Tilemap {
         return Err(malformed(format!("{id} is not a tilemap")));
     }
     let c = cells(map, charmaps, rom, asset)?;
+    let rotate = upright && is_vertical_rom(rom);
+    let (out_width, out_height) = if rotate {
+        (c.height, c.width)
+    } else {
+        (c.width, c.height)
+    };
     let mut by_tile: BTreeMap<u16, Vec<TileCellPos>> = BTreeMap::new();
     for (idx, entry) in c.entries.iter().enumerate() {
-        by_tile.entry(entry.tile).or_default().push(TileCellPos {
-            col: idx % c.width,
-            row: idx / c.width,
-        });
+        let col = idx % c.width;
+        let row = idx / c.width;
+        let pos = if rotate {
+            TileCellPos {
+                col: row,
+                row: c.width - 1 - col,
+            }
+        } else {
+            TileCellPos { col, row }
+        };
+        by_tile.entry(entry.tile).or_default().push(pos);
     }
     let mut shared_tiles = Vec::new();
     let mut unique_tiles = Vec::new();
-    for (tile, positions) in by_tile {
+    for (tile, mut positions) in by_tile {
+        if rotate {
+            positions.sort_by_key(|p| (p.row, p.col));
+        }
         let count = positions.len();
         let entry = TileUsageEntry {
             tile,
@@ -1625,8 +1655,9 @@ pub fn tile_usage(
     let unique_count = unique_tiles.len();
     Ok(TileUsageReport {
         id: asset.id.clone(),
-        width: c.width,
-        height: c.height,
+        width: out_width,
+        height: out_height,
+        upright_rotated: rotate,
         total_cells: c.entries.len(),
         distinct_tiles,
         shared_count,

@@ -42,8 +42,9 @@ pub use gfx::{
     render_palette_swatch, render_palette_swatch_cols, render_palette_swatch_for, render_screen,
     render_sprites, render_tilemap, render_tilemap_composite, render_tilemap_with_options,
     render_tiles, render_tiles_arranged, render_tiles_with_options, rotate_ccw_90, rotate_cw_90,
-    tile_usage, unrender_tilemap, unrender_tiles, TileArrangeOptions, TileCellPos, TilePixelFormat,
-    TileSheet, TileUsageEntry, TileUsageReport, TilemapCompositeParams, TilemapRenderOptions,
+    tile_usage, tile_usage_with, unrender_tilemap, unrender_tiles, TileArrangeOptions, TileCellPos,
+    TilePixelFormat, TileSheet, TileUsageEntry, TileUsageReport, TilemapCompositeParams,
+    TilemapRenderOptions,
 };
 pub use map::{AssetMap, Kind, SCHEMA};
 pub use refs::{encode_reference, read_reference, references_for, ResolvedReference};

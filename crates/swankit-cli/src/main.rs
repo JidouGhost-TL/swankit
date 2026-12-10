@@ -25,7 +25,7 @@ mod sound;
 mod wg_server;
 use args::Args;
 use serde_json::{json, Value};
-use std::{env, path::Path};
+use std::{env, io::Write, path::Path};
 use swankit::{extract, gfx, patch, text, Toolkit};
 use swankit_cli::wg;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -55,7 +55,7 @@ const HELP: &str = "swankit: WonderSwan format tools
   patch create BASE TARGET --output IPS [--json]
   map verify ROM MAP [--json]
   map markdown MAP
-  assets search|search-corpus|discover|resolve-table|export|extract|replace|verify ... (see swankit assets --help)
+  assets search|search-corpus|discover|resolve-table|export|extract|replace|verify|replace-batch|tile-usage ... (see swankit assets --help)
 Options: --json where listed; output-writing commands accept --force to replace files.
 Integers accept decimal or 0x hexadecimal.
 For save set, the input must already hold a usable record under the definition.
@@ -96,6 +96,23 @@ fn codec_refusal(
         message: error.to_string(),
     })
 }
+#[derive(Debug)]
+pub(crate) struct StdoutBrokenPipe;
+impl std::fmt::Display for StdoutBrokenPipe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("broken pipe")
+    }
+}
+impl std::error::Error for StdoutBrokenPipe {}
+
+pub(crate) fn map_stdout_err(err: std::io::Error) -> Box<dyn std::error::Error> {
+    if err.kind() == std::io::ErrorKind::BrokenPipe {
+        Box::new(StdoutBrokenPipe)
+    } else {
+        Box::new(err)
+    }
+}
+
 fn emit(
     value: &Value,
     plain: &str,
@@ -106,9 +123,14 @@ fn emit(
     if let Some(path) = output {
         io::write(path, &serde_json::to_vec_pretty(value)?, force)?;
     } else if json_mode {
-        println!("{}", serde_json::to_string_pretty(value)?);
+        writeln!(
+            std::io::stdout(),
+            "{}",
+            serde_json::to_string_pretty(value)?
+        )
+        .map_err(map_stdout_err)?;
     } else {
-        println!("{plain}");
+        writeln!(std::io::stdout(), "{plain}").map_err(map_stdout_err)?;
     }
     Ok(())
 }
@@ -165,6 +187,8 @@ fn command_help(words: &[String]) -> Result<bool> {
         ["assets"] | ["assets", "export" | "extract" | "replace" | "verify" | "resolve-table"] => {
             assets::HELP.to_owned()
         }
+        ["assets", "replace-batch"] => assets::REPLACE_BATCH_HELP.to_owned(),
+        ["assets", "tile-usage"] => assets::TILE_USAGE_HELP.to_owned(),
         ["map"] | ["map", "verify" | "extract" | "markdown"] => map::HELP.to_owned(),
         ["link"] => link::HELP.to_owned(),
         ["sound"]
@@ -653,7 +677,26 @@ fn run(words: Vec<String>) -> Result<()> {
         _ => Err("unknown command; see swankit --help".into()),
     }
 }
+fn install_broken_pipe_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("");
+        if msg.contains("failed printing to stdout") && msg.contains("Broken pipe") {
+            std::process::exit(0);
+        }
+        default_hook(info);
+    }));
+}
+fn is_broken_pipe(err: &(dyn std::error::Error + 'static)) -> bool {
+    err.downcast_ref::<StdoutBrokenPipe>().is_some()
+}
 fn main() {
+    install_broken_pipe_hook();
     let words: Vec<_> = env::args_os().skip(1).collect();
     let json_mode = words.iter().any(|s| s == "--json");
     let parsed: Result<Vec<String>> = words
@@ -664,6 +707,9 @@ fn main() {
         })
         .collect();
     if let Err(e) = parsed.and_then(run) {
+        if is_broken_pipe(e.as_ref()) {
+            std::process::exit(0);
+        }
         if json_mode {
             if let Some(refusal) = e.downcast_ref::<CodecRefusal>() {
                 eprintln!(

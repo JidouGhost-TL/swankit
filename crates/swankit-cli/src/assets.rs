@@ -6,9 +6,12 @@ pub use search::run as search_command;
 use crate::{args::Args, io, png, png_read, Result};
 use serde::Deserialize;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 use ws_assets::{
-    extract_with, is_vertical_rom, replace_batch_with, replace_with, rotate_cw_90, tile_usage,
+    extract_with, is_vertical_rom, replace_batch_with, replace_with, rotate_cw_90, tile_usage_with,
     AssetMap, BatchReplacement, Charmaps, ExtractOptions, ExtractedFile, Kind, LoadedAssetMap,
     ReplaceInput, ReplaceOptions, Replacement,
 };
@@ -21,7 +24,7 @@ pub const HELP: &str = "swankit assets: per-ROM asset maps (formatkit.asset-map.
   assets extract ROM MAP OUTDIR [--upright] [--force] [--json]
   assets replace ROM MAP --id ID --from FILE -o PATCHED [--text-framing lf] [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--force] [--json]
   assets replace-batch ROM MAP --spec SPEC.json -o PATCHED [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--force] [--json]
-  assets tile-usage ROM MAP --id TILEMAP_ID [--json]
+  assets tile-usage ROM MAP (--id TILEMAP_ID | --tilemap TILEMAP_ID) [--upright] [--json]
   assets verify ROM MAP [--json]
 --from: .png (tiles/font sheet, tilemap or palette swatch as extracted), .txt (text in
 the charmap's spelling) or any other file
@@ -38,6 +41,34 @@ a shared tile that were edited differently new tiles from declared free tile
 space and rewrites those tilemap cells. --upright rotates rendered tile, font,
 sprite, tilemap, and screen PNGs 90 degrees CCW on extract (and 90 degrees CW on
 replace) when the ROM header declares vertical orientation (no-op on horizontal ROMs).";
+
+pub const REPLACE_BATCH_HELP: &str = "swankit assets replace-batch: apply multiple asset replacements in one atomic pass
+  assets replace-batch ROM MAP --spec SPEC.json -o PATCHED [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--force] [--json]
+
+SPEC.json schema:
+  Array form:   [{\"id\": \"ASSET_ID\", \"input\": \"path/to/file.png\"}, ...]
+  Wrapped form: {\"replacements\": [{\"id\": \"ASSET_ID\", \"input\": \"path/to/file.png\"}, ...]}
+
+Entry fields:
+  id           Required asset ID from MAP.
+  input        Required replacement file path (.png, .txt, .json, or raw payload).
+               \"from\" is accepted as an alias for \"input\".
+               Relative paths are checked against cwd first, then the directory of SPEC.json.
+  upright      Optional bool; overrides the CLI --upright flag for this entry.
+  text_framing Optional string (\"lf\"); preserves content CR/LF for .txt replacements.
+
+Applies all replacements sequentially, recomputes the WonderSwan footer checksum once,
+and writes PATCHED (plus optional --ips and --map-out).";
+
+pub const TILE_USAGE_HELP: &str =
+    "swankit assets tile-usage: audit shared vs. unique tile references in a tilemap
+  assets tile-usage ROM MAP (--id TILEMAP_ID | --tilemap TILEMAP_ID) [--upright] [--json]
+
+Options:
+  --id ID        Tilemap asset ID in MAP (alias: --tilemap ID).
+  --upright      On vertical ROMs, rotate reported (col, row) coordinates 90 degrees CCW
+                 to match --upright extracted PNGs (no-op on horizontal ROMs).
+  --json         Emit structured JSON report.";
 
 const MAX_ROM: usize = 64 * 1024 * 1024;
 
@@ -83,6 +114,7 @@ enum BatchSpec {
 #[derive(Deserialize)]
 struct BatchSpecEntry {
     id: String,
+    #[serde(alias = "from")]
     input: String,
     #[serde(default)]
     upright: Option<bool>,
@@ -417,6 +449,7 @@ pub fn run(words: Vec<String>) -> Result<()> {
         "tile-usage" => {
             let id_flag = a.value("--id");
             let tilemap_flag = a.value("--tilemap");
+            let upright = a.flag("--upright");
             let id = match (id_flag, tilemap_flag) {
                 (Some(id), None) | (None, Some(id)) => id,
                 (Some(_), Some(_)) => {
@@ -426,11 +459,14 @@ pub fn run(words: Vec<String>) -> Result<()> {
             };
             a.finish(4)?;
             let (rom, map, charmaps) = load(&a.positional[2], &a.positional[3])?;
-            let report = tile_usage(&map, &charmaps, &rom, &id)?;
+            let report = tile_usage_with(&map, &charmaps, &rom, &id, upright)?;
+            let mut stdout = std::io::stdout().lock();
             if json_mode {
-                println!("{}", serde_json::to_string_pretty(&report)?);
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&report)?)
+                    .map_err(crate::map_stdout_err)?;
             } else {
-                println!(
+                writeln!(
+                    stdout,
                     "{}: {}x{} ({} cells, {} distinct tiles: {} shared, {} unique)",
                     report.id,
                     report.width,
@@ -439,9 +475,11 @@ pub fn run(words: Vec<String>) -> Result<()> {
                     report.distinct_tiles,
                     report.shared_count,
                     report.unique_count
-                );
+                )
+                .map_err(crate::map_stdout_err)?;
                 if !report.shared_tiles.is_empty() {
-                    println!("Shared tiles (refcount > 1):");
+                    writeln!(stdout, "Shared tiles (refcount > 1):")
+                        .map_err(crate::map_stdout_err)?;
                     for e in &report.shared_tiles {
                         let shown: Vec<String> = e
                             .cells
@@ -454,20 +492,28 @@ pub fn run(words: Vec<String>) -> Result<()> {
                         } else {
                             String::new()
                         };
-                        println!(
+                        writeln!(
+                            stdout,
                             "  tile {:#06x} ({}): {} cells [{}{more}]",
                             e.tile,
                             e.tile,
                             e.count,
                             shown.join(", ")
-                        );
+                        )
+                        .map_err(crate::map_stdout_err)?;
                     }
                 }
                 if !report.unique_tiles.is_empty() {
-                    println!("Unique tiles (refcount == 1):");
+                    writeln!(stdout, "Unique tiles (refcount == 1):")
+                        .map_err(crate::map_stdout_err)?;
                     for e in &report.unique_tiles {
                         let c = e.cells[0];
-                        println!("  tile {:#06x} ({}): ({},{})", e.tile, e.tile, c.col, c.row);
+                        writeln!(
+                            stdout,
+                            "  tile {:#06x} ({}): ({},{})",
+                            e.tile, e.tile, c.col, c.row
+                        )
+                        .map_err(crate::map_stdout_err)?;
                     }
                 }
             }

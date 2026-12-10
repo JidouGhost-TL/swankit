@@ -1,10 +1,11 @@
 //! MSB flag bytes and little-endian distance12/length4 backward tokens.
 //! The enclosing definition supplies the output size and any known history.
-use crate::{map_flag_lzss_err, DecodeOutcome, MAX_DECODED};
+use crate::{input_size, map_flag_lzss_err, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
     decode_flag_lzss, BitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
     OvershootPolicy,
 };
+use formatkit_codec::sliding_window::HashMatcher;
 use formatkit_core::{u16_at, Result};
 
 const CONFIG: FlagLzssConfig = FlagLzssConfig::new(
@@ -46,6 +47,51 @@ pub fn decode_with_history(
         bytes: outcome.output,
         consumed: outcome.bytes_consumed,
     })
+}
+
+/// Encode a payload with MSB-first flag bytes and little-endian distance12/length4 tokens.
+pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
+    input_size(src)?;
+    let mut out = Vec::with_capacity(src.len());
+    let mut matcher = HashMatcher::new(4096);
+    let mut at = 0;
+    let mut pending: Option<(usize, usize)> = None;
+    while at < src.len() {
+        let flag_at = out.len();
+        out.push(0);
+        let mut flags = 0u8;
+        for bit in 0..8 {
+            if at == src.len() {
+                break;
+            }
+            let current = pending
+                .take()
+                .or_else(|| matcher.find_longest_match(src, at, 1, 3, 18));
+            if let Some((distance, count)) = current {
+                if count < 18 && at + 1 < src.len() {
+                    if let Some((next_dist, next_count)) =
+                        matcher.find_longest_match(src, at + 1, 1, 3, 18)
+                    {
+                        if next_count > count + 1 {
+                            out.push(src[at]);
+                            at += 1;
+                            pending = Some((next_dist, next_count));
+                            continue;
+                        }
+                    }
+                }
+                flags |= 1 << (7 - bit);
+                let token = (((distance - 1) << 4) | (count - 3)) as u16;
+                out.extend_from_slice(&token.to_le_bytes());
+                at += count;
+            } else {
+                out.push(src[at]);
+                at += 1;
+            }
+        }
+        out[flag_at] = flags;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -102,5 +148,16 @@ mod tests {
         let empty = decode(&[0x80], 0, 0).unwrap();
         assert!(empty.bytes.is_empty());
         assert_eq!(empty.consumed, 0);
+    }
+
+    #[test]
+    fn encode_round_trips() {
+        for n in [0, 1, 8, 17, 300, 5000] {
+            let b: Vec<_> = (0..n).map(|i| ((i / 7 + i % 11) & 255) as u8).collect();
+            let e = encode(&b).unwrap();
+            let d = decode(&e, n, n).unwrap();
+            assert_eq!(d.bytes, b);
+            assert_eq!(d.consumed, e.len());
+        }
     }
 }

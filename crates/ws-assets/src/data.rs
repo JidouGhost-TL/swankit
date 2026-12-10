@@ -1577,10 +1577,7 @@ pub(crate) fn encode_payload_with_framing(
     let encoded = match asset.codec {
         Codec::Raw => Ok(decoded.to_vec()),
         Codec::LzRle7f => lz_rle_7f::encode(decoded),
-        Codec::Lzs2 => Err(malformed(format!(
-            "{}: LZS2 assets are decode-only",
-            asset.id
-        ))),
+        Codec::Lzs2 => lzs2::encode(decoded),
         Codec::LzBits16 => lz_bits_16::encode(decoded),
         Codec::LzU8Zero => lz_u8_zero::encode(decoded),
         Codec::LzWord16Msb => lz_word16_msb::encode(decoded),

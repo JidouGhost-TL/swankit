@@ -4532,3 +4532,160 @@ fn upright_vertical_rom_extract_and_replace_batch_round_trip() {
     assert_eq!(batch.rom[tiles_off], 0x00);
     assert_eq!(batch.rom[tiles_off + 1], 0x80);
 }
+
+#[test]
+fn lzs2_asset_replace_and_batch_round_trip() {
+    let mut rom = vec![0u8; 65536];
+    let original = b"HELLO_WORLD_HELLO_WORLD_HELLO_WORLD_0123456789";
+    let encoded = ws_compress::lzs2::encode(original).unwrap();
+    let off = 0x200usize;
+    rom[off..off + encoded.len()].copy_from_slice(&encoded);
+    ws_assets::fix_checksum(&mut rom).unwrap();
+
+    let doc = serde_json::json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": ws_assets::FORMATKIT_SCHEMA_VERSION,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "blob.lzs2",
+                "offset": off,
+                "size": encoded.len(),
+                "status": "mapped",
+                "format_id": "ws.codec.lzs2",
+                "mapping": {
+                    "kind": "compressed",
+                    "codec": "ws.codec.lzs2",
+                    "inner_format": "other"
+                }
+            }
+        ]
+    });
+
+    let loaded = LoadedAssetMap::from_json(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    let map = loaded.to_asset_map().unwrap();
+    let cm = Charmaps::load(&map, |_| unreachable!()).unwrap();
+
+    // Replace with a compressible payload that fits in-place.
+    let updated = b"AAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBCCCCCCCCCCCCCCCC";
+    let outcome = ws_assets::replace_with(
+        &map,
+        &cm,
+        &rom,
+        &ws_assets::Replacement {
+            id: "blob.lzs2".into(),
+            input: ws_assets::ReplaceInput::Bytes(updated.to_vec()),
+        },
+        &ws_assets::ReplaceOptions::default(),
+    )
+    .unwrap();
+
+    let decoded = ws_assets::decode_asset(&outcome.map, &cm, &outcome.rom, "blob.lzs2").unwrap();
+    assert_eq!(decoded.decoded, updated);
+    assert_eq!(&outcome.rom[off..off + 4], b"LZS2");
+
+    // Batch replace also works on ws.codec.lzs2.
+    let updated2 = b"ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ";
+    let batch = ws_assets::replace_batch_with(
+        &outcome.map,
+        &cm,
+        &outcome.rom,
+        &[ws_assets::BatchReplacement {
+            id: "blob.lzs2".into(),
+            input: ws_assets::ReplaceInput::Bytes(updated2.to_vec()),
+            upright: false,
+        }],
+        &ws_assets::ReplaceOptions::default(),
+    )
+    .unwrap();
+    let decoded2 = ws_assets::decode_asset(&batch.map, &cm, &batch.rom, "blob.lzs2").unwrap();
+    assert_eq!(decoded2.decoded, updated2);
+}
+
+#[test]
+fn tile_usage_with_upright_rotates_vertical_rom_coordinates_ccw() {
+    let mut rom = vec![0u8; 65536];
+    let rom_len = rom.len();
+    // Minimal valid WonderSwan footer with vertical orientation bit set.
+    rom[rom_len - 16] = 0xea;
+    rom[rom_len - 9] = 0x01;
+    rom[rom_len - 4] = 0x01; // Vertical
+    rom[rom_len - 6] = 0x00;
+
+    // 3x2 native tilemap:
+    // row 0: [tile 10 (0,0), tile 20 (1,0), tile 30 (2,0)]
+    // row 1: [tile 40 (0,1), tile 10 (1,1), tile 50 (2,1)]
+    let tm_off = 0x100usize;
+    let words: [u16; 6] = [10, 20, 30, 40, 10, 50];
+    for (i, w) in words.iter().enumerate() {
+        rom[tm_off + i * 2..tm_off + i * 2 + 2].copy_from_slice(&w.to_le_bytes());
+    }
+    ws_assets::fix_checksum(&mut rom).unwrap();
+
+    let doc = serde_json::json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": ws_assets::FORMATKIT_SCHEMA_VERSION,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "tm.vert",
+                "offset": tm_off,
+                "size": 12,
+                "status": "mapped",
+                "format_id": "ws.tilemap.ws-word",
+                "mapping": {
+                    "kind": "raw-image",
+                    "inner_format": "tilemap",
+                    "params": {
+                        "format": { "width": 3, "height": 2, "entry": "ws-word" }
+                    }
+                }
+            }
+        ]
+    });
+
+    let loaded = LoadedAssetMap::from_json(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    let map = loaded.to_asset_map().unwrap();
+    let cm = Charmaps::load(&map, |_| unreachable!()).unwrap();
+
+    let native = ws_assets::tile_usage_with(&map, &cm, &rom, "tm.vert", false).unwrap();
+    assert!(!native.upright_rotated);
+    assert_eq!((native.width, native.height), (3, 2));
+    assert_eq!(
+        native.shared_tiles[0].cells,
+        vec![
+            ws_assets::TileCellPos { col: 0, row: 0 },
+            ws_assets::TileCellPos { col: 1, row: 1 },
+        ]
+    );
+
+    // 90° CCW transforms (col, row) -> (row, width - 1 - col) on a 2x3 upright grid:
+    // (0, 0) -> (0, 2)
+    // (1, 1) -> (1, 1)
+    // (2, 0) -> (0, 0) (tile 30)
+    // (0, 1) -> (1, 2) (tile 40)
+    let upright = ws_assets::tile_usage_with(&map, &cm, &rom, "tm.vert", true).unwrap();
+    assert!(upright.upright_rotated);
+    assert_eq!((upright.width, upright.height), (2, 3));
+    assert_eq!(
+        upright.shared_tiles[0].cells,
+        vec![
+            ws_assets::TileCellPos { col: 1, row: 1 },
+            ws_assets::TileCellPos { col: 0, row: 2 },
+        ]
+    );
+    let t30 = upright.unique_tiles.iter().find(|e| e.tile == 30).unwrap();
+    assert_eq!(t30.cells, vec![ws_assets::TileCellPos { col: 0, row: 0 }]);
+    let t40 = upright.unique_tiles.iter().find(|e| e.tile == 40).unwrap();
+    assert_eq!(t40.cells, vec![ws_assets::TileCellPos { col: 1, row: 2 }]);
+}
