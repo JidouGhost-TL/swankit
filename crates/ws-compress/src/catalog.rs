@@ -67,70 +67,44 @@ pub const RLE_BIT7_FF_ID: FormatId = FormatId::new("ws-rle-bit7-ff");
 pub const LZSS_TOKEN_BE_MSB11_ID: FormatId = FormatId::new("ws-lzss-token-be-msb11");
 pub const PLANAR_RLE_LEN16_ID: FormatId = FormatId::new("ws-planar-rle-len16");
 
-/// Explicit decode-only LZS2 container; no automatic probe or encoder.
-pub const LZS2_FORMAT: FormatDescriptor = {
-    let mut format = descriptor(LZS2_ID, "ws-lzs2", Confidence::CorpusBacked);
-    format.capabilities.write = false;
-    format
-};
+/// Explicit LZS2 container; no automatic probe.
+pub const LZS2_FORMAT: FormatDescriptor = descriptor(LZS2_ID, "ws-lzs2", Confidence::CorpusBacked);
 
-/// Explicit decode-only grammar; no recognition probe or encoder.
-pub const LZSS_12_EXT_FORMAT: FormatDescriptor = {
-    let mut format = descriptor(LZSS_12_EXT_ID, "ws-lzss-12-ext", Confidence::CorpusBacked);
-    format.capabilities.write = false;
-    format
-};
+/// Explicit grammar; no recognition probe.
+pub const LZSS_12_EXT_FORMAT: FormatDescriptor =
+    descriptor(LZSS_12_EXT_ID, "ws-lzss-12-ext", Confidence::CorpusBacked);
 
-/// Explicit decode-only grammar, selected by an enclosing definition.
-pub const FLAG16_DISTANCE11_FORMAT: FormatDescriptor = {
-    let mut format = descriptor(
-        FLAG16_DISTANCE11_ID,
-        "ws-flag16-distance11",
-        Confidence::CorpusBacked,
-    );
-    format.capabilities.write = false;
-    format
-};
+/// Explicit grammar, selected by an enclosing definition.
+pub const FLAG16_DISTANCE11_FORMAT: FormatDescriptor = descriptor(
+    FLAG16_DISTANCE11_ID,
+    "ws-flag16-distance11",
+    Confidence::CorpusBacked,
+);
 
-/// Explicit decode-only grammar selected by an enclosing definition.
-pub const MASK16_FILL_FORMAT: FormatDescriptor = {
-    let mut format = descriptor(MASK16_FILL_ID, "ws-mask16-fill", Confidence::CorpusBacked);
-    format.capabilities.write = false;
-    format
-};
+/// Explicit grammar selected by an enclosing definition.
+pub const MASK16_FILL_FORMAT: FormatDescriptor =
+    descriptor(MASK16_FILL_ID, "ws-mask16-fill", Confidence::CorpusBacked);
 
-/// Explicit decode-only grammar selected by an enclosing definition.
-pub const LZ_COMMAND16_LSB_FORMAT: FormatDescriptor = {
-    let mut format = descriptor(
-        LZ_COMMAND16_LSB_ID,
-        "ws-lz-command16-lsb",
-        Confidence::CorpusBacked,
-    );
-    format.capabilities.write = false;
-    format
-};
+/// Explicit grammar selected by an enclosing definition.
+pub const LZ_COMMAND16_LSB_FORMAT: FormatDescriptor = descriptor(
+    LZ_COMMAND16_LSB_ID,
+    "ws-lz-command16-lsb",
+    Confidence::CorpusBacked,
+);
 
-/// Explicit decode-only grammar selected by an enclosing definition.
-pub const LZSS_MSB_DISTANCE12_FORMAT: FormatDescriptor = {
-    let mut format = descriptor(
-        LZSS_MSB_DISTANCE12_ID,
-        "ws-lzss-msb-distance12",
-        Confidence::CorpusBacked,
-    );
-    format.capabilities.write = false;
-    format
-};
+/// Explicit grammar selected by an enclosing definition.
+pub const LZSS_MSB_DISTANCE12_FORMAT: FormatDescriptor = descriptor(
+    LZSS_MSB_DISTANCE12_ID,
+    "ws-lzss-msb-distance12",
+    Confidence::CorpusBacked,
+);
 
-/// Explicit decode-only unit carrier; no automatic probe or encoder.
-pub const LZSS_BE_UNITS_FORMAT: FormatDescriptor = {
-    let mut format = descriptor(
-        LZSS_BE_UNITS_ID,
-        "ws-lzss-be-units",
-        Confidence::CorpusBacked,
-    );
-    format.capabilities.write = false;
-    format
-};
+/// Explicit unit carrier; no automatic probe.
+pub const LZSS_BE_UNITS_FORMAT: FormatDescriptor = descriptor(
+    LZSS_BE_UNITS_ID,
+    "ws-lzss-be-units",
+    Confidence::CorpusBacked,
+);
 
 pub const LZSS_U16_ZERO_ID: FormatId = FormatId::new("ws-lzss-u16-zero");
 

@@ -568,6 +568,16 @@ pub fn replace_asset_with_kind_impl(
     })
 }
 
+/// Internal code-mod batch output converted to a JS object at the WASM boundary.
+#[derive(Debug, Clone)]
+pub struct ApplyCodeModsOutput {
+    pub patched_rom: Vec<u8>,
+    pub ips_patch: Vec<u8>,
+    pub checksum: u16,
+    pub sha256: String,
+    pub code_mods_applied: Vec<ws_assets::CodeModReport>,
+}
+
 /// Pure-Rust core implementation of [`apply_ips`].
 pub fn apply_ips_impl(rom: &[u8], ips: &[u8]) -> Result<Vec<u8>, String> {
     let patch = Patch::parse(ips).map_err(|e| e.to_string())?;
@@ -578,6 +588,94 @@ pub fn apply_ips_impl(rom: &[u8], ips: &[u8]) -> Result<Vec<u8>, String> {
             ws_patch::DEFAULT_MAX_OUTPUT_SIZE,
         )
         .map_err(|e| e.to_string())
+}
+
+/// Pure-Rust core implementation of [`apply_patch`] (auto-detects IPS or BPS1).
+pub fn apply_patch_impl(rom: &[u8], patch_bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if rom.len() > MAX_WASM_ROM_BYTES {
+        return Err(format!(
+            "ROM exceeds maximum size ({MAX_WASM_ROM_BYTES} bytes)"
+        ));
+    }
+    match ws_patch::PatchFormat::detect(patch_bytes) {
+        Some(ws_patch::PatchFormat::Ips) => apply_ips_impl(rom, patch_bytes),
+        Some(ws_patch::PatchFormat::Bps) => {
+            let patch = ws_patch::bps::BpsPatch::parse(patch_bytes).map_err(|e| e.to_string())?;
+            patch
+                .apply(rom, MAX_WASM_ROM_BYTES)
+                .map_err(|e| e.to_string())
+        }
+        _ => Err("unrecognized patch format (expected IPS or BPS1)".into()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WasmCodeModsInput {
+    List(Vec<ws_assets::CodeModSpec>),
+    Wrapped {
+        #[serde(default, alias = "patches")]
+        code_mods: Vec<ws_assets::CodeModSpec>,
+    },
+}
+
+/// Pure-Rust core implementation of [`apply_code_mods`].
+///
+/// Accepts a JSON array of raw byte hunks (or `{"code_mods": [...]}` / `{"patches": [...]}`),
+/// verifies optional `expected` bytes, applies all hunks in order, recomputes the
+/// 16-bit WonderSwan footer checksum once, and returns the patched ROM + IPS diff.
+pub fn apply_code_mods_impl(
+    rom: &[u8],
+    code_mods_json: &str,
+) -> Result<ApplyCodeModsOutput, String> {
+    if rom.len() > MAX_WASM_ROM_BYTES {
+        return Err(format!(
+            "ROM exceeds maximum size ({MAX_WASM_ROM_BYTES} bytes)"
+        ));
+    }
+    let parsed: WasmCodeModsInput = serde_json::from_str(code_mods_json)
+        .map_err(|e| format!("code_mods JSON could not be parsed: {e}"))?;
+    let specs = match parsed {
+        WasmCodeModsInput::List(list) => list,
+        WasmCodeModsInput::Wrapped { code_mods } => code_mods,
+    };
+    let mut mods = Vec::with_capacity(specs.len());
+    for (idx, spec) in specs.into_iter().enumerate() {
+        match spec {
+            ws_assets::CodeModSpec::Raw {
+                label,
+                offset,
+                bytes,
+                expected,
+            } => {
+                let offset = offset.usize().map_err(|e| e.to_string())?;
+                mods.push(ws_assets::CodeMod::Raw {
+                    label: label.unwrap_or_else(|| format!("code_mod[{idx}]")),
+                    offset,
+                    bytes,
+                    expected,
+                });
+            }
+            ws_assets::CodeModSpec::Patch { patch, .. } => {
+                return Err(format!(
+                    "external patch path {patch:?} cannot be read from WASM; call apply_patch(rom, bytes) directly"
+                ));
+            }
+        }
+    }
+    let mut out = rom.to_vec();
+    let code_mods_applied =
+        ws_assets::apply_code_mods(&mut out, &mods).map_err(|e| e.to_string())?;
+    let checksum = ws_assets::fix_checksum(&mut out).map_err(|e| e.to_string())?;
+    let ips_patch = ws_patch::create(rom, &out).map_err(|e| e.to_string())?;
+    let sha256 = sha256_hex(&out);
+    Ok(ApplyCodeModsOutput {
+        patched_rom: out,
+        ips_patch,
+        checksum,
+        sha256,
+        code_mods_applied,
+    })
 }
 
 /// Pure-Rust core implementation of [`list_save_defs`].
@@ -1129,6 +1227,44 @@ pub fn replace_asset_with_kind(
 #[wasm_bindgen]
 pub fn apply_ips(rom: &[u8], ips: &[u8]) -> Result<Vec<u8>, JsValue> {
     apply_ips_impl(rom, ips).map_err(|e| JsValue::from_str(&e))
+}
+
+/// Apply an IPS or BPS1 patch (auto-detected by header) to a ROM image and return the patched bytes.
+#[wasm_bindgen]
+pub fn apply_patch(rom: &[u8], patch: &[u8]) -> Result<Vec<u8>, JsValue> {
+    apply_patch_impl(rom, patch).map_err(|e| JsValue::from_str(&e))
+}
+
+/// Apply raw byte-hunk code mods from JSON, recompute the WonderSwan footer
+/// checksum once, and return `{ patched_rom, ips_patch, checksum, sha256, code_mods_applied_json }`.
+#[wasm_bindgen]
+pub fn apply_code_mods(rom: &[u8], code_mods_json: &str) -> Result<JsValue, JsValue> {
+    let out = apply_code_mods_impl(rom, code_mods_json).map_err(|e| JsValue::from_str(&e))?;
+    let obj = Object::new();
+    set_prop(
+        &obj,
+        "patched_rom",
+        &Uint8Array::from(out.patched_rom.as_slice()),
+    )?;
+    set_prop(
+        &obj,
+        "ips_patch",
+        &Uint8Array::from(out.ips_patch.as_slice()),
+    )?;
+    set_prop(
+        &obj,
+        "checksum",
+        &JsValue::from_f64(f64::from(out.checksum)),
+    )?;
+    set_prop(&obj, "sha256", &JsValue::from_str(&out.sha256))?;
+    let reports_json = serde_json::to_string(&out.code_mods_applied)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    set_prop(
+        &obj,
+        "code_mods_applied_json",
+        &JsValue::from_str(&reports_json),
+    )?;
+    Ok(obj.into())
 }
 
 /// Return a JSON array describing all bundled WonderSwan save definitions.
@@ -3577,5 +3713,48 @@ mod tests {
             }
             other => panic!("expected PreviewOutput::Json after replace, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn wasm_apply_patch_supports_ips_and_bps_and_apply_code_mods_fixes_checksum() {
+        let mut rom = vec![0u8; ws_rom::MIN_ROM_SIZE];
+        rom[0x0100..0x0104].copy_from_slice(&[0x74, 0x05, 0x90, 0xC3]);
+        ws_assets::fix_checksum(&mut rom).unwrap();
+
+        // BPS1 patch via apply_patch_impl
+        let mut bps_target = rom.clone();
+        bps_target[0x0120..0x0124].copy_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+        let bps = ws_patch::bps::BpsPatch::create(&rom, &bps_target, None);
+        let applied_bps = apply_patch_impl(&rom, &bps).unwrap();
+        assert_eq!(applied_bps, bps_target);
+
+        // IPS patch via apply_patch_impl
+        let ips = ws_patch::create(&rom, &bps_target).unwrap();
+        let applied_ips = apply_patch_impl(&rom, &ips).unwrap();
+        assert_eq!(applied_ips, bps_target);
+
+        // Raw code mods via apply_code_mods_impl
+        let mods_json = serde_json::json!({
+            "code_mods": [{
+                "label": "nop_check",
+                "offset": "0x0100",
+                "bytes": "90 90",
+                "expected": "74 05"
+            }]
+        })
+        .to_string();
+        let out = apply_code_mods_impl(&rom, &mods_json).unwrap();
+        assert_eq!(&out.patched_rom[0x0100..0x0102], &[0x90, 0x90]);
+        assert_eq!(out.code_mods_applied.len(), 1);
+        let n = out.patched_rom.len() - 2;
+        assert_eq!(
+            u16::from_le_bytes([out.patched_rom[n], out.patched_rom[n + 1]]),
+            out.checksum
+        );
+        // IPS diff reproduces patched_rom from rom.
+        assert_eq!(
+            apply_ips_impl(&rom, &out.ips_patch).unwrap(),
+            out.patched_rom
+        );
     }
 }

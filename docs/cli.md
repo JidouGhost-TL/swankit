@@ -140,7 +140,7 @@ swankit assets replace cartridge.wsc assets.json --id message \
   --from extracted/message.txt --text-framing lf \
   -o edited.wsc --map-out edited-assets.json
 swankit assets replace-batch cartridge.wsc assets.json --spec edits.json \
-  -o edited.wsc --map-out edited-assets.json [--upright] [--json]
+  -o edited.wsc --map-out edited-assets.json [--upright] [--allow-overlap] [--json]
 ```
 
 All `map` and `assets` commands accept both `formatkit.asset-map.v1` and
@@ -157,14 +157,39 @@ accepts `--id` (or alias `--tilemap`) and `--upright` (which rotates reported
 `(col, row)` cell coordinates 90 degrees CCW on vertical ROMs to match
 `--upright` extracted PNGs).
 
-`assets replace-batch` applies multiple replacements in one atomic pass and
-recomputes the ROM footer checksum once. `--spec` points to a JSON file in
-either array form (`[{"id": "ASSET_ID", "input": "file.png"}]`) or wrapped form
-(`{"replacements": [...]}`); `"from"` is accepted as an alias for `"input"`,
-and each entry may also set optional `"upright"` (bool) and `"text_framing"`
-(`"lf"`). Passing `--upright` rotates rendered tile, font, sprite, tilemap, and
-screen PNGs 90 degrees CCW on extract and 90 degrees CW on replace when the ROM
-header declares vertical orientation (a no-op on horizontal ROMs).
+`assets replace-batch` applies asset replacements and optional code mods in one
+atomic pass and recomputes the ROM footer checksum once. `--spec` points to a
+JSON file in either array form (`[{"id": "ASSET_ID", "input": "file.png"}]`) or
+wrapped form:
+
+```json
+{
+  "code_mods": [
+    {"label": "nop_check", "offset": "0x1234", "bytes": "90 90", "expected": "74 05"},
+    {"label": "hook", "patch": "patches/hook.bps"}
+  ],
+  "replacements": [
+    {"id": "ASSET_ID", "input": "file.png"}
+  ],
+  "order": "code-mods-first",
+  "allow_overlap": false
+}
+```
+
+`"from"` is accepted as an alias for `"input"`, `"patches"` is accepted as an
+alias for `"code_mods"`, and each replacement entry may also set optional
+`"upright"` (bool) and `"text_framing"` (`"lf"`). Raw byte hunks accept
+`"offset"` as a hex string (`"0x..."`) or integer, `"bytes"` and optional
+`"expected"` as hex strings (with optional spaces) or byte arrays, and reject
+the build if `"expected"` does not match the ROM bytes at `"offset"`. Patch
+entries accept `.ips` or `.bps` (`BPS1`) files. Code mods and replacements run
+in deterministic order (`"code-mods-first"` by default, or
+`"replacements-first"`), and any byte-range collision between a code mod and a
+queued asset replacement fails cleanly unless `--allow-overlap` (or
+`"allow_overlap": true`) is set. JSON output includes both `code_mods_applied`
+and `replacements`. Passing `--upright` rotates rendered tile, font, sprite,
+tilemap, and screen PNGs 90 degrees CCW on extract and 90 degrees CW on replace
+when the ROM header declares vertical orientation (a no-op on horizontal ROMs).
 
 Each mapped text `.txt` is one decoded string plus one framing LF, including
 empty strings and strings containing CR or LF. Default `.txt` replacement
@@ -220,27 +245,24 @@ Okumura requires `decoded_size`; optional `bit_order` is `lsb-first` (default)
 or `msb-first`, and `fill` defaults to zero. It uses ring fill and rejects an
 external `history`. All definitions reject unknown fields and schema versions.
 
-`lzss-12-ext` is decode-only. It requires `decoded_size` and accepts `history`
+`lzss-12-ext` supports both decoding and encoding. It requires `decoded_size` and accepts `history`
 as explicitly known preceding bytes (empty by default), with no implicit zero
 prehistory. Its least-significant-first flags select literals with zero and
 matches with one; match lengths can include an extension byte. A final match
 clamps to the requested output size after consuming its complete token. A zero
 `decoded_size` returns empty output and consumes zero bytes; it does not infer
 a carrier header convention. `consumed` excludes unused carrier bytes.
-This tag is available only through Rust and standalone CLI definitions; it has
-no encoder, Python codec tag, automatic detection or asset-map codec selection.
 The standalone field is `decoded_size`; `decoded_length` is not an alias.
 
-`mask16-fill` is also decode-only. Its nonzero group-count byte specifies
+`mask16-fill` supports both decoding and encoding. Its nonzero group-count byte specifies
 sixteen outputs per group. Each group carries a fill byte and a little-endian
 16-bit mask; bits run `0x80` through `0x01` in the low byte, then the high byte.
 A set bit emits the group fill byte and a clear bit consumes a literal. Optional
 `decoded_size` must equal sixteen times the group count; `history` is rejected.
 The zero count is refused because the source loop wraps to 65,536 iterations,
-not because it represents empty output. The neutral tag has no encoder, Python
-codec tag, automatic detection or asset-map codec selection.
+not because it represents empty output.
 
-`lz-command16-lsb` is decode-only. Its big-endian 16-bit count is the number of
+`lz-command16-lsb` supports both decoding and encoding. Its big-endian 16-bit count is the number of
 commands, not output bytes. A zero count consumes only that two-byte count and
 returns empty output. Lazy least-significant-first flag bits select one
 literal (`0`), a literal run (`10`, with one length byte plus eleven), or a
@@ -249,17 +271,15 @@ low twelve bits and a length code in its high four bits: nonzero codes add two;
 zero reads an extension byte and adds eighteen. Copies may overlap. The
 decoder reports its exact consumed extent and requires known history when a
 backreference reaches before produced output. Optional `decoded_size` checks
-the final result length. The tag has no encoder, Python codec tag, automatic
-detection or asset-map codec selection.
+the final result length.
 
-`lzss-msb-distance12` is decode-only and requires `decoded_size`. Set `offset`
+`lzss-msb-distance12` supports both decoding and encoding and requires `decoded_size`. Set `offset`
 to the first flag byte. Its MSB-first flag bytes select a literal with zero
 and a two-byte little-endian match with one. The upper twelve bits store
 distance minus one and the low four bits store length minus three. A match
 can overlap and the final match is clipped after reading its entire token.
 Explicit `history` supplies known preceding bytes. A zero `decoded_size`
-consumes zero bytes. The tag is available for standalone extraction and has
-no encoder, automatic detection or asset-map selection.
+consumes zero bytes.
 
 ## Sound extraction
 

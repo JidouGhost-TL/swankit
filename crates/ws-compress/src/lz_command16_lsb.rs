@@ -1,7 +1,8 @@
 //! Counted commands with a lazy, interleaved least-significant-bit flag stream.
-use crate::{DecodeOutcome, MAX_DECODED};
+use crate::{input_size, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::counted_lsb;
-use formatkit_core::{Reader, Result, WorkBudget, WorkLimits};
+use formatkit_codec::sliding_window::HashMatcher;
+use formatkit_core::{Error, Reader, Result, WorkBudget, WorkLimits};
 
 /// Decode with no bytes available before the output window.
 pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
@@ -30,13 +31,138 @@ pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Res
     })
 }
 
+/// Encode a payload as counted commands with a lazy, interleaved LSB-first flag stream.
+///
+/// Supports `0..=MAX_DECODED` bytes. Uses single-byte literals (`0`), literal
+/// runs (`10`, `11..=266` bytes), and backreferences (`11`, distance `1..=4096`,
+/// length `3..=273`).
+pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
+    input_size(src)?;
+    let mut out = Vec::with_capacity(2 + src.len());
+    out.extend_from_slice(&[0u8; 2]); // placeholder for big-endian command count
+    if src.is_empty() {
+        return Ok(out);
+    }
+
+    let mut flag_byte_pos = 0usize;
+    let mut bits_used = 8u8;
+    let mut commands = 0usize;
+
+    let write_bit = |out: &mut Vec<u8>, flag_pos: &mut usize, used: &mut u8, bit: bool| {
+        if *used == 8 {
+            *flag_pos = out.len();
+            out.push(0);
+            *used = 0;
+        }
+        if bit {
+            out[*flag_pos] |= 1u8 << *used;
+        }
+        *used += 1;
+    };
+
+    let flush_literals = |out: &mut Vec<u8>,
+                          flag_pos: &mut usize,
+                          used: &mut u8,
+                          commands: &mut usize,
+                          mut lit: &[u8]| {
+        while lit.len() >= 11 {
+            let chunk = lit.len().min(266);
+            write_bit(out, flag_pos, used, true);
+            write_bit(out, flag_pos, used, false);
+            out.push((chunk - 11) as u8);
+            out.extend_from_slice(&lit[..chunk]);
+            *commands += 1;
+            lit = &lit[chunk..];
+        }
+        for &b in lit {
+            write_bit(out, flag_pos, used, false);
+            out.push(b);
+            *commands += 1;
+        }
+    };
+
+    let mut matcher = HashMatcher::new(4096);
+    let mut at = 0usize;
+    let mut lit_start = 0usize;
+    let mut pending: Option<(usize, usize)> = None;
+
+    while at < src.len() {
+        let max_len = (src.len() - at).min(273);
+        let current = pending.take().or_else(|| {
+            if max_len >= 3 {
+                matcher.find_longest_match(src, at, 1, 3, max_len)
+            } else {
+                None
+            }
+        });
+        if let Some((distance, count)) = current {
+            let count = count.min(max_len);
+            if count < 273 && at + 1 < src.len() {
+                let next_max = (src.len() - (at + 1)).min(273);
+                if next_max >= 3 {
+                    if let Some((next_dist, next_count)) =
+                        matcher.find_longest_match(src, at + 1, 1, 3, next_max)
+                    {
+                        if next_count > count + 1 {
+                            at += 1;
+                            pending = Some((next_dist, next_count));
+                            continue;
+                        }
+                    }
+                }
+            }
+            if at > lit_start {
+                flush_literals(
+                    &mut out,
+                    &mut flag_byte_pos,
+                    &mut bits_used,
+                    &mut commands,
+                    &src[lit_start..at],
+                );
+            }
+            write_bit(&mut out, &mut flag_byte_pos, &mut bits_used, true);
+            write_bit(&mut out, &mut flag_byte_pos, &mut bits_used, true);
+            if count <= 17 {
+                let token = (((count - 2) << 12) | (distance - 1)) as u16;
+                out.extend_from_slice(&token.to_le_bytes());
+            } else {
+                let token = (distance - 1) as u16;
+                out.extend_from_slice(&token.to_le_bytes());
+                out.push((count - 18) as u8);
+            }
+            commands += 1;
+            at += count;
+            lit_start = at;
+        } else {
+            at += 1;
+        }
+    }
+    if at > lit_start {
+        flush_literals(
+            &mut out,
+            &mut flag_byte_pos,
+            &mut bits_used,
+            &mut commands,
+            &src[lit_start..at],
+        );
+    }
+
+    let count_u16 = u16::try_from(commands).map_err(|_| Error::ResourceLimit {
+        resource: "command count",
+        requested: commands as u64,
+        limit: u64::from(u16::MAX),
+    })?;
+    out[0..2].copy_from_slice(&count_u16.to_be_bytes());
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use formatkit_core::Error;
 
     #[test]
-    fn catalog_selection_is_explicit_and_decode_only() {
+    fn catalog_selection_is_explicit_and_read_write() {
         let format = crate::catalog::FORMATS
             .iter()
             .find(|format| format.id == crate::catalog::LZ_COMMAND16_LSB_ID)
@@ -44,7 +170,7 @@ mod tests {
         assert_eq!(format.decoder, Some("ws-lz-command16-lsb"));
         assert!(format.probes.is_empty());
         assert!(format.capabilities.decode);
-        assert!(!format.capabilities.write);
+        assert!(format.capabilities.write);
 
         let support = crate::catalog::EMBEDDED
             .iter()
@@ -199,5 +325,43 @@ mod tests {
         assert!(decode(&[0, 1, 0x03], 32).is_err());
         assert!(decode(&[0, 1, 0x03, 0], 32).is_err());
         assert!(decode(&[0, 1, 0x03, 0, 0], 32).is_err());
+    }
+
+    #[test]
+    fn encode_round_trips_literals_runs_matches_and_max_size() {
+        let mut lcg = 0x9e37_79b9_u32;
+        let high_entropy: Vec<u8> = (0..4096)
+            .map(|_| {
+                lcg = lcg.wrapping_mul(1664525).wrapping_add(1013904223);
+                (lcg >> 24) as u8
+            })
+            .collect();
+        let repeated = vec![0x5c; 2048];
+        for sample in [
+            b"".as_slice(),
+            b"X",
+            b"0123456789",
+            b"0123456789ABCDEF",
+            &repeated,
+            &high_entropy,
+        ] {
+            let enc = encode(sample).unwrap();
+            let dec = decode(&enc, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, sample);
+            assert_eq!(dec.consumed, enc.len());
+        }
+        assert!(encode(&repeated).unwrap().len() < 64);
+        // Full MAX_DECODED high-entropy buffer must stay within u16 command count.
+        let mut lcg2 = 0x1357_9bdf_u32;
+        let max_buf: Vec<u8> = (0..MAX_DECODED)
+            .map(|_| {
+                lcg2 = lcg2.wrapping_mul(1664525).wrapping_add(1013904223);
+                (lcg2 >> 24) as u8
+            })
+            .collect();
+        let enc_max = encode(&max_buf).unwrap();
+        let dec_max = decode(&enc_max, MAX_DECODED).unwrap();
+        assert_eq!(dec_max.bytes, max_buf);
+        assert_eq!(dec_max.consumed, enc_max.len());
     }
 }

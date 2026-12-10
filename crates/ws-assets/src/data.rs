@@ -45,6 +45,9 @@ pub(crate) struct AssetFraming {
     /// Codec-internal stream header tag/flags word captured during decode so
     /// replacement preserves it instead of zeroing it.
     pub codec_tag: Option<u16>,
+    /// External ROM-backed codec dictionary/tree table captured during decode
+    /// so replacement can re-encode without requiring an inline copy.
+    pub codec_table: Option<Vec<u8>>,
 }
 
 fn lzss_u16_params(asset: &Asset) -> Result<(u16, lzss_u16_zero::Prehistory)> {
@@ -176,23 +179,15 @@ fn lzss_bandai_g_params(asset: &Asset) -> Result<(u8, usize)> {
     }
 }
 
-fn uses_internal_codec_header(asset: &Asset) -> bool {
-    asset.codec == Codec::LzssBandaiG && asset.codec_params.planes.is_some_and(|n| n.0 == 2)
-}
-
 /// Outer container header/trailer byte counts stripped around the compressed
 /// stream (before decoding and re-attached around encoded bytes).
 fn codec_container_framing_lens(asset: &Asset) -> Result<(usize, usize)> {
     if asset.codec == Codec::Raw {
         return Ok((0, 0));
     }
-    let head_len = if uses_internal_codec_header(asset) {
-        0
-    } else {
-        match asset.codec_params.header_bytes {
-            Some(n) => n.usize()?,
-            None => 0,
-        }
+    let head_len = match asset.codec_params.header_bytes {
+        Some(n) => n.usize()?,
+        None => 0,
     };
     let tail_len = match asset.codec_params.trailer_bytes {
         Some(n) => n.usize()?,
@@ -640,6 +635,7 @@ pub(crate) fn decode_asset_with_framing(
         .checked_add(codec_head)
         .ok_or_else(|| malformed(format!("{id}: offset + codec_params.header_bytes overflow")))?;
     let mut codec_tag = None;
+    let mut codec_table = None;
     let (length, codec_trailer, decoded) = 'decode: {
         let outcome = match asset.codec {
             Codec::Raw => {
@@ -759,9 +755,9 @@ pub(crate) fn decode_asset_with_framing(
                 lz_rle_pat::decode(window, size, MAX_DECODED)?
             }
             Codec::LzssBandaiG => {
-                let (planes, header_bytes) = lzss_bandai_g_params(asset)?;
+                let (planes, _header_bytes) = lzss_bandai_g_params(asset)?;
                 if planes == 2 {
-                    lzss_bandai_g::decode_2plane(window, header_bytes, MAX_DECODED)?
+                    lzss_bandai_g::decode_2plane(window, 0, MAX_DECODED)?
                 } else {
                     lzss_bandai_g::decode(window, MAX_DECODED)?
                 }
@@ -808,6 +804,7 @@ pub(crate) fn decode_asset_with_framing(
                         ))
                     })?
                 };
+                codec_table = Some(tree_slice.to_vec());
                 huffman_static::decode(window, tree_slice, decoded_length, MAX_DECODED)?
             }
             Codec::RleLz4Cmd => {
@@ -898,6 +895,7 @@ pub(crate) fn decode_asset_with_framing(
                     dict_offset,
                     Some(dict_length),
                 )?;
+                codec_table = Some(dict_slice.to_vec());
                 huffman_lsb_table256::decode_with_dict(window, dict_slice, MAX_DECODED)?
             }
             Codec::RowdictRle => {
@@ -910,6 +908,7 @@ pub(crate) fn decode_asset_with_framing(
                 }
                 let dict_slice =
                     resolve_dict_slice(asset, rom, "ws-rowdict-rle", 4, dict_offset, dict_length)?;
+                codec_table = Some(dict_slice.to_vec());
                 rowdict_rle::decode_with_dict(window, dict_slice, decoded_length, MAX_DECODED)?
             }
             Codec::TiledictRle => {
@@ -928,6 +927,7 @@ pub(crate) fn decode_asset_with_framing(
                     dict_offset,
                     dict_length,
                 )?;
+                codec_table = Some(dict_slice.to_vec());
                 tiledict_rle::decode_with_dict(window, dict_slice, decoded_length, MAX_DECODED)?
             }
             Codec::LzssRing16 => {
@@ -970,6 +970,7 @@ pub(crate) fn decode_asset_with_framing(
             format_header,
             format_trailer,
             codec_tag,
+            codec_table,
         },
     ))
 }
@@ -1623,10 +1624,7 @@ pub(crate) fn encode_payload_with_framing(
         Codec::CountedWordLz => counted_word_lz::encode(decoded),
         Codec::Dpcm6bit => dpcm_6bit::encode(decoded),
         Codec::Lzss11_5 => lzss_11_5::encode(decoded),
-        Codec::Flag16Distance11 => Err(malformed(format!(
-            "{}: ws-flag16-distance11 assets are decode-only",
-            asset.id
-        ))),
+        Codec::Flag16Distance11 => flag16_distance11::encode(decoded),
         Codec::PlanarRle => {
             let (w, h, bpp) = planar_rle_geometry(asset, decoded.len())?;
             let flags = framing.and_then(|f| f.codec_tag).unwrap_or(0);
@@ -1636,30 +1634,39 @@ pub(crate) fn encode_payload_with_framing(
             let flags = framing.and_then(|f| f.codec_tag).unwrap_or(0) as u8;
             lzss_token_be::encode_with_flags(decoded, flags)
         }
-        Codec::LzssBeUnits => Err(malformed(format!(
-            "{}: ws-lzss-be-units assets are decode-only",
-            asset.id
-        ))),
-        Codec::Lzss12Ext => Err(malformed(format!(
-            "{}: ws-lzss-12-ext assets are decode-only",
-            asset.id
-        ))),
+        Codec::LzssBeUnits => {
+            let (unit_size, source_width, _) = lzss_be_units_params(asset)?;
+            lzss_be_units::encode(decoded, unit_size, source_width)
+        }
+        Codec::Lzss12Ext => {
+            let (size, _) = lzss12_ext_params(asset)?;
+            if decoded.len() != size {
+                return Err(malformed(format!(
+                    "{}: ws-lzss-12-ext payload must stay {size} bytes (the length lives in the carrier)",
+                    asset.id
+                )));
+            }
+            lzss_12_ext::encode(decoded)
+        }
         Codec::NibbleLzssRing8 => nibble_lzss_ring8::encode(decoded),
         Codec::ByteLzssRing8 => byte_lzss_ring8::encode(decoded),
         Codec::ZeroRle16 => zero_rle16::encode(decoded),
         Codec::LzTile7b => lz_tile_7b::encode(decoded),
-        Codec::LzCommand16Lsb => Err(malformed(format!(
-            "{}: ws-lz-command16-lsb assets are decode-only",
-            asset.id
-        ))),
-        Codec::LzssMsbDistance12 => Err(malformed(format!(
-            "{}: ws-lzss-msb-distance12 assets are decode-only",
-            asset.id
-        ))),
-        Codec::Mask16Fill => Err(malformed(format!(
-            "{}: ws-mask16-fill assets are decode-only",
-            asset.id
-        ))),
+        Codec::LzCommand16Lsb => {
+            lz_command16_lsb_params(asset)?;
+            lz_command16_lsb::encode(decoded)
+        }
+        Codec::LzssMsbDistance12 => {
+            let (size, _) = lzss12_ext_params(asset)?;
+            if decoded.len() != size {
+                return Err(malformed(format!(
+                    "{}: ws-lzss-msb-distance12 payload must stay {size} bytes (the length lives in the carrier)",
+                    asset.id
+                )));
+            }
+            lzss_msb_distance12::encode(decoded)
+        }
+        Codec::Mask16Fill => mask16_fill::encode(decoded),
         Codec::Dpcm4bitNibble => dpcm_4bit_nibble::encode(decoded),
         Codec::LzRlePat => {
             let size = lz_rle_pat_params(asset)?;
@@ -1672,14 +1679,8 @@ pub(crate) fn encode_payload_with_framing(
             lz_rle_pat::encode(decoded)
         }
         Codec::LzssBandaiG => {
-            let (planes, header_bytes) = lzss_bandai_g_params(asset)?;
+            let (planes, _header_bytes) = lzss_bandai_g_params(asset)?;
             if planes == 2 {
-                if header_bytes != 0 {
-                    return Err(malformed(format!(
-                        "{}: 2-plane ws-lzss-bandai-g with prefix header_bytes is decode-only",
-                        asset.id
-                    )));
-                }
                 lzss_bandai_g::encode_2plane(decoded)
             } else {
                 lzss_bandai_g::encode(decoded)
@@ -1701,12 +1702,17 @@ pub(crate) fn encode_payload_with_framing(
                     )));
                 }
             }
-            let tree = asset.codec_params.tree.as_deref().ok_or_else(|| {
-                malformed(format!(
-                    "{}: ws-huffman-static encode requires inline codec_params.tree",
-                    asset.id
-                ))
-            })?;
+            let tree = asset
+                .codec_params
+                .tree
+                .as_deref()
+                .or_else(|| framing.and_then(|f| f.codec_table.as_deref()))
+                .ok_or_else(|| {
+                    malformed(format!(
+                        "{}: ws-huffman-static encode requires inline codec_params.tree",
+                        asset.id
+                    ))
+                })?;
             huffman_static::encode(decoded, tree)
         }
         Codec::RleLz4Cmd => rle_lz4_cmd::encode(decoded),
@@ -1793,12 +1799,17 @@ pub(crate) fn encode_payload_with_framing(
         Codec::PlanarRleLen16 => planar_rle_len16::encode(decoded),
         Codec::HuffmanLsbTable256 => {
             huffman_lsb_table256_params(asset)?;
-            let dict = asset.codec_params.dict.as_deref().ok_or_else(|| {
-                malformed(format!(
-                    "{}: ws-huffman-lsb-table256 encode requires inline codec_params.dict",
-                    asset.id
-                ))
-            })?;
+            let dict = asset
+                .codec_params
+                .dict
+                .as_deref()
+                .or_else(|| framing.and_then(|f| f.codec_table.as_deref()))
+                .ok_or_else(|| {
+                    malformed(format!(
+                        "{}: ws-huffman-lsb-table256 encode requires inline codec_params.dict",
+                        asset.id
+                    ))
+                })?;
             huffman_lsb_table256::encode_with_dict(decoded, dict)
         }
         Codec::RowdictRle => {
@@ -1811,12 +1822,17 @@ pub(crate) fn encode_payload_with_framing(
                     )));
                 }
             }
-            let dict = asset.codec_params.dict.as_deref().ok_or_else(|| {
-                malformed(format!(
-                    "{}: ws-rowdict-rle encode requires inline codec_params.dict",
-                    asset.id
-                ))
-            })?;
+            let dict = asset
+                .codec_params
+                .dict
+                .as_deref()
+                .or_else(|| framing.and_then(|f| f.codec_table.as_deref()))
+                .ok_or_else(|| {
+                    malformed(format!(
+                        "{}: ws-rowdict-rle encode requires inline codec_params.dict",
+                        asset.id
+                    ))
+                })?;
             rowdict_rle::encode_with_dict(decoded, dict)
         }
         Codec::TiledictRle => {
@@ -1829,12 +1845,17 @@ pub(crate) fn encode_payload_with_framing(
                     )));
                 }
             }
-            let dict = asset.codec_params.dict.as_deref().ok_or_else(|| {
-                malformed(format!(
-                    "{}: ws-tiledict-rle encode requires inline codec_params.dict",
-                    asset.id
-                ))
-            })?;
+            let dict = asset
+                .codec_params
+                .dict
+                .as_deref()
+                .or_else(|| framing.and_then(|f| f.codec_table.as_deref()))
+                .ok_or_else(|| {
+                    malformed(format!(
+                        "{}: ws-tiledict-rle encode requires inline codec_params.dict",
+                        asset.id
+                    ))
+                })?;
             tiledict_rle::encode_with_dict(decoded, dict)
         }
         Codec::LzssRing16 => {
@@ -2385,5 +2406,154 @@ mod tests {
                 .decoded,
             new_blob
         );
+    }
+
+    #[test]
+    fn formerly_decode_only_codecs_and_prefixed_2plane_bandai_g_round_trip_on_replace() {
+        let orig_payload: Vec<u8> = (0..64u8).map(|i| (i / 4) ^ 0x55).collect();
+        let new_payload: Vec<u8> = (0..64u8).map(|i| (i / 8).wrapping_mul(17)).collect();
+
+        let enc_flag16 = flag16_distance11::encode(&orig_payload).unwrap();
+        let enc_be_units = lzss_be_units::encode(&orig_payload, 16, 16).unwrap();
+        let enc_12_ext = lzss_12_ext::encode(&orig_payload).unwrap();
+        let enc_cmd16 = lz_command16_lsb::encode(&orig_payload).unwrap();
+        let enc_msb12 = lzss_msb_distance12::encode(&orig_payload).unwrap();
+        let enc_mask16 = mask16_fill::encode(&orig_payload).unwrap();
+        let enc_lzs2 = lzs2::encode(&orig_payload).unwrap();
+        let mut enc_bandai2 = vec![0xDE, 0xAD, 0xBE, 0xEF];
+        enc_bandai2.extend_from_slice(&lzss_bandai_g::encode_2plane(&orig_payload).unwrap());
+
+        let mut rom = vec![0xffu8; ws_rom::MIN_ROM_SIZE];
+        let mut place = |bytes: &[u8], off: usize| {
+            rom[off..off + bytes.len()].copy_from_slice(bytes);
+            (off, bytes.len())
+        };
+        let (off_flag16, len_flag16) = place(&enc_flag16, 0x100);
+        let (off_be_units, len_be_units) = place(&enc_be_units, 0x200);
+        let (off_12_ext, len_12_ext) = place(&enc_12_ext, 0x300);
+        let (off_cmd16, len_cmd16) = place(&enc_cmd16, 0x400);
+        let (off_msb12, len_msb12) = place(&enc_msb12, 0x500);
+        let (off_mask16, len_mask16) = place(&enc_mask16, 0x600);
+        let (off_lzs2, len_lzs2) = place(&enc_lzs2, 0x700);
+        let (off_bandai2, len_bandai2) = place(&enc_bandai2, 0x800);
+        crate::fix_checksum(&mut rom).unwrap();
+        let sha = sha256_hex(&rom);
+
+        let doc = serde_json::json!({
+            "schema": crate::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha },
+            "assets": [
+                {
+                    "id": "a_flag16",
+                    "kind": "other",
+                    "offset": off_flag16,
+                    "length": len_flag16,
+                    "reserved_capacity": 128,
+                    "codec": "ws-flag16-distance11"
+                },
+                {
+                    "id": "a_be_units",
+                    "kind": "other",
+                    "offset": off_be_units,
+                    "length": len_be_units,
+                    "reserved_capacity": 128,
+                    "codec": "ws-lzss-be-units",
+                    "codec_params": { "unit_size": 16, "source_width": 16 }
+                },
+                {
+                    "id": "a_12_ext",
+                    "kind": "other",
+                    "offset": off_12_ext,
+                    "length": len_12_ext,
+                    "reserved_capacity": 128,
+                    "codec": "ws-lzss-12-ext",
+                    "codec_params": { "decoded_length": 64 }
+                },
+                {
+                    "id": "a_cmd16",
+                    "kind": "other",
+                    "offset": off_cmd16,
+                    "length": len_cmd16,
+                    "reserved_capacity": 128,
+                    "codec": "ws-lz-command16-lsb"
+                },
+                {
+                    "id": "a_msb12",
+                    "kind": "other",
+                    "offset": off_msb12,
+                    "length": len_msb12,
+                    "reserved_capacity": 128,
+                    "codec": "ws-lzss-msb-distance12",
+                    "codec_params": { "decoded_length": 64 }
+                },
+                {
+                    "id": "a_mask16",
+                    "kind": "other",
+                    "offset": off_mask16,
+                    "length": len_mask16,
+                    "reserved_capacity": 128,
+                    "codec": "ws-mask16-fill"
+                },
+                {
+                    "id": "a_lzs2",
+                    "kind": "other",
+                    "offset": off_lzs2,
+                    "length": len_lzs2,
+                    "reserved_capacity": 128,
+                    "codec": "ws-lzs2"
+                },
+                {
+                    "id": "a_bandai2",
+                    "kind": "other",
+                    "offset": off_bandai2,
+                    "length": len_bandai2,
+                    "reserved_capacity": 128,
+                    "codec": "ws-lzss-bandai-g",
+                    "codec_params": { "planes": 2, "header_bytes": 4 }
+                }
+            ]
+        });
+        let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+        let cm = Charmaps::default();
+        let ids = [
+            "a_flag16",
+            "a_be_units",
+            "a_12_ext",
+            "a_cmd16",
+            "a_msb12",
+            "a_mask16",
+            "a_lzs2",
+            "a_bandai2",
+        ];
+        for id in ids {
+            assert_eq!(
+                decode_asset(&map, &cm, &rom, id).unwrap().decoded,
+                orig_payload,
+                "initial decode mismatch for {id}"
+            );
+            let replaced = crate::replace(
+                &map,
+                &cm,
+                &rom,
+                &crate::Replacement {
+                    id: id.into(),
+                    input: crate::ReplaceInput::Bytes(new_payload.clone()),
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                decode_asset(&replaced.map, &cm, &replaced.rom, id)
+                    .unwrap()
+                    .decoded,
+                new_payload,
+                "replace round-trip mismatch for {id}"
+            );
+            if id == "a_bandai2" {
+                assert_eq!(
+                    &replaced.rom[off_bandai2..off_bandai2 + 4],
+                    &[0xDE, 0xAD, 0xBE, 0xEF]
+                );
+            }
+        }
     }
 }

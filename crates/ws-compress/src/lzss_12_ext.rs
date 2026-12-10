@@ -2,11 +2,12 @@
 //! Zero flag bits are literals; one bits carry a little-endian token with a
 //! 12-bit distance minus one and a four-bit length code. Nonzero length codes
 //! add two; zero codes read another byte and add eighteen.
-use crate::{map_flag_lzss_err, DecodeOutcome, MAX_DECODED};
+use crate::{input_size, map_flag_lzss_err, DecodeOutcome, MAX_DECODED};
 use formatkit_codec::flag_lzss::{
     decode_flag_lzss, BitOrder, FlagLzssConfig, FlagLzssMatch, FlagPolarity, FlagWidth,
     OvershootPolicy,
 };
+use formatkit_codec::sliding_window::HashMatcher;
 use formatkit_core::{u16_at, u8_at, Result};
 
 const CONFIG: FlagLzssConfig = FlagLzssConfig::new(
@@ -67,6 +68,66 @@ pub fn decode_with_history(
         bytes: outcome.output,
         consumed: outcome.bytes_consumed,
     })
+}
+
+/// Encode a payload with LSB-first flag bytes, 12-bit distances, and extended lengths (`3..=273`).
+pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
+    input_size(src)?;
+    let mut out = Vec::with_capacity(src.len());
+    let mut matcher = HashMatcher::new(4096);
+    let mut at = 0usize;
+    let mut pending: Option<(usize, usize)> = None;
+    while at < src.len() {
+        let flag_at = out.len();
+        out.push(0);
+        let mut flags = 0u8;
+        for bit in 0..8u32 {
+            if at == src.len() {
+                break;
+            }
+            let max_len = (src.len() - at).min(273);
+            let current = pending.take().or_else(|| {
+                if max_len >= 3 {
+                    matcher.find_longest_match(src, at, 1, 3, max_len)
+                } else {
+                    None
+                }
+            });
+            if let Some((distance, count)) = current {
+                let count = count.min(max_len);
+                if count < 273 && at + 1 < src.len() {
+                    let next_max = (src.len() - (at + 1)).min(273);
+                    if next_max >= 3 {
+                        if let Some((next_dist, next_count)) =
+                            matcher.find_longest_match(src, at + 1, 1, 3, next_max)
+                        {
+                            if next_count > count + 1 {
+                                out.push(src[at]);
+                                at += 1;
+                                pending = Some((next_dist, next_count));
+                                continue;
+                            }
+                        }
+                    }
+                }
+                flags |= 1u8 << bit;
+                if count <= 17 {
+                    let token = (((count - 2) << 12) | (distance - 1)) as u16;
+                    out.extend_from_slice(&token.to_le_bytes());
+                } else {
+                    let token = (distance - 1) as u16;
+                    out.extend_from_slice(&token.to_le_bytes());
+                    out.push((count - 18) as u8);
+                }
+                at += count;
+            } else {
+                out.push(src[at]);
+                at += 1;
+            }
+        }
+        out[flag_at] = flags;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -177,5 +238,28 @@ mod tests {
         let decoded = decode(&stream, MAX_DECODED, MAX_DECODED).unwrap();
         assert_eq!(decoded.bytes, expected);
         assert_eq!(decoded.consumed, stream.len());
+    }
+
+    #[test]
+    fn encode_round_trips_short_extended_and_max_payloads() {
+        for sample in [
+            b"".as_slice(),
+            b"A",
+            b"ABABA",
+            &[0x42; 300],
+            &(0..5000usize)
+                .map(|i| ((i / 7 + i % 19) & 0xff) as u8)
+                .collect::<Vec<_>>(),
+        ] {
+            let enc = encode(sample).unwrap();
+            let dec = decode(&enc, sample.len(), MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, sample);
+            assert_eq!(dec.consumed, enc.len());
+        }
+        // Extended match length (273) compresses long runs tightly.
+        let run = vec![0x77; 2048];
+        let enc_run = encode(&run).unwrap();
+        assert!(enc_run.len() < 64);
+        assert!(encode(&vec![0u8; MAX_DECODED + 1]).is_err());
     }
 }

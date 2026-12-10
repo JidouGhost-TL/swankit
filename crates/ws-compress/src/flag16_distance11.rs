@@ -3,6 +3,7 @@
 //! eleven bits encode distance minus one and whose high five bits encode length
 //! minus three. Matches copy forward, including overlap.
 use crate::{copy_match, grow, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::sliding_window::HashMatcher;
 use formatkit_core::{
     BitOrder, Error, InterleavedWordReader, InterleavedWordWidth, Reader, RefillPolicy, Result,
 };
@@ -89,6 +90,83 @@ pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Res
         bytes: out,
         consumed: ir.position(),
     })
+}
+
+/// Encode a payload as a mode-prefixed 16-bit LSB-flag, 11-bit distance LZ stream.
+///
+/// Selects compressed mode (`mode = 1`) when it shrinks the payload, and falls
+/// back to raw literal mode (`mode = 0`) otherwise. Supports `0..=65535` bytes.
+pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
+    let declared = u16::try_from(src.len()).map_err(|_| Error::ResourceLimit {
+        resource: "decoded bytes",
+        requested: src.len() as u64,
+        limit: u64::from(u16::MAX),
+    })?;
+    if src.is_empty() {
+        return Ok(vec![0, 0, 0]);
+    }
+
+    let mut compressed = Vec::with_capacity(3 + src.len());
+    compressed.push(1);
+    compressed.extend_from_slice(&declared.to_le_bytes());
+
+    let mut matcher = HashMatcher::new(2048);
+    let mut at = 0usize;
+    let mut pending: Option<(usize, usize)> = None;
+    while at < src.len() {
+        let flag_at = compressed.len();
+        compressed.extend_from_slice(&[0, 0]);
+        let mut flags = 0u16;
+        for bit in 0..16u32 {
+            if at == src.len() {
+                break;
+            }
+            let max_len = (src.len() - at).min(34);
+            let current = pending.take().or_else(|| {
+                if max_len >= 3 {
+                    matcher.find_longest_match(src, at, 1, 3, max_len)
+                } else {
+                    None
+                }
+            });
+            if let Some((distance, count)) = current {
+                let count = count.min(max_len);
+                if count < 34 && at + 1 < src.len() {
+                    let next_max = (src.len() - (at + 1)).min(34);
+                    if next_max >= 3 {
+                        if let Some((next_dist, next_count)) =
+                            matcher.find_longest_match(src, at + 1, 1, 3, next_max)
+                        {
+                            if next_count > count + 1 {
+                                compressed.push(src[at]);
+                                at += 1;
+                                pending = Some((next_dist, next_count));
+                                continue;
+                            }
+                        }
+                    }
+                }
+                flags |= 1u16 << bit;
+                let token = (((count - 3) << 11) | (distance - 1)) as u16;
+                compressed.extend_from_slice(&token.to_le_bytes());
+                at += count;
+            } else {
+                compressed.push(src[at]);
+                at += 1;
+            }
+        }
+        compressed[flag_at..flag_at + 2].copy_from_slice(&flags.to_le_bytes());
+    }
+
+    if compressed.len() <= 3 + src.len() {
+        Ok(compressed)
+    } else {
+        let mut raw = Vec::with_capacity(3 + src.len());
+        raw.push(0);
+        raw.extend_from_slice(&declared.to_le_bytes());
+        raw.extend_from_slice(src);
+        Ok(raw)
+    }
 }
 
 #[cfg(test)]
@@ -189,6 +267,32 @@ mod tests {
         ));
         assert!(matches!(
             decode(&[1, 2, 0], 1),
+            Err(Error::ResourceLimit { .. })
+        ));
+    }
+
+    #[test]
+    fn encode_round_trips_compressed_and_raw_and_rejects_oversize() {
+        for sample in [
+            b"".as_slice(),
+            b"A",
+            b"ABABA",
+            b"0123456789ABCDEF",
+            &[0x5a; 4096],
+        ] {
+            let enc = encode(sample).unwrap();
+            let dec = decode(&enc, MAX_DECODED).unwrap();
+            assert_eq!(dec.bytes, sample);
+            assert_eq!(dec.consumed, enc.len());
+        }
+        // Repeated data must actually compress (mode 1).
+        let rep = vec![0x33u8; 1024];
+        let enc_rep = encode(&rep).unwrap();
+        assert_eq!(enc_rep[0], 1);
+        assert!(enc_rep.len() < rep.len() / 4);
+        // Oversized (> u16::MAX) is rejected.
+        assert!(matches!(
+            encode(&vec![0u8; usize::from(u16::MAX) + 1]),
             Err(Error::ResourceLimit { .. })
         ));
     }

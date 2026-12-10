@@ -1712,3 +1712,152 @@ fn broken_pipe_exits_cleanly_without_panic() {
         output.status
     );
 }
+
+#[test]
+fn assets_replace_batch_code_mods_ips_bps_and_collision_guard() {
+    let f = Fixture::new();
+    let blob_off = 0x0200usize;
+    let mut rom = vec![0x00u8; 65536];
+    rom[0x0100..0x0102].copy_from_slice(&[0x74, 0x05]);
+    rom[blob_off..blob_off + 4].copy_from_slice(b"ABCD");
+    ws_assets::fix_checksum(&mut rom).unwrap();
+    let rom_path = f.put("game.wsc", &rom);
+
+    let map_path = f.json(
+        "map.json",
+        json!({
+            "schema": ws_assets::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": ws_assets::sha256_hex(&rom) },
+            "assets": [{
+                "id": "raw_blob",
+                "kind": "other",
+                "offset": blob_off,
+                "length": 4,
+                "codec": "raw"
+            }]
+        }),
+    );
+
+    // Create a BPS1 patch touching 0x0140..0x0144.
+    let mut bps_target = rom.clone();
+    bps_target[0x0100..0x0102].copy_from_slice(&[0x90, 0x90]);
+    bps_target[0x0140..0x0144].copy_from_slice(&[0xB8, 0x11, 0x22, 0xC3]);
+    let mut after_hunk = rom.clone();
+    after_hunk[0x0100..0x0102].copy_from_slice(&[0x90, 0x90]);
+    let bps_bytes = swankit::patch::bps::BpsPatch::create(&after_hunk, &bps_target, None);
+    let bps_path = f.put("hook.bps", &bps_bytes);
+
+    let new_blob = f.put("new.bin", b"WXYZ");
+    let spec_path = f.json(
+        "spec_combined.json",
+        json!({
+            "code_mods": [
+                {
+                    "label": "nop_check",
+                    "offset": "0x0100",
+                    "bytes": "90 90",
+                    "expected": "74 05"
+                },
+                {
+                    "label": "hook_bps",
+                    "patch": bps_path
+                }
+            ],
+            "replacements": [
+                { "id": "raw_blob", "input": new_blob }
+            ]
+        }),
+    );
+    let patched = f.path("patched_combined.wsc");
+    let res = value(&[
+        "assets",
+        "replace-batch",
+        &rom_path,
+        &map_path,
+        "--spec",
+        &spec_path,
+        "-o",
+        &patched,
+        "--json",
+    ]);
+    assert_eq!(res["replaced"], 1);
+    assert_eq!(res["code_mods_applied"].as_array().unwrap().len(), 2);
+    assert_eq!(res["replacements"].as_array().unwrap().len(), 1);
+    let out_bytes = fs::read(&patched).unwrap();
+    assert_eq!(&out_bytes[0x0100..0x0102], &[0x90, 0x90]);
+    assert_eq!(&out_bytes[0x0140..0x0144], &[0xB8, 0x11, 0x22, 0xC3]);
+    assert_eq!(&out_bytes[blob_off..blob_off + 4], b"WXYZ");
+
+    // Expected-bytes mismatch fails cleanly.
+    let bad_spec = f.json(
+        "spec_bad_expected.json",
+        json!({
+            "code_mods": [{
+                "label": "bad_guard",
+                "offset": "0x0100",
+                "bytes": "90 90",
+                "expected": "75 05"
+            }],
+            "replacements": []
+        }),
+    );
+    let bad_out = command(&[
+        "assets",
+        "replace-batch",
+        &rom_path,
+        &map_path,
+        "--spec",
+        &bad_spec,
+        "-o",
+        &f.path("unused1.wsc"),
+        "--json",
+    ]);
+    assert!(!bad_out.status.success());
+    assert!(String::from_utf8_lossy(&bad_out.stderr).contains("expected bytes mismatch"));
+
+    // Byte-range collision fails by default, succeeds with --allow-overlap.
+    let overlap_spec = f.json(
+        "spec_overlap.json",
+        json!({
+            "code_mods": [{
+                "label": "overlap_blob",
+                "offset": blob_off + 2,
+                "bytes": "90 90"
+            }],
+            "replacements": [{ "id": "raw_blob", "input": new_blob }],
+            "order": "replacements-first"
+        }),
+    );
+    let overlap_fail = command(&[
+        "assets",
+        "replace-batch",
+        &rom_path,
+        &map_path,
+        "--spec",
+        &overlap_spec,
+        "-o",
+        &f.path("unused2.wsc"),
+        "--json",
+    ]);
+    assert!(!overlap_fail.status.success());
+    assert!(String::from_utf8_lossy(&overlap_fail.stderr).contains("byte-range collision"));
+
+    let overlap_ok_path = f.path("patched_overlap.wsc");
+    let overlap_ok = value(&[
+        "assets",
+        "replace-batch",
+        &rom_path,
+        &map_path,
+        "--spec",
+        &overlap_spec,
+        "-o",
+        &overlap_ok_path,
+        "--allow-overlap",
+        "--json",
+    ]);
+    assert_eq!(overlap_ok["code_mods_applied"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        &fs::read(&overlap_ok_path).unwrap()[blob_off..blob_off + 4],
+        &[b'W', b'X', 0x90, 0x90]
+    );
+}

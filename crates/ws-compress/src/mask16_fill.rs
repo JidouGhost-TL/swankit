@@ -1,4 +1,4 @@
-//! Decode-only groups with a fill byte and a sixteen-bit literal mask.
+//! Groups with a fill byte and a sixteen-bit literal mask.
 //!
 //! A nonzero byte count selects groups. Each group stores a fill byte followed
 //! by a little-endian mask. Bits are consumed from the low byte, most
@@ -56,6 +56,66 @@ pub fn decode(src: &[u8], max_output: usize) -> Result<DecodeOutcome> {
         bytes: out,
         consumed: reader.pos(),
     })
+}
+
+/// Encode a payload as count-prefixed 16-byte fill-mask groups.
+///
+/// `src.len()` must be a positive multiple of 16 and at most `255 * 16 = 4080`
+/// bytes. For each 16-byte group, the most frequent byte is selected as the
+/// fill byte.
+pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
+    if src.is_empty() || !src.len().is_multiple_of(16) {
+        return Err(Error::InvalidField {
+            what: "mask16-fill input length must be a positive multiple of 16",
+            value: src.len() as u64,
+        });
+    }
+    let groups = src.len() / 16;
+    if groups > usize::from(u8::MAX) {
+        return Err(Error::ResourceLimit {
+            resource: "mask16-fill groups",
+            requested: groups as u64,
+            limit: u64::from(u8::MAX),
+        });
+    }
+
+    let mut out = Vec::with_capacity(1 + groups * 3 + src.len());
+    out.push(groups as u8);
+
+    for chunk in src.chunks_exact(16) {
+        // Choose the most frequent byte in this 16-byte group as fill.
+        let mut fill = chunk[0];
+        let mut best_count = 0usize;
+        for &cand in chunk {
+            let count = chunk.iter().filter(|&&b| b == cand).count();
+            if count > best_count {
+                best_count = count;
+                fill = cand;
+            }
+        }
+        let mut low = 0u8;
+        for (i, &b) in chunk[..8].iter().enumerate() {
+            if b == fill {
+                low |= 1u8 << (7 - i);
+            }
+        }
+        let mut high = 0u8;
+        for (i, &b) in chunk[8..16].iter().enumerate() {
+            if b == fill {
+                high |= 1u8 << (7 - i);
+            }
+        }
+        out.push(fill);
+        out.push(low);
+        out.push(high);
+        for &b in chunk {
+            if b != fill {
+                out.push(b);
+            }
+        }
+    }
+
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -136,6 +196,29 @@ mod tests {
         assert!(matches!(
             decode(&short_literals, 16),
             Err(Error::Truncated { .. })
+        ));
+    }
+
+    #[test]
+    fn encode_round_trips_and_validates_bounds() {
+        let uniform = vec![0xaa; 64];
+        let enc_u = encode(&uniform).unwrap();
+        assert_eq!(enc_u.len(), 1 + 4 * 3); // 1 header + 4 groups * (fill + 2-byte mask), 0 literals
+        let dec_u = decode(&enc_u, MAX_DECODED).unwrap();
+        assert_eq!(dec_u.bytes, uniform);
+        assert_eq!(dec_u.consumed, enc_u.len());
+
+        let mixed: Vec<u8> = (0..4080).map(|i| ((i * 31 + 7) & 0xff) as u8).collect();
+        let enc_m = encode(&mixed).unwrap();
+        let dec_m = decode(&enc_m, MAX_DECODED).unwrap();
+        assert_eq!(dec_m.bytes, mixed);
+        assert_eq!(dec_m.consumed, enc_m.len());
+
+        assert!(matches!(encode(&[]), Err(Error::InvalidField { .. })));
+        assert!(matches!(encode(&[0; 15]), Err(Error::InvalidField { .. })));
+        assert!(matches!(
+            encode(&vec![0; 256 * 16]),
+            Err(Error::ResourceLimit { .. })
         ));
     }
 }

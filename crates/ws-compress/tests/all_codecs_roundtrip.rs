@@ -168,82 +168,6 @@ fn build_huffman_16_tree() -> Vec<u8> {
     tree
 }
 
-/// Synthetic literal encoders for the 7 decode-only codecs so they get the same
-/// exhaustive input, truncation, and max_output cap coverage.
-fn encode_flag16_distance11_literal(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(3 + data.len() + (data.len() / 16 + 1) * 2);
-    out.push(1); // compressed mode (tests flag-word path too)
-    out.extend_from_slice(&(data.len() as u16).to_le_bytes());
-    for chunk in data.chunks(16) {
-        out.extend_from_slice(&0u16.to_le_bytes()); // all 16 bits zero = literals
-        out.extend_from_slice(chunk);
-    }
-    out
-}
-
-fn encode_lz_command16_lsb_literal(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(2 + data.len() + data.len() / 8 + 1);
-    out.extend_from_slice(&(data.len() as u16).to_be_bytes());
-    for chunk in data.chunks(8) {
-        out.push(0); // 8 zero flag bits = 8 literal commands
-        out.extend_from_slice(chunk);
-    }
-    out
-}
-
-fn encode_lzss_msb_distance12_literal(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + data.len() / 8 + 1);
-    for chunk in data.chunks(8) {
-        out.push(0); // 0 = literal
-        out.extend_from_slice(chunk);
-    }
-    out
-}
-
-fn encode_lzs2_literal(data: &[u8]) -> Vec<u8> {
-    let tokens = encode_lzss_msb_distance12_literal(data);
-    let mut out = vec![0u8; 16];
-    out[..4].copy_from_slice(b"LZS2");
-    out[4..6].copy_from_slice(&(data.len() as u16).to_le_bytes());
-    out[8..10].copy_from_slice(&(tokens.len() as u16).to_le_bytes());
-    out.extend_from_slice(&tokens);
-    out
-}
-
-fn encode_lzss_12_ext_literal(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + data.len() / 8 + 1);
-    for chunk in data.chunks(8) {
-        out.push(0); // 0 = literal
-        out.extend_from_slice(chunk);
-    }
-    out
-}
-
-fn encode_lzss_be_units_literal(data: &[u8]) -> Vec<u8> {
-    assert!(data.len().is_multiple_of(16) && !data.is_empty());
-    let units = (data.len() / 16) as u16;
-    let mut out = Vec::with_capacity(2 + data.len() + data.len() / 8);
-    out.extend_from_slice(&units.to_be_bytes());
-    for chunk in data.chunks(8) {
-        out.push(0xFF); // 1 = literal
-        out.extend_from_slice(chunk);
-    }
-    out
-}
-
-fn encode_mask16_fill_literal(data: &[u8]) -> Vec<u8> {
-    assert!(data.len().is_multiple_of(16) && !data.is_empty());
-    let groups = u8::try_from(data.len() / 16).expect("<= 255 groups");
-    let mut out = Vec::with_capacity(1 + groups as usize * 19);
-    out.push(groups);
-    for chunk in data.chunks_exact(16) {
-        out.push(0x00); // fill byte
-        out.extend_from_slice(&0u16.to_le_bytes()); // all clear = all literals
-        out.extend_from_slice(chunk);
-    }
-    out
-}
-
 #[test]
 fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
     let mut tested: Vec<&'static str> = Vec::new();
@@ -794,20 +718,21 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         tested.push(name);
     }
 
-    // --- Group 4: Decode-only codecs with synthetic literal streams (7 codecs) ---
+    // --- Group 4: Formerly decode-only codecs now exercising full encode/decode round-trip (7 codecs) ---
 
     // 39. ws-flag16-distance11
     {
         let name = "ws-flag16-distance11";
         let mut enc_512 = None;
         for (label, payload) in adversarial_payloads() {
-            let enc = encode_flag16_distance11_literal(&payload);
+            let enc = flag16_distance11::encode(&payload).unwrap();
             assert_eq!(
                 flag16_distance11::decoded_size(&enc).unwrap(),
                 payload.len()
             );
             let dec = flag16_distance11::decode(&enc, MAX_DECODED).unwrap();
             assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} consumed [{label}]");
             check_truncation_no_panic(name, &enc, flag16_distance11::decode);
             if label == "alternating-512" {
                 enc_512 = Some(enc);
@@ -822,9 +747,10 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         let name = "ws-lz-command16-lsb";
         let mut enc_512 = None;
         for (label, payload) in adversarial_payloads() {
-            let enc = encode_lz_command16_lsb_literal(&payload);
+            let enc = lz_command16_lsb::encode(&payload).unwrap();
             let dec = lz_command16_lsb::decode(&enc, MAX_DECODED).unwrap();
             assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} consumed [{label}]");
             check_truncation_no_panic(name, &enc, lz_command16_lsb::decode);
             if label == "alternating-512" {
                 enc_512 = Some(enc);
@@ -839,9 +765,10 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         let name = "ws-lzs2";
         let mut enc_512 = None;
         for (label, payload) in adversarial_payloads() {
-            let enc = encode_lzs2_literal(&payload);
+            let enc = lzs2::encode(&payload).unwrap();
             let dec = lzs2::decode(&enc, MAX_DECODED).unwrap();
             assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} consumed [{label}]");
             check_truncation_no_panic(name, &enc, lzs2::decode);
             if label == "alternating-512" {
                 enc_512 = Some(enc);
@@ -856,9 +783,10 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         let name = "ws-lzss-12-ext";
         let mut enc_512 = None;
         for (label, payload) in adversarial_payloads() {
-            let enc = encode_lzss_12_ext_literal(&payload);
+            let enc = lzss_12_ext::encode(&payload).unwrap();
             let dec = lzss_12_ext::decode(&enc, payload.len(), MAX_DECODED).unwrap();
             assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} consumed [{label}]");
             check_truncation_no_panic(name, &enc, |s, m| lzss_12_ext::decode(s, payload.len(), m));
             if label == "alternating-512" {
                 enc_512 = Some(enc);
@@ -876,12 +804,14 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         let mut enc_512 = None;
         for (label, payload) in adversarial_payloads() {
             if payload.is_empty() || !payload.len().is_multiple_of(16) {
+                assert!(lzss_be_units::encode(&payload, 16, 16).is_err());
                 let _ = lzss_be_units::decode(&payload, 16, 16, MAX_DECODED);
                 continue;
             }
-            let enc = encode_lzss_be_units_literal(&payload);
+            let enc = lzss_be_units::encode(&payload, 16, 16).unwrap();
             let dec = lzss_be_units::decode(&enc, 16, 16, MAX_DECODED).unwrap();
             assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} consumed [{label}]");
             check_truncation_no_panic(name, &enc, |s, m| lzss_be_units::decode(s, 16, 16, m));
             if label == "alternating-512" {
                 enc_512 = Some(enc);
@@ -898,9 +828,10 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         let name = "ws-lzss-msb-distance12";
         let mut enc_512 = None;
         for (label, payload) in adversarial_payloads() {
-            let enc = encode_lzss_msb_distance12_literal(&payload);
+            let enc = lzss_msb_distance12::encode(&payload).unwrap();
             let dec = lzss_msb_distance12::decode(&enc, payload.len(), MAX_DECODED).unwrap();
             assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} consumed [{label}]");
             check_truncation_no_panic(name, &enc, |s, m| {
                 lzss_msb_distance12::decode(s, payload.len(), m)
             });
@@ -920,13 +851,15 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         let mut enc_512 = None;
         for (label, payload) in adversarial_payloads() {
             if payload.is_empty() || !payload.len().is_multiple_of(16) || payload.len() > 255 * 16 {
+                assert!(mask16_fill::encode(&payload).is_err());
                 let _ = mask16_fill::decode(&payload, MAX_DECODED);
                 continue;
             }
-            let enc = encode_mask16_fill_literal(&payload);
+            let enc = mask16_fill::encode(&payload).unwrap();
             assert_eq!(mask16_fill::decoded_size(&enc).unwrap(), payload.len());
             let dec = mask16_fill::decode(&enc, MAX_DECODED).unwrap();
             assert_eq!(dec.bytes, payload, "{name} [{label}]");
+            assert_eq!(dec.consumed, enc.len(), "{name} consumed [{label}]");
             check_truncation_no_panic(name, &enc, mask16_fill::decode);
             if label == "alternating-512" {
                 enc_512 = Some(enc);
@@ -934,11 +867,10 @@ fn exhaustive_all_45_codecs_roundtrip_truncation_and_cap() {
         }
         // 255 groups = 4080 B max for mask16-fill
         let prng_max = prng_bytes(255 * 16, 0x9999_AAAA_BBBB_CCCC);
-        let enc_max = encode_mask16_fill_literal(&prng_max);
-        assert_eq!(
-            mask16_fill::decode(&enc_max, MAX_DECODED).unwrap().bytes,
-            prng_max
-        );
+        let enc_max = mask16_fill::encode(&prng_max).unwrap();
+        let dec_max = mask16_fill::decode(&enc_max, MAX_DECODED).unwrap();
+        assert_eq!(dec_max.bytes, prng_max);
+        assert_eq!(dec_max.consumed, enc_max.len());
         check_truncation_no_panic(name, &enc_max, mask16_fill::decode);
         check_max_output_cap(name, &enc_512.unwrap(), mask16_fill::decode);
         tested.push(name);

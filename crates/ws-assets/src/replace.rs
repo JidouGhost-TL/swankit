@@ -82,12 +82,163 @@ pub struct BatchReplaceEntry {
     pub warnings: Vec<String>,
 }
 
-/// Aggregate result of [`replace_batch_with`].
+/// Deterministic execution order when a batch contains both `code_mods` and
+/// `replacements`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BatchOrder {
+    /// Apply `code_mods` before asset `replacements` (default).
+    #[default]
+    CodeModsFirst,
+    /// Apply asset `replacements` before `code_mods`.
+    ReplacementsFirst,
+}
+
+/// JSON specification for `replace-batch` (array form or wrapped object form).
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(untagged)]
+pub enum BatchSpec {
+    List(Vec<BatchSpecEntry>),
+    Wrapped {
+        #[serde(default)]
+        replacements: Vec<BatchSpecEntry>,
+        #[serde(default, alias = "patches")]
+        code_mods: Vec<CodeModSpec>,
+        #[serde(default)]
+        order: BatchOrder,
+        #[serde(default)]
+        allow_overlap: bool,
+    },
+}
+
+/// One asset replacement entry in a [`BatchSpec`].
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct BatchSpecEntry {
+    pub id: String,
+    #[serde(alias = "from")]
+    pub input: String,
+    #[serde(default)]
+    pub upright: Option<bool>,
+    #[serde(default)]
+    pub text_framing: Option<String>,
+}
+
+/// One code modification entry in a [`BatchSpec`].
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(untagged)]
+pub enum CodeModSpec {
+    /// Raw byte hunk at an explicit ROM offset, with an optional expected-bytes guard.
+    Raw {
+        #[serde(default)]
+        label: Option<String>,
+        offset: Num,
+        #[serde(deserialize_with = "deserialize_hex_or_bytes")]
+        bytes: Vec<u8>,
+        #[serde(default, deserialize_with = "deserialize_opt_hex_or_bytes")]
+        expected: Option<Vec<u8>>,
+    },
+    /// External `.ips` or `.bps` patch file path.
+    Patch {
+        #[serde(default)]
+        label: Option<String>,
+        patch: String,
+    },
+}
+
+/// Parse a hex string (with optional spaces, tabs, newlines, commas, or `0x`
+/// prefixes) into bytes.
+pub fn parse_hex_bytes(s: &str) -> Result<Vec<u8>> {
+    let mut digits = String::with_capacity(s.len());
+    for token in s.split(|c: char| c.is_ascii_whitespace() || c == ',' || c == '_') {
+        if token.is_empty() {
+            continue;
+        }
+        let body = token
+            .strip_prefix("0x")
+            .or_else(|| token.strip_prefix("0X"))
+            .unwrap_or(token);
+        if !body.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(malformed(format!("invalid hex token {token:?}")));
+        }
+        digits.push_str(body);
+    }
+    if !digits.len().is_multiple_of(2) {
+        return Err(malformed(format!(
+            "hex byte string must have an even number of hex digits (got {})",
+            digits.len()
+        )));
+    }
+    let mut out = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.as_bytes().chunks_exact(2) {
+        let pair_str = std::str::from_utf8(pair).map_err(|_| malformed("invalid hex utf8"))?;
+        let byte = u8::from_str_radix(pair_str, 16)
+            .map_err(|e| malformed(format!("invalid hex byte {pair_str:?}: {e}")))?;
+        out.push(byte);
+    }
+    Ok(out)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum HexOrBytes {
+    Hex(String),
+    Bytes(Vec<u8>),
+}
+
+fn deserialize_hex_or_bytes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<u8>, D::Error> {
+    match <HexOrBytes as serde::Deserialize>::deserialize(deserializer)? {
+        HexOrBytes::Hex(s) => parse_hex_bytes(&s).map_err(serde::de::Error::custom),
+        HexOrBytes::Bytes(b) => Ok(b),
+    }
+}
+
+fn deserialize_opt_hex_or_bytes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Vec<u8>>, D::Error> {
+    let opt = <Option<HexOrBytes> as serde::Deserialize>::deserialize(deserializer)?;
+    match opt {
+        None => Ok(None),
+        Some(HexOrBytes::Hex(s)) => parse_hex_bytes(&s)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+        Some(HexOrBytes::Bytes(b)) => Ok(Some(b)),
+    }
+}
+
+/// A resolved code modification ready to apply to an in-memory ROM buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CodeMod {
+    /// Raw byte hunk at an explicit ROM offset, with optional expected-byte guard.
+    Raw {
+        label: String,
+        offset: usize,
+        bytes: Vec<u8>,
+        expected: Option<Vec<u8>>,
+    },
+    /// Binary `.ips` or `.bps` patch bytes (format auto-detected by magic header).
+    Patch { label: String, patch_bytes: Vec<u8> },
+}
+
+/// Per-code-mod result recorded by [`replace_batch_with_code_mods`] and [`apply_code_mods`].
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CodeModReport {
+    pub label: String,
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<usize>,
+    pub bytes_written: usize,
+    pub spans: Vec<(usize, usize)>,
+}
+
+/// Aggregate result of [`replace_batch_with`] and [`replace_batch_with_code_mods`].
 #[derive(Debug)]
 pub struct BatchReplaceOutcome {
     pub rom: Vec<u8>,
     pub map: AssetMap,
     pub entries: Vec<BatchReplaceEntry>,
+    pub code_mods_applied: Vec<CodeModReport>,
     pub checksum: u16,
     pub approximated_pixels: usize,
     pub actions: Vec<String>,
@@ -240,6 +391,7 @@ fn apply_one_replacement(
     out: &mut [u8],
     replacement: &Replacement,
     options: &ReplaceOptions,
+    written_spans: &mut Vec<(String, usize, usize)>,
 ) -> Result<BatchReplaceEntry> {
     let snapshot_map = new_map.clone();
     let footer_start = out.len().saturating_sub(ws_rom::FOOTER_SIZE);
@@ -298,6 +450,7 @@ fn apply_one_replacement(
         if stored.len() <= capacity {
             new_bytes += stored.len();
             out[old.offset..old.offset + stored.len()].copy_from_slice(&stored);
+            written_spans.push((id.clone(), old.offset, old.offset + stored.len()));
             if let Some(pad) = asset.format.pad {
                 let pad = u8::try_from(pad.0).map_err(|_| malformed("pad must be a byte"))?;
                 out[old.offset + stored.len()..old.offset + capacity].fill(pad);
@@ -390,6 +543,7 @@ fn apply_one_replacement(
         })?;
         new_bytes += stored.len();
         out[at..at + stored.len()].copy_from_slice(&stored);
+        written_spans.push((id.clone(), at, at + stored.len()));
         for r in &refs {
             let bytes = encode_reference(&r.encoding, at, old.offset, out.len())?;
             let end = r.at + bytes.len();
@@ -406,6 +560,7 @@ fn apply_one_replacement(
                 )));
             }
             out[r.at..end].copy_from_slice(&bytes);
+            written_spans.push((id.clone(), r.at, end));
         }
         // Shrink the used free range; the old slot becomes free space.
         let free = new_map.free_space.remove(ri);
@@ -475,7 +630,15 @@ pub fn replace_with(
     validate_reservations(map, charmaps, rom)?;
     let mut out = rom.to_vec();
     let mut new_map = map.clone();
-    let entry = apply_one_replacement(&mut new_map, charmaps, &mut out, replacement, options)?;
+    let mut written_spans = Vec::new();
+    let entry = apply_one_replacement(
+        &mut new_map,
+        charmaps,
+        &mut out,
+        replacement,
+        options,
+        &mut written_spans,
+    )?;
     let mut actions = entry.actions;
     let sum = fix_checksum(&mut out)?;
     actions.push(format!("footer checksum {sum:#06x}"));
@@ -491,6 +654,200 @@ pub fn replace_with(
     })
 }
 
+fn fmt_hex_preview(bytes: &[u8]) -> String {
+    const MAX_PREVIEW: usize = 16;
+    let shown = bytes.len().min(MAX_PREVIEW);
+    let mut s = bytes[..shown]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if bytes.len() > MAX_PREVIEW {
+        s.push_str(&format!(" ... ({} bytes total)", bytes.len()));
+    }
+    s
+}
+
+fn diff_spans(before: &[u8], after: &[u8]) -> Vec<(usize, usize)> {
+    let common = before.len().min(after.len());
+    let mut spans = Vec::new();
+    let mut start: Option<usize> = None;
+    for i in 0..common {
+        if before[i] != after[i] {
+            if start.is_none() {
+                start = Some(i);
+            }
+        } else if let Some(s) = start.take() {
+            spans.push((s, i));
+        }
+    }
+    if let Some(s) = start.take() {
+        spans.push((s, common));
+    }
+    if after.len() > common {
+        if let Some(last) = spans.last_mut().filter(|(_, e)| *e == common) {
+            last.1 = after.len();
+        } else {
+            spans.push((common, after.len()));
+        }
+    }
+    spans
+}
+
+fn ranges_overlap(a: (usize, usize), b: (usize, usize)) -> bool {
+    a.0 < b.1 && b.0 < a.1
+}
+
+fn check_code_mod_asset_collisions(
+    code_reports: &[CodeModReport],
+    asset_spans: &[(String, usize, usize)],
+) -> Result<()> {
+    for report in code_reports {
+        for &(cs, ce) in &report.spans {
+            if cs >= ce {
+                continue;
+            }
+            for (asset_id, as_, ae) in asset_spans {
+                if as_ >= ae {
+                    continue;
+                }
+                if ranges_overlap((cs, ce), (*as_, *ae)) {
+                    return Err(malformed(format!(
+                        "byte-range collision between code mod {:?} ({cs:#x}..{ce:#x}) and asset {:?} ({as_:#x}..{ae:#x}); pass --allow-overlap to permit overlapping writes",
+                        report.label, asset_id
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Apply one or more [`CodeMod`] entries directly onto `rom` in order,
+/// returning a per-mod report of modified spans. Does not fix the ROM footer
+/// checksum; callers should call [`fix_checksum`] once all edits are applied.
+pub fn apply_code_mods(rom: &mut Vec<u8>, code_mods: &[CodeMod]) -> Result<Vec<CodeModReport>> {
+    let mut reports = Vec::with_capacity(code_mods.len());
+    for (idx, cm) in code_mods.iter().enumerate() {
+        match cm {
+            CodeMod::Raw {
+                label,
+                offset,
+                bytes,
+                expected,
+            } => {
+                let tag = if label.is_empty() {
+                    format!("code_mod[{idx}]")
+                } else {
+                    label.clone()
+                };
+                let footer_start = rom.len().saturating_sub(ws_rom::FOOTER_SIZE);
+                let end = offset
+                    .checked_add(bytes.len())
+                    .ok_or_else(|| malformed(format!("{tag}: offset + length overflow")))?;
+                if end > rom.len() {
+                    return Err(malformed(format!(
+                        "{tag}: write range {offset:#x}..{end:#x} exceeds ROM size {:#x}",
+                        rom.len()
+                    )));
+                }
+                if !bytes.is_empty() && end > footer_start {
+                    return Err(malformed(format!(
+                        "{tag}: write range {offset:#x}..{end:#x} overlaps the ROM footer ({footer_start:#x}..{:#x})",
+                        rom.len()
+                    )));
+                }
+                if let Some(exp) = expected {
+                    let exp_end = offset
+                        .checked_add(exp.len())
+                        .ok_or_else(|| malformed(format!("{tag}: expected length overflow")))?;
+                    if exp_end > rom.len() {
+                        return Err(malformed(format!(
+                            "{tag}: expected range {offset:#x}..{exp_end:#x} exceeds ROM size {:#x}",
+                            rom.len()
+                        )));
+                    }
+                    let actual = &rom[*offset..exp_end];
+                    if actual != exp.as_slice() {
+                        return Err(malformed(format!(
+                            "{tag}: expected bytes mismatch at {offset:#x}: expected [{}], found [{}]",
+                            fmt_hex_preview(exp),
+                            fmt_hex_preview(actual)
+                        )));
+                    }
+                }
+                rom[*offset..end].copy_from_slice(bytes);
+                let spans = if bytes.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![(*offset, end)]
+                };
+                reports.push(CodeModReport {
+                    label: tag,
+                    kind: "raw",
+                    offset: Some(*offset),
+                    bytes_written: bytes.len(),
+                    spans,
+                });
+            }
+            CodeMod::Patch { label, patch_bytes } => {
+                let tag = if label.is_empty() {
+                    format!("code_mod[{idx}]")
+                } else {
+                    label.clone()
+                };
+                let before = rom.clone();
+                let (kind, after) = match ws_patch::PatchFormat::detect(patch_bytes) {
+                    Some(ws_patch::PatchFormat::Ips) => {
+                        let patch = ws_patch::Patch::parse(patch_bytes)
+                            .map_err(|e| malformed(format!("{tag}: invalid IPS patch: {e}")))?;
+                        let applied = patch
+                            .apply(
+                                &before,
+                                ws_patch::ApplyOptions::default(),
+                                ws_patch::DEFAULT_MAX_OUTPUT_SIZE,
+                            )
+                            .map_err(|e| malformed(format!("{tag}: IPS apply failed: {e}")))?;
+                        ("ips", applied)
+                    }
+                    Some(ws_patch::PatchFormat::Bps) => {
+                        let patch = ws_patch::bps::BpsPatch::parse(patch_bytes)
+                            .map_err(|e| malformed(format!("{tag}: invalid BPS patch: {e}")))?;
+                        let max_out = before.len().max(64 * 1024 * 1024);
+                        let applied = patch
+                            .apply(&before, max_out)
+                            .map_err(|e| malformed(format!("{tag}: BPS apply failed: {e}")))?;
+                        ("bps", applied)
+                    }
+                    _ => {
+                        return Err(malformed(format!(
+                            "{tag}: unrecognized patch format (expected IPS or BPS1)"
+                        )));
+                    }
+                };
+                if after.len() < ws_rom::MIN_ROM_SIZE {
+                    return Err(malformed(format!(
+                        "{tag}: patched ROM size {} is smaller than minimum WonderSwan ROM size {}",
+                        after.len(),
+                        ws_rom::MIN_ROM_SIZE
+                    )));
+                }
+                let spans = diff_spans(&before, &after);
+                let bytes_written: usize = spans.iter().map(|(s, e)| e - s).sum();
+                *rom = after;
+                reports.push(CodeModReport {
+                    label: tag,
+                    kind,
+                    offset: spans.first().map(|(s, _)| *s),
+                    bytes_written,
+                    spans,
+                });
+            }
+        }
+    }
+    Ok(reports)
+}
+
 /// Apply a sequence of replacements in memory, validating the input ROM
 /// identity once up front and recomputing the 16-bit footer checksum once at
 /// the end.
@@ -501,36 +858,168 @@ pub fn replace_batch_with(
     replacements: &[BatchReplacement],
     options: &ReplaceOptions,
 ) -> Result<BatchReplaceOutcome> {
+    replace_batch_with_code_mods(
+        map,
+        charmaps,
+        rom,
+        replacements,
+        &[],
+        BatchOrder::CodeModsFirst,
+        false,
+        options,
+    )
+}
+
+/// Apply a batch of code modifications (`code_mods`) and asset `replacements`
+/// in deterministic `order`, guarding against byte-range collisions unless
+/// `allow_overlap` is `true`, and recomputing the 16-bit footer checksum once
+/// at the end.
+#[allow(clippy::too_many_arguments)]
+pub fn replace_batch_with_code_mods(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    replacements: &[BatchReplacement],
+    code_mods: &[CodeMod],
+    order: BatchOrder,
+    allow_overlap: bool,
+    options: &ReplaceOptions,
+) -> Result<BatchReplaceOutcome> {
     check_identity(map, rom)?;
     validate_reservations(map, charmaps, rom)?;
     let vertical = is_vertical_rom(rom);
+
+    // Pre-collect the original ROM spans of every queued asset replacement so
+    // raw code hunks colliding with a queued asset are caught cleanly before
+    // any bytes are mutated.
+    let mut queued_asset_spans: Vec<(String, usize, usize)> = Vec::new();
+    for item in replacements {
+        let stored = decode_asset(map, charmaps, rom, &item.id)?;
+        queued_asset_spans.push((
+            item.id.clone(),
+            stored.offset,
+            stored.offset + stored.length,
+        ));
+    }
+    if !allow_overlap {
+        for (idx, cm) in code_mods.iter().enumerate() {
+            if let CodeMod::Raw {
+                label,
+                offset,
+                bytes,
+                ..
+            } = cm
+            {
+                if bytes.is_empty() {
+                    continue;
+                }
+                let end = offset.saturating_add(bytes.len());
+                let tag = if label.is_empty() {
+                    format!("code_mod[{idx}]")
+                } else {
+                    label.clone()
+                };
+                for (asset_id, as_, ae) in &queued_asset_spans {
+                    if ranges_overlap((*offset, end), (*as_, *ae)) {
+                        return Err(malformed(format!(
+                            "byte-range collision between code mod {tag:?} ({offset:#x}..{end:#x}) and asset {asset_id:?} ({as_:#x}..{ae:#x}); pass --allow-overlap to permit overlapping writes"
+                        )));
+                    }
+                }
+            }
+        }
+    }
+
     let mut out = rom.to_vec();
     let mut new_map = map.clone();
     let mut entries = Vec::with_capacity(replacements.len());
+    let code_mods_applied;
     let mut actions = Vec::new();
     let mut warnings = Vec::new();
     let mut approximated_pixels = 0usize;
-    for item in replacements {
-        let asset = new_map.asset(&item.id)?;
-        let input = match (
-            &item.input,
-            item.upright && vertical && asset.kind != Kind::Palette,
-        ) {
-            (ReplaceInput::Image(img), true) => ReplaceInput::Image(rotate_cw_90(img)?),
-            (other, _) => other.clone(),
-        };
-        let rep = Replacement {
-            id: item.id.clone(),
-            input,
-        };
-        let entry = apply_one_replacement(&mut new_map, charmaps, &mut out, &rep, options)?;
-        approximated_pixels += entry.approximated_pixels;
-        actions.extend(entry.actions.iter().cloned());
-        warnings.extend(entry.warnings.iter().cloned());
-        entries.push(entry);
+    let mut written_asset_spans: Vec<(String, usize, usize)> = Vec::new();
+
+    let run_replacements = |new_map: &mut AssetMap,
+                            out: &mut [u8],
+                            entries: &mut Vec<BatchReplaceEntry>,
+                            actions: &mut Vec<String>,
+                            warnings: &mut Vec<String>,
+                            approximated_pixels: &mut usize,
+                            written_asset_spans: &mut Vec<(String, usize, usize)>|
+     -> Result<()> {
+        for item in replacements {
+            let asset = new_map.asset(&item.id)?;
+            let input = match (
+                &item.input,
+                item.upright && vertical && asset.kind != Kind::Palette,
+            ) {
+                (ReplaceInput::Image(img), true) => ReplaceInput::Image(rotate_cw_90(img)?),
+                (other, _) => other.clone(),
+            };
+            let rep = Replacement {
+                id: item.id.clone(),
+                input,
+            };
+            let entry =
+                apply_one_replacement(new_map, charmaps, out, &rep, options, written_asset_spans)?;
+            *approximated_pixels += entry.approximated_pixels;
+            actions.extend(entry.actions.iter().cloned());
+            warnings.extend(entry.warnings.iter().cloned());
+            entries.push(entry);
+        }
+        Ok(())
+    };
+
+    match order {
+        BatchOrder::CodeModsFirst => {
+            code_mods_applied = apply_code_mods(&mut out, code_mods)?;
+            for rep in &code_mods_applied {
+                actions.push(format!(
+                    "code_mod {} ({}): {} bytes written",
+                    rep.label, rep.kind, rep.bytes_written
+                ));
+            }
+            if !allow_overlap {
+                check_code_mod_asset_collisions(&code_mods_applied, &queued_asset_spans)?;
+            }
+            run_replacements(
+                &mut new_map,
+                &mut out,
+                &mut entries,
+                &mut actions,
+                &mut warnings,
+                &mut approximated_pixels,
+                &mut written_asset_spans,
+            )?;
+        }
+        BatchOrder::ReplacementsFirst => {
+            run_replacements(
+                &mut new_map,
+                &mut out,
+                &mut entries,
+                &mut actions,
+                &mut warnings,
+                &mut approximated_pixels,
+                &mut written_asset_spans,
+            )?;
+            code_mods_applied = apply_code_mods(&mut out, code_mods)?;
+            for rep in &code_mods_applied {
+                actions.push(format!(
+                    "code_mod {} ({}): {} bytes written",
+                    rep.label, rep.kind, rep.bytes_written
+                ));
+            }
+        }
     }
+
+    if !allow_overlap {
+        check_code_mod_asset_collisions(&code_mods_applied, &written_asset_spans)?;
+        check_code_mod_asset_collisions(&code_mods_applied, &queued_asset_spans)?;
+    }
+
     let checksum = fix_checksum(&mut out)?;
     actions.push(format!("footer checksum {checksum:#06x}"));
+    new_map.rom.size = Num(out.len() as u64);
     new_map.rom.sha256 = sha256_hex(&out);
     validate_reservations(&new_map, charmaps, &out)?;
     charmaps.inline_files(&mut new_map)?;
@@ -538,9 +1027,218 @@ pub fn replace_batch_with(
         rom: out,
         map: new_map,
         entries,
+        code_mods_applied,
         checksum,
         approximated_pixels,
         actions,
         warnings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synthetic_rom_and_map(asset_off: usize, asset_bytes: &[u8]) -> (Vec<u8>, AssetMap) {
+        let mut rom = vec![0x00u8; ws_rom::MIN_ROM_SIZE];
+        rom[0x0100..0x0104].copy_from_slice(&[0x74, 0x05, 0x90, 0xC3]);
+        rom[asset_off..asset_off + asset_bytes.len()].copy_from_slice(asset_bytes);
+        fix_checksum(&mut rom).unwrap();
+        let sha = sha256_hex(&rom);
+        let doc = serde_json::json!({
+            "schema": crate::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha },
+            "assets": [{
+                "id": "blob_a",
+                "kind": "other",
+                "offset": asset_off,
+                "length": asset_bytes.len(),
+                "codec": "raw"
+            }]
+        });
+        let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+        (rom, map)
+    }
+
+    #[test]
+    fn code_mods_raw_hunk_expected_guard_and_spec_aliases() {
+        let (rom, map) = synthetic_rom_and_map(0x0200, b"ABCD");
+        let cm = Charmaps::default();
+
+        // Parse spec using "patches" alias, hex string with spaces, and byte array.
+        let spec_json = serde_json::json!({
+            "patches": [
+                {
+                    "label": "nop_branch",
+                    "offset": "0x0100",
+                    "bytes": "90 90",
+                    "expected": "74 05"
+                },
+                {
+                    "label": "ret_patch",
+                    "offset": 0x0103u64,
+                    "bytes": [0xCB],
+                    "expected": [0xC3]
+                }
+            ],
+            "replacements": []
+        });
+        let spec: BatchSpec = serde_json::from_value(spec_json).unwrap();
+        let code_mods: Vec<CodeMod> = match spec {
+            BatchSpec::Wrapped { code_mods, .. } => code_mods
+                .into_iter()
+                .map(|c| match c {
+                    CodeModSpec::Raw {
+                        label,
+                        offset,
+                        bytes,
+                        expected,
+                    } => CodeMod::Raw {
+                        label: label.unwrap(),
+                        offset: offset.usize().unwrap(),
+                        bytes,
+                        expected,
+                    },
+                    _ => unreachable!(),
+                })
+                .collect(),
+            _ => unreachable!(),
+        };
+
+        let out = replace_batch_with_code_mods(
+            &map,
+            &cm,
+            &rom,
+            &[BatchReplacement {
+                id: "blob_a".into(),
+                input: ReplaceInput::Bytes(b"WXYZ".to_vec()),
+                upright: false,
+            }],
+            &code_mods,
+            BatchOrder::CodeModsFirst,
+            false,
+            &ReplaceOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(&out.rom[0x0100..0x0104], &[0x90, 0x90, 0x90, 0xCB]);
+        assert_eq!(&out.rom[0x0200..0x0204], b"WXYZ");
+        assert_eq!(out.code_mods_applied.len(), 2);
+        assert_eq!(out.entries.len(), 1);
+        // Footer checksum is valid.
+        let n = out.rom.len() - 2;
+        let expected_sum = formatkit_core::checksum::sum_bytes_u16(&out.rom[..n], 0);
+        assert_eq!(out.checksum, expected_sum);
+        assert_eq!(
+            u16::from_le_bytes([out.rom[n], out.rom[n + 1]]),
+            expected_sum
+        );
+
+        // Expected-bytes mismatch is rejected cleanly.
+        let bad_mod = CodeMod::Raw {
+            label: "bad_guard".into(),
+            offset: 0x0100,
+            bytes: vec![0x90, 0x90],
+            expected: Some(vec![0x75, 0x05]),
+        };
+        let err = replace_batch_with_code_mods(
+            &map,
+            &cm,
+            &rom,
+            &[],
+            &[bad_mod],
+            BatchOrder::CodeModsFirst,
+            false,
+            &ReplaceOptions::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("expected bytes mismatch"));
+    }
+
+    #[test]
+    fn code_mods_ips_and_bps_combined_with_asset_replacement_and_collision_guard() {
+        let (rom, map) = synthetic_rom_and_map(0x0200, b"ABCD");
+        let cm = Charmaps::default();
+
+        // Create a real BPS1 patch modifying 0x0180..0x0184.
+        let mut target_bps = rom.clone();
+        target_bps[0x0180..0x0184].copy_from_slice(&[0xB8, 0x34, 0x12, 0x90]);
+        let bps_bytes = ws_patch::bps::BpsPatch::create(&rom, &target_bps, None);
+
+        // Create a real IPS patch modifying 0x0190..0x0192.
+        let mut target_ips = target_bps.clone();
+        target_ips[0x0190..0x0192].copy_from_slice(&[0xEB, 0xFE]);
+        let ips_bytes = ws_patch::create(&target_bps, &target_ips).unwrap();
+
+        let out = replace_batch_with_code_mods(
+            &map,
+            &cm,
+            &rom,
+            &[BatchReplacement {
+                id: "blob_a".into(),
+                input: ReplaceInput::Bytes(b"1234".to_vec()),
+                upright: false,
+            }],
+            &[
+                CodeMod::Patch {
+                    label: "hook_bps".into(),
+                    patch_bytes: bps_bytes,
+                },
+                CodeMod::Patch {
+                    label: "hook_ips".into(),
+                    patch_bytes: ips_bytes,
+                },
+            ],
+            BatchOrder::CodeModsFirst,
+            false,
+            &ReplaceOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(&out.rom[0x0180..0x0184], &[0xB8, 0x34, 0x12, 0x90]);
+        assert_eq!(&out.rom[0x0190..0x0192], &[0xEB, 0xFE]);
+        assert_eq!(&out.rom[0x0200..0x0204], b"1234");
+        assert_eq!(out.code_mods_applied[0].kind, "bps");
+        assert_eq!(out.code_mods_applied[1].kind, "ips");
+
+        // Collision between a raw code hunk and queued asset replacement is rejected by default.
+        let colliding = CodeMod::Raw {
+            label: "overlap_hunk".into(),
+            offset: 0x0202,
+            bytes: vec![0x90, 0x90],
+            expected: None,
+        };
+        let err = replace_batch_with_code_mods(
+            &map,
+            &cm,
+            &rom,
+            &[BatchReplacement {
+                id: "blob_a".into(),
+                input: ReplaceInput::Bytes(b"1234".to_vec()),
+                upright: false,
+            }],
+            std::slice::from_ref(&colliding),
+            BatchOrder::CodeModsFirst,
+            false,
+            &ReplaceOptions::default(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("byte-range collision"));
+
+        // With allow_overlap = true and ReplacementsFirst, the code mod overwrites the tail.
+        let allowed = replace_batch_with_code_mods(
+            &map,
+            &cm,
+            &rom,
+            &[BatchReplacement {
+                id: "blob_a".into(),
+                input: ReplaceInput::Bytes(b"1234".to_vec()),
+                upright: false,
+            }],
+            &[colliding],
+            BatchOrder::ReplacementsFirst,
+            true,
+            &ReplaceOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(&allowed.rom[0x0200..0x0204], &[b'1', b'2', 0x90, 0x90]);
+    }
 }

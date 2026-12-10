@@ -34,6 +34,7 @@ impl Args {
                     | "--auto-link"
                     | "--fix"
                     | "--upright"
+                    | "--allow-overlap"
             ) {
                 if !out.flags.insert(word.clone()) {
                     return Err(format!("duplicate option: {word}").into());

@@ -427,3 +427,41 @@ swankit map convert --in legacy.map.json --out universal.map.json --to formatkit
 # Convert formatkit.asset-map.v1 back to swankit-asset-map/1
 swankit map convert --in universal.map.json --out legacy.map.json --to v1 --force
 ```
+
+### Batch Replacement & Code Mods
+
+`swankit assets replace-batch` combines asset replacements and first-class code
+mods in a single atomic ROM build with one footer checksum recomputation:
+
+```json
+{
+  "code_mods": [
+    {
+      "label": "bypass_check",
+      "offset": "0x1234",
+      "bytes": "90 90",
+      "expected": "74 05"
+    },
+    {
+      "label": "routine_hook",
+      "patch": "patches/hook.bps"
+    }
+  ],
+  "replacements": [
+    { "id": "title_tiles", "input": "edited/title_tiles.png" }
+  ],
+  "order": "code-mods-first",
+  "allow_overlap": false
+}
+```
+
+- Every compression codec in `ws-compress` and `ws-assets` supports both
+  decoding and re-encoding on replacement.
+- Raw code hunks verify optional `expected` bytes against the ROM before
+  writing.
+- External `patch` entries support both `.ips` and `.bps` (`BPS1`).
+- `"patches"` is accepted as an alias for `"code_mods"`, and `"from"` is
+  accepted as an alias for `"input"`.
+- Byte-range collisions between code mods and queued asset replacements fail
+  cleanly unless `--allow-overlap` (or `"allow_overlap": true`) is specified.
+

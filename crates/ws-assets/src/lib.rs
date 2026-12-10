@@ -49,9 +49,10 @@ pub use gfx::{
 pub use map::{AssetMap, Kind, SCHEMA};
 pub use refs::{encode_reference, read_reference, references_for, ResolvedReference};
 pub use replace::{
-    fix_checksum, replace, replace_batch_with, replace_with, BatchReplaceEntry,
-    BatchReplaceOutcome, BatchReplacement, ReplaceInput, ReplaceOptions, ReplaceOutcome,
-    Replacement,
+    apply_code_mods, fix_checksum, parse_hex_bytes, replace, replace_batch_with,
+    replace_batch_with_code_mods, replace_with, BatchOrder, BatchReplaceEntry, BatchReplaceOutcome,
+    BatchReplacement, BatchSpec, BatchSpecEntry, CodeMod, CodeModReport, CodeModSpec, ReplaceInput,
+    ReplaceOptions, ReplaceOutcome, Replacement,
 };
 pub use schema_data::{
     decode_schema_json, is_schema_data, parse_schema, patch_schema_json, verify_schema_data,

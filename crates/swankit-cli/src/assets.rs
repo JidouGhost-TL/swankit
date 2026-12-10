@@ -4,16 +4,16 @@ mod search;
 pub use search::run as search_command;
 
 use crate::{args::Args, io, png, png_read, Result};
-use serde::Deserialize;
 use serde_json::json;
 use std::{
     io::Write,
     path::{Path, PathBuf},
 };
 use ws_assets::{
-    extract_with, is_vertical_rom, replace_batch_with, replace_with, rotate_cw_90, tile_usage_with,
-    AssetMap, BatchReplacement, Charmaps, ExtractOptions, ExtractedFile, Kind, LoadedAssetMap,
-    ReplaceInput, ReplaceOptions, Replacement,
+    extract_with, is_vertical_rom, replace_batch_with_code_mods, replace_with, rotate_cw_90,
+    tile_usage_with, AssetMap, BatchOrder, BatchReplacement, BatchSpec, Charmaps, CodeMod,
+    CodeModSpec, ExtractOptions, ExtractedFile, Kind, LoadedAssetMap, ReplaceInput, ReplaceOptions,
+    Replacement,
 };
 
 pub const HELP: &str = "swankit assets: per-ROM asset maps (formatkit.asset-map.v1 / swankit-asset-map/1)
@@ -23,7 +23,7 @@ pub const HELP: &str = "swankit assets: per-ROM asset maps (formatkit.asset-map.
   assets export ROM --asset-map MAP -o OUTDIR [--upright] [--force] [--json]
   assets extract ROM MAP OUTDIR [--upright] [--force] [--json]
   assets replace ROM MAP --id ID --from FILE -o PATCHED [--text-framing lf] [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--force] [--json]
-  assets replace-batch ROM MAP --spec SPEC.json -o PATCHED [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--force] [--json]
+  assets replace-batch ROM MAP --spec SPEC.json -o PATCHED [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--allow-overlap] [--force] [--json]
   assets tile-usage ROM MAP (--id TILEMAP_ID | --tilemap TILEMAP_ID) [--upright] [--json]
   assets verify ROM MAP [--json]
 --from: .png (tiles/font sheet, tilemap or palette swatch as extracted), .txt (text in
@@ -42,14 +42,22 @@ space and rewrites those tilemap cells. --upright rotates rendered tile, font,
 sprite, tilemap, and screen PNGs 90 degrees CCW on extract (and 90 degrees CW on
 replace) when the ROM header declares vertical orientation (no-op on horizontal ROMs).";
 
-pub const REPLACE_BATCH_HELP: &str = "swankit assets replace-batch: apply multiple asset replacements in one atomic pass
-  assets replace-batch ROM MAP --spec SPEC.json -o PATCHED [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--force] [--json]
+pub const REPLACE_BATCH_HELP: &str = "swankit assets replace-batch: apply asset replacements and code mods in one atomic pass
+  assets replace-batch ROM MAP --spec SPEC.json -o PATCHED [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--allow-overlap] [--force] [--json]
 
 SPEC.json schema:
   Array form:   [{\"id\": \"ASSET_ID\", \"input\": \"path/to/file.png\"}, ...]
-  Wrapped form: {\"replacements\": [{\"id\": \"ASSET_ID\", \"input\": \"path/to/file.png\"}, ...]}
+  Wrapped form: {
+    \"code_mods\": [
+      {\"label\": \"nop_check\", \"offset\": \"0x1234\", \"bytes\": \"90 90\", \"expected\": \"74 05\"},
+      {\"label\": \"hook\", \"patch\": \"path/to/hook.bps\"}
+    ],
+    \"replacements\": [{\"id\": \"ASSET_ID\", \"input\": \"path/to/file.png\"}],
+    \"order\": \"code-mods-first\",
+    \"allow_overlap\": false
+  }
 
-Entry fields:
+Replacement fields:
   id           Required asset ID from MAP.
   input        Required replacement file path (.png, .txt, .json, or raw payload).
                \"from\" is accepted as an alias for \"input\".
@@ -57,8 +65,14 @@ Entry fields:
   upright      Optional bool; overrides the CLI --upright flag for this entry.
   text_framing Optional string (\"lf\"); preserves content CR/LF for .txt replacements.
 
-Applies all replacements sequentially, recomputes the WonderSwan footer checksum once,
-and writes PATCHED (plus optional --ips and --map-out).";
+Code mod fields (\"patches\" is accepted as an alias for \"code_mods\"):
+  Raw hunk:    {\"label\"?, \"offset\": \"0x...\" | u64, \"bytes\": \"90 90\" | [u8], \"expected\"?: \"74 05\" | [u8]}
+  Patch file:  {\"label\"?, \"patch\": \"path/to/mod.ips\" | \"path/to/mod.bps\"}
+
+Applies code mods and replacements in deterministic order (default: code-mods-first),
+rejects byte-range collisions between code mods and queued assets unless --allow-overlap
+is passed, recomputes the WonderSwan footer checksum once, and writes PATCHED (plus
+optional --ips and --map-out).";
 
 pub const TILE_USAGE_HELP: &str =
     "swankit assets tile-usage: audit shared vs. unique tile references in a tilemap
@@ -102,24 +116,6 @@ fn input_paths(rom: &str, map_path: &str, map: &AssetMap) -> Vec<PathBuf> {
             .map(|file| base.join(file)),
     );
     inputs
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum BatchSpec {
-    List(Vec<BatchSpecEntry>),
-    Wrapped { replacements: Vec<BatchSpecEntry> },
-}
-
-#[derive(Deserialize)]
-struct BatchSpecEntry {
-    id: String,
-    #[serde(alias = "from")]
-    input: String,
-    #[serde(default)]
-    upright: Option<bool>,
-    #[serde(default)]
-    text_framing: Option<String>,
 }
 
 fn load_replace_input(path: &Path, text_framing: Option<&str>) -> Result<ReplaceInput> {
@@ -368,21 +364,61 @@ pub fn run(words: Vec<String>) -> Result<()> {
             let map_out = a.value("--map-out");
             let allocate = a.flag("--allocate");
             let upright = a.flag("--upright");
+            let allow_overlap_flag = a.flag("--allow-overlap");
             a.finish(4)?;
             let spec_bytes = io::read(&spec_path, ws_assets::map::MAX_MAP_BYTES)?;
             let spec: BatchSpec = serde_json::from_slice(&spec_bytes)
                 .map_err(|e| format!("replace-batch spec could not be parsed: {e}"))?;
-            let spec_entries = match spec {
-                BatchSpec::List(list) => list,
-                BatchSpec::Wrapped { replacements } => replacements,
+            let (spec_entries, spec_code_mods, order, spec_allow_overlap) = match spec {
+                BatchSpec::List(list) => (list, Vec::new(), BatchOrder::CodeModsFirst, false),
+                BatchSpec::Wrapped {
+                    replacements,
+                    code_mods,
+                    order,
+                    allow_overlap,
+                } => (replacements, code_mods, order, allow_overlap),
             };
+            let allow_overlap = allow_overlap_flag || spec_allow_overlap;
             let spec_dir = Path::new(&spec_path)
                 .parent()
                 .unwrap_or_else(|| Path::new("."));
             let (rom, map, charmaps) = load(&a.positional[2], &a.positional[3])?;
             let mut batch = Vec::with_capacity(spec_entries.len());
+            let mut code_mods = Vec::with_capacity(spec_code_mods.len());
             let mut inputs = input_paths(&a.positional[2], &a.positional[3], &map);
             inputs.push(PathBuf::from(&spec_path));
+            for (idx, cm) in spec_code_mods.into_iter().enumerate() {
+                match cm {
+                    CodeModSpec::Raw {
+                        label,
+                        offset,
+                        bytes,
+                        expected,
+                    } => {
+                        let offset = offset.usize()?;
+                        code_mods.push(CodeMod::Raw {
+                            label: label.unwrap_or_else(|| format!("code_mod[{idx}]")),
+                            offset,
+                            bytes,
+                            expected,
+                        });
+                    }
+                    CodeModSpec::Patch { label, patch } => {
+                        let raw_path = Path::new(&patch);
+                        let resolved = if raw_path.is_absolute() || raw_path.exists() {
+                            raw_path.to_path_buf()
+                        } else {
+                            spec_dir.join(raw_path)
+                        };
+                        let patch_bytes = io::read(&resolved.to_string_lossy(), MAX_ROM)?;
+                        inputs.push(resolved);
+                        code_mods.push(CodeMod::Patch {
+                            label: label.unwrap_or_else(|| patch.clone()),
+                            patch_bytes,
+                        });
+                    }
+                }
+            }
             for entry in spec_entries {
                 let raw_path = Path::new(&entry.input);
                 let resolved = if raw_path.is_absolute() || raw_path.exists() {
@@ -399,7 +435,16 @@ pub fn run(words: Vec<String>) -> Result<()> {
                 });
             }
             let options = ReplaceOptions { force, allocate };
-            let outcome = replace_batch_with(&map, &charmaps, &rom, &batch, &options)?;
+            let outcome = replace_batch_with_code_mods(
+                &map,
+                &charmaps,
+                &rom,
+                &batch,
+                &code_mods,
+                order,
+                allow_overlap,
+                &options,
+            )?;
             let mut files = Vec::new();
             if let Some(path) = &ips {
                 files.push((
@@ -421,12 +466,20 @@ pub fn run(words: Vec<String>) -> Result<()> {
                 "sha256": outcome.map.rom.sha256,
                 "replaced": outcome.entries.len(),
                 "approximated_pixels": outcome.approximated_pixels,
+                "code_mods_applied": outcome.code_mods_applied,
+                "replacements": outcome.entries,
                 "entries": outcome.entries,
                 "warnings": outcome.warnings,
             });
             if json_mode {
                 println!("{}", serde_json::to_string_pretty(&summary)?);
             } else {
+                for cm in &outcome.code_mods_applied {
+                    println!(
+                        "code_mod {} ({}): {} bytes written",
+                        cm.label, cm.kind, cm.bytes_written
+                    );
+                }
                 for entry in &outcome.entries {
                     let sign = if entry.delta_bytes > 0 { "+" } else { "" };
                     println!(

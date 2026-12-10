@@ -640,7 +640,7 @@ fn extended_lzss_catalog_is_explicit_and_decode_only() {
     );
     assert!(
         !support.capabilities.edit
-            && !support.capabilities.write
+            && support.capabilities.write
             && !support.capabilities.round_trip
             && !support.capabilities.bindings
     );
@@ -699,7 +699,7 @@ fn flag16_distance11_definition_is_explicit_decode_only() {
     );
     assert!(
         !support.capabilities.edit
-            && !support.capabilities.write
+            && support.capabilities.write
             && !support.capabilities.round_trip
     );
     assert!(module.operations.is_empty() && module.writer_contract.is_none());
@@ -751,7 +751,7 @@ fn mask16_fill_definition_is_explicit_decode_only() {
     let support = module.embedded_support.unwrap();
     assert_eq!(support.local_discriminator, "mask16-fill");
     assert!(support.capabilities.parse && support.capabilities.decode);
-    assert!(!support.capabilities.edit && !support.capabilities.write);
+    assert!(!support.capabilities.edit && support.capabilities.write);
     assert!(!support.capabilities.round_trip && !support.capabilities.bindings);
     assert!(module.operations.is_empty() && module.writer_contract.is_none());
     assert!(toolkit.detect(&stored, None).selected.is_none());
