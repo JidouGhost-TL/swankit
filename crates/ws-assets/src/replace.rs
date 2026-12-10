@@ -6,7 +6,9 @@ use crate::data::{
     allocation_capacity, decode_asset, decode_asset_with_framing, encode_payload_with_framing,
     validate_reservations,
 };
-use crate::gfx::{unrender_tilemap_with, unrender_tiles, Allocation};
+use crate::gfx::{
+    is_vertical_rom, rotate_cw_90, unrender_tilemap_with, unrender_tiles, Allocation,
+};
 use crate::map::{AssetMap, Codec, FreeRange, Kind, Num, TileRange};
 use crate::refs::{encode_reference, references_for};
 use crate::text::Charmaps;
@@ -54,6 +56,41 @@ pub struct ReplaceOutcome {
     /// Pixels mapped to the nearest palette colour rather than an exact one.
     pub approximated_pixels: usize,
     /// Limits broken under `force`.
+    pub warnings: Vec<String>,
+}
+
+/// One entry in a batch replacement request.
+#[derive(Debug, Clone)]
+pub struct BatchReplacement {
+    pub id: String,
+    pub input: ReplaceInput,
+    /// When `true` and the ROM header declares vertical orientation, rotate an
+    /// incoming image 90 degrees CW back to native WonderSwan layout before
+    /// quantization (palette swatches are never rotated).
+    pub upright: bool,
+}
+
+/// Per-asset result recorded by [`replace_batch_with`].
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BatchReplaceEntry {
+    pub id: String,
+    pub old_bytes: usize,
+    pub new_bytes: usize,
+    pub delta_bytes: isize,
+    pub approximated_pixels: usize,
+    pub actions: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Aggregate result of [`replace_batch_with`].
+#[derive(Debug)]
+pub struct BatchReplaceOutcome {
+    pub rom: Vec<u8>,
+    pub map: AssetMap,
+    pub entries: Vec<BatchReplaceEntry>,
+    pub checksum: u16,
+    pub approximated_pixels: usize,
+    pub actions: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -203,24 +240,29 @@ pub fn replace(
     replace_with(map, charmaps, rom, replacement, &ReplaceOptions::default())
 }
 
-/// Apply one replacement and fix the checksum.
-pub fn replace_with(
-    map: &AssetMap,
+fn apply_one_replacement(
+    new_map: &mut AssetMap,
     charmaps: &Charmaps,
-    rom: &[u8],
+    out: &mut [u8],
     replacement: &Replacement,
     options: &ReplaceOptions,
-) -> Result<ReplaceOutcome> {
-    check_identity(map, rom)?;
-    validate_reservations(map, charmaps, rom)?;
+) -> Result<BatchReplaceEntry> {
+    let snapshot_map = new_map.clone();
+    let footer_start = out.len().saturating_sub(ws_rom::FOOTER_SIZE);
     let mut allocated = Vec::new();
-    let (decoded, approximated_pixels) =
-        payloads(map, charmaps, rom, replacement, options, &mut allocated)?;
+    let (decoded, approximated_pixels) = payloads(
+        &snapshot_map,
+        charmaps,
+        out,
+        replacement,
+        options,
+        &mut allocated,
+    )?;
     let mut warnings = Vec::new();
     for (id, payload) in &decoded {
-        let asset = map.asset(id)?;
+        let asset = snapshot_map.asset(id)?;
         if asset.kind == Kind::Text {
-            let broken = charmaps.limit_violations(map, asset, payload)?;
+            let broken = charmaps.limit_violations(&snapshot_map, asset, payload)?;
             if !broken.is_empty() && !options.force {
                 return Err(malformed(format!(
                     "{}; refused (shorten or break the line, or force)",
@@ -230,35 +272,37 @@ pub fn replace_with(
             warnings.extend(broken);
         }
     }
-    let mut out = rom.to_vec();
-    let footer_start = rom.len().saturating_sub(ws_rom::FOOTER_SIZE);
-    let mut new_map = map.clone();
     let mut actions = Vec::new();
     for (tiles, index, slot, cells) in &allocated {
-        take_free_tile(&mut new_map, tiles, *index)?;
+        take_free_tile(new_map, tiles, *index)?;
         actions.push(format!(
             "{tiles}: free tile {index} (VRAM slot {slot}) allocated for {} cells {cells:?}",
             replacement.id
         ));
     }
+    let mut old_bytes = 0usize;
+    let mut new_bytes = 0usize;
     for (id, payload) in &decoded {
-        let asset = map.asset(id)?;
-        let (old, framing) = decode_asset_with_framing(map, charmaps, rom, id)?;
+        let asset = snapshot_map.asset(id)?;
+        let (old, framing) = decode_asset_with_framing(&snapshot_map, charmaps, out, id)?;
         if old.offset + old.length > footer_start {
             return Err(malformed(format!(
                 "{id}: asset range overlaps the ROM footer"
             )));
         }
+        old_bytes += old.length;
         if *payload == old.decoded {
+            new_bytes += old.length;
             actions.push(format!("{id}: unchanged"));
             continue;
         }
         let stored = encode_payload_with_framing(asset, payload, Some(&framing))?;
-        let capacity = allocation_capacity(asset, old.offset, old.length, rom.len())?;
+        let capacity = allocation_capacity(asset, old.offset, old.length, out.len())?;
         let is_raw_script_text = asset.codec == Codec::Raw
             && (crate::script_sjis::is_script_sjis(asset)
                 || (asset.kind == Kind::Text && asset.relations.charmap.is_none()));
         if stored.len() <= capacity {
+            new_bytes += stored.len();
             out[old.offset..old.offset + stored.len()].copy_from_slice(&stored);
             if let Some(pad) = asset.format.pad {
                 let pad = u8::try_from(pad.0).map_err(|_| malformed("pad must be a byte"))?;
@@ -303,7 +347,7 @@ pub fn replace_with(
             continue;
         }
         // Relocation: every pointer must be known and expressible at the target.
-        let refs = references_for(map, id)?;
+        let refs = references_for(&snapshot_map, id)?;
         if !asset.references_complete || refs.is_empty() {
             return Err(malformed(format!(
                 "{id}: needs {} stored bytes but has {}; relocation requires references_complete \
@@ -326,7 +370,7 @@ pub fn replace_with(
                 let fits = (!crosses || crosses_before)
                     && refs
                         .iter()
-                        .all(|r| encode_reference(&r.encoding, at, old.offset, rom.len()).is_ok());
+                        .all(|r| encode_reference(&r.encoding, at, old.offset, out.len()).is_ok());
                 if fits {
                     chosen = Some((ri, at));
                     break 'ranges;
@@ -350,9 +394,10 @@ pub fn replace_with(
                 stored.len()
             ))
         })?;
+        new_bytes += stored.len();
         out[at..at + stored.len()].copy_from_slice(&stored);
         for r in &refs {
-            let bytes = encode_reference(&r.encoding, at, old.offset, rom.len())?;
+            let bytes = encode_reference(&r.encoding, at, old.offset, out.len())?;
             let end = r.at + bytes.len();
             if end > out.len() {
                 return Err(malformed(format!(
@@ -412,6 +457,32 @@ pub fn replace_with(
             refs.len()
         ));
     }
+    let delta_bytes = new_bytes as isize - old_bytes as isize;
+    Ok(BatchReplaceEntry {
+        id: replacement.id.clone(),
+        old_bytes,
+        new_bytes,
+        delta_bytes,
+        approximated_pixels,
+        actions,
+        warnings,
+    })
+}
+
+/// Apply one replacement and fix the checksum.
+pub fn replace_with(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    replacement: &Replacement,
+    options: &ReplaceOptions,
+) -> Result<ReplaceOutcome> {
+    check_identity(map, rom)?;
+    validate_reservations(map, charmaps, rom)?;
+    let mut out = rom.to_vec();
+    let mut new_map = map.clone();
+    let entry = apply_one_replacement(&mut new_map, charmaps, &mut out, replacement, options)?;
+    let mut actions = entry.actions;
     let sum = fix_checksum(&mut out)?;
     actions.push(format!("footer checksum {sum:#06x}"));
     new_map.rom.sha256 = sha256_hex(&out);
@@ -421,7 +492,61 @@ pub fn replace_with(
         rom: out,
         map: new_map,
         actions,
+        approximated_pixels: entry.approximated_pixels,
+        warnings: entry.warnings,
+    })
+}
+
+/// Apply a sequence of replacements in memory, validating the input ROM
+/// identity once up front and recomputing the 16-bit footer checksum once at
+/// the end.
+pub fn replace_batch_with(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    replacements: &[BatchReplacement],
+    options: &ReplaceOptions,
+) -> Result<BatchReplaceOutcome> {
+    check_identity(map, rom)?;
+    validate_reservations(map, charmaps, rom)?;
+    let vertical = is_vertical_rom(rom);
+    let mut out = rom.to_vec();
+    let mut new_map = map.clone();
+    let mut entries = Vec::with_capacity(replacements.len());
+    let mut actions = Vec::new();
+    let mut warnings = Vec::new();
+    let mut approximated_pixels = 0usize;
+    for item in replacements {
+        let asset = new_map.asset(&item.id)?;
+        let input = match (
+            &item.input,
+            item.upright && vertical && asset.kind != Kind::Palette,
+        ) {
+            (ReplaceInput::Image(img), true) => ReplaceInput::Image(rotate_cw_90(img)?),
+            (other, _) => other.clone(),
+        };
+        let rep = Replacement {
+            id: item.id.clone(),
+            input,
+        };
+        let entry = apply_one_replacement(&mut new_map, charmaps, &mut out, &rep, options)?;
+        approximated_pixels += entry.approximated_pixels;
+        actions.extend(entry.actions.iter().cloned());
+        warnings.extend(entry.warnings.iter().cloned());
+        entries.push(entry);
+    }
+    let checksum = fix_checksum(&mut out)?;
+    actions.push(format!("footer checksum {checksum:#06x}"));
+    new_map.rom.sha256 = sha256_hex(&out);
+    validate_reservations(&new_map, charmaps, &out)?;
+    charmaps.inline_files(&mut new_map)?;
+    Ok(BatchReplaceOutcome {
+        rom: out,
+        map: new_map,
+        entries,
+        checksum,
         approximated_pixels,
+        actions,
         warnings,
     })
 }

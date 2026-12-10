@@ -1339,3 +1339,206 @@ fn checksum_cli_verifies_and_fixes_rom_footer() {
     let recheck_inplace = value(&["checksum", &bad_rom, "--json"]);
     assert_eq!(recheck_inplace["valid"], true);
 }
+
+#[test]
+fn assets_tile_usage_cli_reports_shared_and_unique_tiles() {
+    let f = Fixture::new();
+    let mut rom = vec![0u8; 65536];
+    let tm_off = 0x100usize;
+    let words: [u16; 4] = [0x0003, 0x0004, 0x4003, 0x0005];
+    for (i, w) in words.iter().enumerate() {
+        rom[tm_off + i * 2..tm_off + i * 2 + 2].copy_from_slice(&w.to_le_bytes());
+    }
+    ws_assets::fix_checksum(&mut rom).unwrap();
+    let rom_path = f.put("usage.wsc", &rom);
+    let map_path = f.json(
+        "usage.map.json",
+        json!({
+            "schema": "swankit-asset-map/1",
+            "rom": { "sha256": ws_assets::sha256_hex(&rom), "size": rom.len() },
+            "assets": [{
+                "id": "bg_map",
+                "kind": "tilemap",
+                "offset": tm_off,
+                "length": 8,
+                "format": { "width": 2, "height": 2, "entry": "ws-word" }
+            }]
+        }),
+    );
+
+    let report = value(&[
+        "assets",
+        "tile-usage",
+        &rom_path,
+        &map_path,
+        "--id",
+        "bg_map",
+        "--json",
+    ]);
+    assert_eq!(report["id"], "bg_map");
+    assert_eq!(report["total_cells"], 4);
+    assert_eq!(report["shared_count"], 1);
+    assert_eq!(report["unique_count"], 2);
+    assert_eq!(report["shared_tiles"][0]["tile"], 3);
+    assert_eq!(report["shared_tiles"][0]["count"], 2);
+
+    // --tilemap alias works identically.
+    let alias = value(&[
+        "assets",
+        "tile-usage",
+        &rom_path,
+        &map_path,
+        "--tilemap",
+        "bg_map",
+        "--json",
+    ]);
+    assert_eq!(alias, report);
+}
+
+#[test]
+fn assets_upright_and_replace_batch_cli_round_trip() {
+    let f = Fixture::new();
+    let mut rom = vec![0u8; 65536];
+    let n = rom.len();
+    // Vertical WonderSwan header.
+    rom[n - 16] = 0xea;
+    rom[n - 9] = 0x01; // color
+    rom[n - 6] = 0x00;
+    rom[n - 4] = 0x01; // vertical flag
+    let tiles_a = 0x100usize;
+    let tiles_b = 0x200usize;
+    // Two 4bpp planar tiles (width=2 => 16x8 native, 8x16 upright).
+    rom[tiles_a] = 0x80;
+    rom[tiles_b] = 0x40;
+    ws_assets::fix_checksum(&mut rom).unwrap();
+
+    let rom_path = f.put("vertical.wsc", &rom);
+    let map_path = f.json(
+        "vertical.map.json",
+        json!({
+            "schema": "swankit-asset-map/1",
+            "rom": { "sha256": ws_assets::sha256_hex(&rom), "size": rom.len() },
+            "assets": [
+                {
+                    "id": "tiles_a",
+                    "kind": "tiles",
+                    "offset": tiles_a,
+                    "length": 64,
+                    "format": { "bpp": 4, "layout": "planar", "width": 2 },
+                    "inline_palettes": {
+                        "preview": { "colors": ["#000000", "#ff0000", "#00ff00", "#0000ff"] }
+                    }
+                },
+                {
+                    "id": "tiles_b",
+                    "kind": "tiles",
+                    "offset": tiles_b,
+                    "length": 64,
+                    "format": { "bpp": 4, "layout": "planar", "width": 2 },
+                    "inline_palettes": {
+                        "preview": { "colors": ["#000000", "#ff0000", "#00ff00", "#0000ff"] }
+                    }
+                }
+            ]
+        }),
+    );
+
+    let out_dir = f.path("extracted");
+    let ext = value(&[
+        "assets",
+        "extract",
+        &rom_path,
+        &map_path,
+        &out_dir,
+        "--upright",
+        "--json",
+    ]);
+    assert_eq!(ext["failures"], 0);
+    assert_eq!(ext["upright_rotated"], true);
+
+    // Extracted PNGs are 8x16 (rotated 90° CCW from 16x8).
+    let png_a = std::path::Path::new(&out_dir).join("tiles_a.png");
+    let png_b = std::path::Path::new(&out_dir).join("tiles_b.png");
+    png(&png_a.to_string_lossy(), 8, 16);
+    png(&png_b.to_string_lossy(), 8, 16);
+
+    // Swap tiles_a and tiles_b in a single replace-batch call using {"replacements": [...]}.
+    let spec_path = f.json(
+        "batch.spec.json",
+        json!({
+            "replacements": [
+                { "id": "tiles_a", "input": png_b.to_string_lossy() },
+                { "id": "tiles_b", "input": png_a.to_string_lossy() }
+            ]
+        }),
+    );
+    let out_rom = f.path("patched.wsc");
+    let map_out = f.path("patched.map.json");
+    let batch = value(&[
+        "assets",
+        "replace-batch",
+        &rom_path,
+        &map_path,
+        "--spec",
+        &spec_path,
+        "-o",
+        &out_rom,
+        "--map-out",
+        &map_out,
+        "--upright",
+        "--json",
+    ]);
+    assert_eq!(batch["replaced"], 2);
+    assert_eq!(batch["approximated_pixels"], 0);
+    assert_eq!(batch["entries"][0]["id"], "tiles_a");
+    assert_eq!(batch["entries"][0]["old_bytes"], 64);
+    assert_eq!(batch["entries"][0]["new_bytes"], 64);
+    assert_eq!(batch["entries"][0]["delta_bytes"], 0);
+    assert_eq!(batch["entries"][1]["id"], "tiles_b");
+
+    // Verify swapped bytes and valid checksum on output ROM.
+    let patched = fs::read(&out_rom).unwrap();
+    assert_eq!(patched[tiles_a], 0x40);
+    assert_eq!(patched[tiles_b], 0x80);
+    let ck = value(&["checksum", &out_rom, "--json"]);
+    assert_eq!(ck["valid"], true);
+    assert_eq!(ck["checksum_footer"], batch["checksum_u16"]);
+
+    // Verify horizontal ROM treats --upright as a clean no-op.
+    let mut horiz = rom.clone();
+    horiz[n - 4] = 0x00;
+    ws_assets::fix_checksum(&mut horiz).unwrap();
+    let horiz_rom = f.put("horiz.wsc", &horiz);
+    let horiz_map = f.json(
+        "horiz.map.json",
+        json!({
+            "schema": "swankit-asset-map/1",
+            "rom": { "sha256": ws_assets::sha256_hex(&horiz), "size": horiz.len() },
+            "assets": [{
+                "id": "tiles_a",
+                "kind": "tiles",
+                "offset": tiles_a,
+                "length": 64,
+                "format": { "bpp": 4, "layout": "planar", "width": 2 }
+            }]
+        }),
+    );
+    let horiz_dir = f.path("horiz_out");
+    let horiz_ext = value(&[
+        "assets",
+        "extract",
+        &horiz_rom,
+        &horiz_map,
+        &horiz_dir,
+        "--upright",
+        "--json",
+    ]);
+    assert_eq!(horiz_ext["upright_rotated"], false);
+    png(
+        &std::path::Path::new(&horiz_dir)
+            .join("tiles_a.png")
+            .to_string_lossy(),
+        16,
+        8,
+    );
+}

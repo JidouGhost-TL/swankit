@@ -4090,12 +4090,16 @@ fn missing_subset_palette_falls_back_gracefully_on_extract_and_replace() {
 }
 
 #[test]
-fn formatkit_v1_shift_jis_text_with_data_table_inner_format_extracts_as_txt() {
+fn formatkit_v1_inner_format_data_table_takes_precedence_and_plain_ws_text_extracts_as_txt() {
     let mut rom = vec![0u8; 65536];
     // Shift-JIS for "テスト" (0x83 0x65 0x83 0x58 0x83 0x67) + NUL terminator.
     let sjis_bytes = [0x83u8, 0x65, 0x83, 0x58, 0x83, 0x67, 0x00];
     let text_off = 0x100usize;
     rom[text_off..text_off + sjis_bytes.len()].copy_from_slice(&sjis_bytes);
+    // Binary header mixed with Shift-JIS: invalid as pure CP932, must remain DataTable.
+    let mixed_bytes = [0xffu8, 0xfe, 0x83, 0x65, 0x00];
+    let mixed_off = 0x200usize;
+    rom[mixed_off..mixed_off + mixed_bytes.len()].copy_from_slice(&mixed_bytes);
 
     let doc = serde_json::json!({
         "schema": FORMATKIT_SCHEMA,
@@ -4116,7 +4120,6 @@ fn formatkit_v1_shift_jis_text_with_data_table_inner_format_extracts_as_txt() {
                 "format_id": "ws.text.shift-jis",
                 "mapping": {
                     "kind": "opaque",
-                    "inner_format": "data-table",
                     "opaque_class": "script",
                     "relations": { "charmap": "shift-jis" },
                     "params": {
@@ -4130,6 +4133,20 @@ fn formatkit_v1_shift_jis_text_with_data_table_inner_format_extracts_as_txt() {
                     }
                 },
                 "verified": true
+            },
+            {
+                "id": "mixed_script_table",
+                "offset": mixed_off,
+                "size": mixed_bytes.len(),
+                "sha256": sha256_hex(&mixed_bytes),
+                "status": "mapped",
+                "format_id": "ws.text.shift-jis",
+                "mapping": {
+                    "kind": "opaque",
+                    "inner_format": "data-table",
+                    "opaque_class": "script"
+                },
+                "verified": true
             }
         ]
     });
@@ -4140,24 +4157,25 @@ fn formatkit_v1_shift_jis_text_with_data_table_inner_format_extracts_as_txt() {
         map.asset("sjis_dialogue").unwrap().kind,
         ws_assets::Kind::Text
     );
+    assert_eq!(
+        map.asset("mixed_script_table").unwrap().kind,
+        ws_assets::Kind::DataTable
+    );
 
     let cm = Charmaps::load(&map, |_| unreachable!()).unwrap();
+    let report = loaded.verify(&cm, &rom).unwrap();
+    assert!(
+        report.ok(),
+        "expected verify pass, got errors: {:?}",
+        report.errors
+    );
     let ext = ws_assets::extract(&map, &cm, &rom).unwrap();
     assert_eq!(ext.failures, 0, "extract errors: {}", ext.index);
 
     let names: Vec<&str> = ext.files.iter().map(|(n, _)| n.as_str()).collect();
-    assert!(
-        names.contains(&"sjis_dialogue.txt"),
-        "expected .txt in {names:?}"
-    );
-    assert!(
-        names.contains(&"sjis_dialogue.codes.tsv"),
-        "expected .codes.tsv in {names:?}"
-    );
-    assert!(
-        !names.contains(&"sjis_dialogue.bin"),
-        "did not expect .bin in {names:?}"
-    );
+    assert!(names.contains(&"sjis_dialogue.txt"));
+    assert!(names.contains(&"sjis_dialogue.codes.tsv"));
+    assert!(names.contains(&"mixed_script_table.bin"));
 
     let txt = ext
         .files
@@ -4182,4 +4200,335 @@ fn formatkit_v1_shift_jis_text_with_data_table_inner_format_extracts_as_txt() {
     )
     .unwrap();
     assert_eq!(&outcome.rom[text_off..text_off + 3], b"OK\0");
+}
+
+#[test]
+fn inline_palettes_preview_honored_per_asset_on_4bpp_planar_extract_and_replace() {
+    let mut rom = vec![0u8; 65536];
+    // Tile 0: every pixel uses color index 1 (plane 0 = 0xff, planes 1..3 = 0x00).
+    let mut tile_a = [0u8; 32];
+    for row in 0..8 {
+        tile_a[row * 4] = 0xff;
+    }
+    // Tile 1: every pixel uses color index 2 (plane 1 = 0xff).
+    let mut tile_b = [0u8; 32];
+    for row in 0..8 {
+        tile_b[row * 4 + 1] = 0xff;
+    }
+    let off_a = 0x100usize;
+    let off_b = 0x200usize;
+    rom[off_a..off_a + 32].copy_from_slice(&tile_a);
+    rom[off_b..off_b + 32].copy_from_slice(&tile_b);
+
+    let doc = serde_json::json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": ws_assets::FORMATKIT_SCHEMA_VERSION,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "tiles.preview.a",
+                "offset": off_a,
+                "size": 32,
+                "sha256": sha256_hex(&tile_a),
+                "status": "mapped",
+                "format_id": "ws.tiles.4bpp-planar",
+                "mapping": {
+                    "kind": "raw-image",
+                    "inner_format": "tiles",
+                    "params": {
+                        "format": { "bpp": 4, "layout": "planar", "width": 1 },
+                        "inline_palettes": {
+                            "preview": {
+                                "colors": ["#004400", "#ff0000", "#00ff00", "#0000ff"]
+                            }
+                        }
+                    }
+                },
+                "verified": true
+            },
+            {
+                "id": "tiles.preview.b",
+                "offset": off_b,
+                "size": 32,
+                "sha256": sha256_hex(&tile_b),
+                "status": "mapped",
+                "format_id": "ws.tiles.4bpp-planar",
+                "mapping": {
+                    "kind": "raw-image",
+                    "inner_format": "tiles",
+                    "params": {
+                        "format": { "bpp": 4, "layout": "planar", "width": 1 },
+                        "inline_palettes": {
+                            "preview": {
+                                "colors": ["#000000", "#112233", "#ffcc00", "#ffffff"]
+                            }
+                        }
+                    }
+                },
+                "verified": true
+            }
+        ]
+    });
+
+    let loaded = LoadedAssetMap::from_json(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    let map = loaded.to_asset_map().unwrap();
+    let cm = Charmaps::load(&map, |_| unreachable!()).unwrap();
+    let report = loaded.verify(&cm, &rom).unwrap();
+    assert!(report.ok(), "verify errors: {:?}", report.errors);
+
+    let img_a = ws_assets::render_tiles(&map, &cm, &rom, "tiles.preview.a").unwrap();
+    let img_b = ws_assets::render_tiles(&map, &cm, &rom, "tiles.preview.b").unwrap();
+    // Entry A pixel (0,0) is color index 1 -> #ff0000 (not grayscale!).
+    assert_eq!(&img_a.rgba[0..4], &[0xff, 0x00, 0x00, 0xff]);
+    // Entry B pixel (0,0) is color index 2 -> #ffcc00 (distinct from Entry A's preview!).
+    assert_eq!(&img_b.rgba[0..4], &[0xff, 0xcc, 0x00, 0xff]);
+
+    // Edit Entry A: set pixel (0,0) to color index 3 (#0000ff) and replace.
+    let mut edited = img_a.clone();
+    edited.rgba[0..4].copy_from_slice(&[0x00, 0x00, 0xff, 0xff]);
+    let outcome = ws_assets::replace(
+        &map,
+        &cm,
+        &rom,
+        &ws_assets::Replacement {
+            id: "tiles.preview.a".into(),
+            input: ws_assets::ReplaceInput::Image(edited),
+        },
+    )
+    .unwrap();
+    assert_eq!(outcome.approximated_pixels, 0);
+    let re_rendered =
+        ws_assets::render_tiles(&outcome.map, &cm, &outcome.rom, "tiles.preview.a").unwrap();
+    assert_eq!(&re_rendered.rgba[0..4], &[0x00, 0x00, 0xff, 0xff]);
+    assert_eq!(&re_rendered.rgba[4..8], &[0xff, 0x00, 0x00, 0xff]);
+}
+
+#[test]
+fn tile_usage_reports_shared_and_unique_tiles_for_ws_word_and_index12_flip() {
+    let mut rom = vec![0u8; 65536];
+    // 2x2 ws-word tilemap: cells = [tile 5, tile 1, tile 5 (hflip), tile 2]
+    let ws_words: [u16; 4] = [5, 1, 5 | 0x4000, 2];
+    let ws_off = 0x100usize;
+    for (i, w) in ws_words.iter().enumerate() {
+        rom[ws_off + i * 2..ws_off + i * 2 + 2].copy_from_slice(&w.to_le_bytes());
+    }
+    // 2x2 index12-flip tilemap: cells = [0x300, 0x300 | vflip, 0x301, 0x300 | hflip]
+    let i12_words: [u16; 4] = [0x0300, 0x8300, 0x0301, 0x4300];
+    let i12_off = 0x200usize;
+    for (i, w) in i12_words.iter().enumerate() {
+        rom[i12_off + i * 2..i12_off + i * 2 + 2].copy_from_slice(&w.to_le_bytes());
+    }
+
+    let doc = serde_json::json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": ws_assets::FORMATKIT_SCHEMA_VERSION,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "tm.ws_word",
+                "offset": ws_off,
+                "size": 8,
+                "status": "mapped",
+                "format_id": "ws.tilemap.ws-word",
+                "mapping": {
+                    "kind": "raw-image",
+                    "inner_format": "tilemap",
+                    "params": {
+                        "format": { "width": 2, "height": 2, "entry": "ws-word" }
+                    }
+                }
+            },
+            {
+                "id": "tm.index12",
+                "offset": i12_off,
+                "size": 8,
+                "status": "mapped",
+                "format_id": "ws.tilemap.index12-flip",
+                "mapping": {
+                    "kind": "raw-image",
+                    "inner_format": "tilemap",
+                    "params": {
+                        "format": { "width": 2, "height": 2, "entry": "index12-flip" }
+                    }
+                }
+            }
+        ]
+    });
+
+    let loaded = LoadedAssetMap::from_json(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    let map = loaded.to_asset_map().unwrap();
+    let cm = Charmaps::load(&map, |_| unreachable!()).unwrap();
+
+    let u1 = ws_assets::tile_usage(&map, &cm, &rom, "tm.ws_word").unwrap();
+    assert_eq!(u1.total_cells, 4);
+    assert_eq!(u1.shared_count, 1);
+    assert_eq!(u1.unique_count, 2);
+    assert_eq!(u1.shared_tiles[0].tile, 5);
+    assert_eq!(u1.shared_tiles[0].count, 2);
+    assert_eq!(
+        u1.shared_tiles[0].cells,
+        vec![
+            ws_assets::TileCellPos { col: 0, row: 0 },
+            ws_assets::TileCellPos { col: 0, row: 1 },
+        ]
+    );
+    assert_eq!(u1.unique_tiles[0].tile, 1);
+    assert_eq!(u1.unique_tiles[1].tile, 2);
+
+    let u2 = ws_assets::tile_usage(&map, &cm, &rom, "tm.index12").unwrap();
+    assert_eq!(u2.shared_count, 1);
+    assert_eq!(u2.unique_count, 1);
+    assert_eq!(u2.shared_tiles[0].tile, 0x300);
+    assert_eq!(u2.shared_tiles[0].count, 3);
+    assert_eq!(u2.unique_tiles[0].tile, 0x301);
+    assert_eq!(
+        u2.unique_tiles[0].cells,
+        vec![ws_assets::TileCellPos { col: 0, row: 1 }]
+    );
+}
+
+#[test]
+fn upright_vertical_rom_extract_and_replace_batch_round_trip() {
+    let mut rom = vec![0u8; 65536];
+    // Set WonderSwan header flags byte (offset len - 4) bit 0 = 1 => Vertical orientation.
+    let rom_len = rom.len();
+    // Minimal valid WonderSwan footer with vertical orientation bit set.
+    rom[rom_len - 16] = 0xea;
+    rom[rom_len - 9] = 0x01; // color
+    let flags_off = rom_len - 4;
+    rom[flags_off] = 0x01;
+    // Set valid ROM size byte (0x02 = 512 KiB, or 0x00 = 128 KiB) & checksum.
+    rom[rom_len - 6] = 0x00;
+    // Two 4bpp planar tiles (width=2 => 16x8 native; 8x16 upright).
+    let tiles_off = 0x100usize;
+    rom[tiles_off] = 0x80; // pixel (0,0) = color 1
+    rom[tiles_off + 32 + 28] = 0x01; // tile 1 pixel (7,7) = color 1
+                                     // Palette asset (32 bytes, rgb444): should NOT be rotated by --upright.
+    let pal_off = 0x200usize;
+    rom[pal_off..pal_off + 2].copy_from_slice(&0x0000u16.to_le_bytes());
+    rom[pal_off + 2..pal_off + 4].copy_from_slice(&0x0f00u16.to_le_bytes());
+    rom[pal_off + 4..pal_off + 6].copy_from_slice(&0x00f0u16.to_le_bytes());
+    ws_assets::fix_checksum(&mut rom).unwrap();
+    assert!(ws_assets::is_vertical_rom(&rom));
+
+    let doc = serde_json::json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": ws_assets::FORMATKIT_SCHEMA_VERSION,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "pal.main",
+                "offset": pal_off,
+                "size": 32,
+                "status": "mapped",
+                "format_id": "ws.palette.rgb444",
+                "mapping": {
+                    "kind": "raw-image",
+                    "inner_format": "palette",
+                    "params": { "format": { "palette_format": "rgb444" } }
+                }
+            },
+            {
+                "id": "tiles.vert",
+                "offset": tiles_off,
+                "size": 64,
+                "status": "mapped",
+                "format_id": "ws.tiles.4bpp-planar",
+                "mapping": {
+                    "kind": "raw-image",
+                    "inner_format": "tiles",
+                    "relations": { "palette": "pal.main" },
+                    "params": { "format": { "bpp": 4, "layout": "planar", "width": 2 } }
+                }
+            }
+        ]
+    });
+
+    let loaded = LoadedAssetMap::from_json(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    let map = loaded.to_asset_map().unwrap();
+    let cm = Charmaps::load(&map, |_| unreachable!()).unwrap();
+
+    let ext = ws_assets::extract_with(
+        &map,
+        &cm,
+        &rom,
+        &ws_assets::ExtractOptions { upright: true },
+    )
+    .unwrap();
+    assert_eq!(ext.failures, 0);
+    assert_eq!(ext.index["upright_rotated"], serde_json::json!(true));
+
+    let tiles_img = ext
+        .files
+        .iter()
+        .find_map(|(n, f)| match (n.as_str(), f) {
+            ("tiles.vert.png", ws_assets::ExtractedFile::Image(img)) => Some(img.clone()),
+            _ => None,
+        })
+        .unwrap();
+    // Native 16x8 rotated 90° CCW -> 8x16.
+    assert_eq!((tiles_img.width, tiles_img.height), (8, 16));
+
+    let pal_img = ext
+        .files
+        .iter()
+        .find_map(|(n, f)| match (n.as_str(), f) {
+            ("pal.main.png", ws_assets::ExtractedFile::Image(img)) => Some(img.clone()),
+            _ => None,
+        })
+        .unwrap();
+    // Palette swatch stays 128x8 (NOT rotated).
+    assert_eq!((pal_img.width, pal_img.height), (128, 8));
+
+    // Edit upright image: set pixel (0, 15) (which corresponds to native (0, 0)) to color 2 (#00ff00).
+    let mut edited = tiles_img.clone();
+    let at = (15 * edited.width as usize) * 4;
+    edited.rgba[at..at + 4].copy_from_slice(&[0x00, 0xff, 0x00, 0xff]);
+
+    let batch = ws_assets::replace_batch_with(
+        &map,
+        &cm,
+        &rom,
+        &[
+            ws_assets::BatchReplacement {
+                id: "tiles.vert".into(),
+                input: ws_assets::ReplaceInput::Image(edited),
+                upright: true,
+            },
+            ws_assets::BatchReplacement {
+                id: "pal.main".into(),
+                input: ws_assets::ReplaceInput::Image(pal_img),
+                upright: true,
+            },
+        ],
+        &ws_assets::ReplaceOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(batch.entries.len(), 2);
+    assert_eq!(batch.entries[0].id, "tiles.vert");
+    assert_eq!(batch.entries[0].old_bytes, 64);
+    assert_eq!(batch.entries[0].new_bytes, 64);
+    assert_eq!(batch.entries[0].delta_bytes, 0);
+    assert_eq!(batch.approximated_pixels, 0);
+    // Verify footer checksum is valid on output ROM.
+    let hdr = ws_rom::Header::parse(&batch.rom).unwrap();
+    assert_eq!(hdr.checksum, batch.checksum);
+    // Verify native (0, 0) is now color 2 (plane 1 = 0x80, plane 0 = 0x00).
+    assert_eq!(batch.rom[tiles_off], 0x00);
+    assert_eq!(batch.rom[tiles_off + 1], 0x80);
 }

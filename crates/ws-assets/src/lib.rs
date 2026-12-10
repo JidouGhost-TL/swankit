@@ -27,8 +27,8 @@ mod verify;
 
 pub use data::{decode_asset, encode_payload, stored_range, Stored};
 pub use extract::{
-    codec_audio_sample_rate, extract, extract_audio_wav, is_audio_codec, render_font,
-    render_font_with_options, ExtractedFile, Extraction,
+    codec_audio_sample_rate, extract, extract_audio_wav, extract_with, is_audio_codec, render_font,
+    render_font_with_options, ExtractOptions, ExtractedFile, Extraction,
 };
 pub use formatkit::{
     shannon_entropy, to_formatkit_v1, to_formatkit_v1_unverified, to_formatkit_v1_with_charmaps,
@@ -38,17 +38,19 @@ pub use formatkit::{
     FormatkitStatus, LoadedAssetMap, StringOrVec, FORMATKIT_SCHEMA, FORMATKIT_SCHEMA_VERSION,
 };
 pub use gfx::{
-    grayscale_rgba, palette_colors, parse_palette_override, parse_tile_order,
+    grayscale_rgba, is_vertical_rom, palette_colors, parse_palette_override, parse_tile_order,
     render_palette_swatch, render_palette_swatch_cols, render_palette_swatch_for, render_screen,
     render_sprites, render_tilemap, render_tilemap_composite, render_tilemap_with_options,
-    render_tiles, render_tiles_arranged, render_tiles_with_options, unrender_tilemap,
-    unrender_tiles, TileArrangeOptions, TilePixelFormat, TileSheet, TilemapCompositeParams,
-    TilemapRenderOptions,
+    render_tiles, render_tiles_arranged, render_tiles_with_options, rotate_ccw_90, rotate_cw_90,
+    tile_usage, unrender_tilemap, unrender_tiles, TileArrangeOptions, TileCellPos, TilePixelFormat,
+    TileSheet, TileUsageEntry, TileUsageReport, TilemapCompositeParams, TilemapRenderOptions,
 };
 pub use map::{AssetMap, Kind, SCHEMA};
 pub use refs::{encode_reference, read_reference, references_for, ResolvedReference};
 pub use replace::{
-    fix_checksum, replace, replace_with, ReplaceInput, ReplaceOptions, ReplaceOutcome, Replacement,
+    fix_checksum, replace, replace_batch_with, replace_with, BatchReplaceEntry,
+    BatchReplaceOutcome, BatchReplacement, ReplaceInput, ReplaceOptions, ReplaceOutcome,
+    Replacement,
 };
 pub use schema_data::{
     decode_schema_json, is_schema_data, parse_schema, patch_schema_json, verify_schema_data,

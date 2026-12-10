@@ -952,6 +952,12 @@ fn build_formatkit_entry(
             serde_json::to_value(&asset.evidence).map_err(|e| malformed(e.to_string()))?,
         );
     }
+    if !asset.inline_palettes.is_empty() {
+        params.insert(
+            "inline_palettes".into(),
+            serde_json::to_value(&asset.inline_palettes).map_err(|e| malformed(e.to_string()))?,
+        );
+    }
 
     let evidence_str = summarize_evidence(&asset.evidence);
     let code_refs = asset.evidence.loader.as_ref().map(|l| vec![l.clone()]);
@@ -1382,6 +1388,15 @@ fn kind_from_name(name: &str) -> Option<Kind> {
 }
 
 fn infer_kind(entry: &FormatkitEntry) -> Kind {
+    if let Some(inner) = entry
+        .mapping
+        .as_ref()
+        .and_then(|m| m.inner_format.as_deref())
+    {
+        if let Some(k) = kind_from_name(inner) {
+            return k;
+        }
+    }
     if let Some(fid) = entry.format_id.as_deref() {
         if fid.starts_with("ws.tiles.") {
             return Kind::Tiles;
@@ -1415,15 +1430,6 @@ fn infer_kind(entry: &FormatkitEntry) -> Kind {
         }
         if fid.starts_with("ws.data.table") || fid == "ws.data.schema" {
             return Kind::DataTable;
-        }
-    }
-    if let Some(inner) = entry
-        .mapping
-        .as_ref()
-        .and_then(|m| m.inner_format.as_deref())
-    {
-        if let Some(k) = kind_from_name(inner) {
-            return k;
         }
     }
     match entry.mapping.as_ref().map(|m| m.kind) {
@@ -1837,12 +1843,11 @@ fn entry_to_asset(
             charmaps.entry(cm_name.clone()).or_insert(cm_source);
         }
     }
-    if let Some(inline_pals) =
+    let inline_palettes =
         parse_param::<BTreeMap<String, InlinePalette>>(params, "inline_palettes", &entry.id)?
-    {
-        for (name, pal) in inline_pals {
-            palettes.entry(name).or_insert(pal);
-        }
+            .unwrap_or_default();
+    for (name, pal) in &inline_palettes {
+        palettes.entry(name.clone()).or_insert_with(|| pal.clone());
     }
 
     Ok(Asset {
@@ -1861,5 +1866,6 @@ fn entry_to_asset(
         overlaps,
         confidence,
         evidence,
+        inline_palettes,
     })
 }

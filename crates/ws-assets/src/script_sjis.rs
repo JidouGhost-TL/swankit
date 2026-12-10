@@ -729,6 +729,7 @@ mod tests {
                 overlaps: Vec::new(),
                 confidence: Default::default(),
                 evidence: Default::default(),
+                inline_palettes: Default::default(),
             }],
             screens: Vec::new(),
             coverage: Default::default(),

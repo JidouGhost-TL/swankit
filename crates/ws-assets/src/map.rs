@@ -797,6 +797,10 @@ pub struct Asset {
     pub confidence: Confidence,
     #[serde(default, skip_serializing_if = "is_default")]
     pub evidence: Evidence,
+    /// Entry-scoped inline palettes (e.g. `preview`) preserved per asset so
+    /// multiple entries can define distinct preview palettes without colliding.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inline_palettes: BTreeMap<String, InlinePalette>,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -1112,6 +1116,19 @@ impl AssetMap {
             }
             for c in &p.colors {
                 parse_rgb(c)?;
+            }
+        }
+        for asset in &self.assets {
+            for (name, p) in &asset.inline_palettes {
+                if p.colors.is_empty() || p.colors.len() > 256 {
+                    return Err(malformed(format!(
+                        "{}: inline palette {name}: 1-256 colours",
+                        asset.id
+                    )));
+                }
+                for c in &p.colors {
+                    parse_rgb(c)?;
+                }
             }
         }
         Ok(())

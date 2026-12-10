@@ -173,6 +173,26 @@ pub fn palette_colors(
     Ok(set)
 }
 
+fn decode_inline_palette(
+    inline: &crate::map::InlinePalette,
+    index: usize,
+    asset_id: &str,
+) -> Result<[Rgba; 16]> {
+    let parsed = inline
+        .colors
+        .iter()
+        .map(|c| parse_rgb(c))
+        .collect::<Result<Vec<_>>>()?;
+    let chunk = parsed.chunks(16).nth(index).ok_or_else(|| {
+        malformed(format!(
+            "{asset_id}: inline palette index {index} not provided"
+        ))
+    })?;
+    let mut pal = [[0, 0, 0, 255]; 16];
+    pal[..chunk.len()].copy_from_slice(chunk);
+    Ok(pal)
+}
+
 pub(crate) fn preview_palette(
     map: &AssetMap,
     charmaps: &Charmaps,
@@ -180,21 +200,28 @@ pub(crate) fn preview_palette(
     asset: &Asset,
     colors: usize,
 ) -> Result<[Rgba; 16]> {
-    let Some(name) = asset.relations.palette.as_deref() else {
-        return Ok(grayscale(colors));
-    };
-    if !has_palette_target(map, name) {
-        return Ok(grayscale(colors));
-    }
     let index = asset.format.palette_index.unwrap_or_default().usize()?;
-    let set = palette_colors(map, charmaps, rom, &[name])?;
-    let pal = set.get(index).copied().flatten().ok_or_else(|| {
-        malformed(format!(
-            "{}: preview palette {index} not provided",
-            asset.id
-        ))
-    })?;
-    Ok(fallback_if_all_black(pal, colors))
+    if let Some(name) = asset.relations.palette.as_deref() {
+        if let Some(inline) = asset.inline_palettes.get(name) {
+            let pal = decode_inline_palette(inline, index, &asset.id)?;
+            return Ok(fallback_if_all_black(pal, colors));
+        }
+        if has_palette_target(map, name) {
+            let set = palette_colors(map, charmaps, rom, &[name])?;
+            let pal = set.get(index).copied().flatten().ok_or_else(|| {
+                malformed(format!(
+                    "{}: preview palette {index} not provided",
+                    asset.id
+                ))
+            })?;
+            return Ok(fallback_if_all_black(pal, colors));
+        }
+    }
+    if let Some(inline) = asset.inline_palettes.get("preview") {
+        let pal = decode_inline_palette(inline, index, &asset.id)?;
+        return Ok(fallback_if_all_black(pal, colors));
+    }
+    Ok(grayscale(colors))
 }
 
 /// A tile set's decoded tiles plus the geometry used to draw it as a sheet.
@@ -1525,4 +1552,133 @@ pub fn render_tilemap_composite(
     }
 
     Image::try_new(px_w, px_h, rgba)
+}
+
+/// Cell coordinate `(col, row)` in a tilemap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct TileCellPos {
+    pub col: usize,
+    pub row: usize,
+}
+
+/// Usage summary for one tile index referenced by a tilemap.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct TileUsageEntry {
+    pub tile: u16,
+    pub count: usize,
+    pub cells: Vec<TileCellPos>,
+}
+
+/// Shared vs. unique tile audit for a tilemap asset.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct TileUsageReport {
+    pub id: String,
+    pub width: usize,
+    pub height: usize,
+    pub total_cells: usize,
+    pub distinct_tiles: usize,
+    pub shared_count: usize,
+    pub unique_count: usize,
+    pub shared_tiles: Vec<TileUsageEntry>,
+    pub unique_tiles: Vec<TileUsageEntry>,
+}
+
+/// Audit how many tilemap cells reference each tile index, separating shared
+/// tiles (`count > 1`) from unique tiles (`count == 1`).
+pub fn tile_usage(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    id: &str,
+) -> Result<TileUsageReport> {
+    let asset = map.asset(id)?;
+    if asset.kind != Kind::Tilemap {
+        return Err(malformed(format!("{id} is not a tilemap")));
+    }
+    let c = cells(map, charmaps, rom, asset)?;
+    let mut by_tile: BTreeMap<u16, Vec<TileCellPos>> = BTreeMap::new();
+    for (idx, entry) in c.entries.iter().enumerate() {
+        by_tile.entry(entry.tile).or_default().push(TileCellPos {
+            col: idx % c.width,
+            row: idx / c.width,
+        });
+    }
+    let mut shared_tiles = Vec::new();
+    let mut unique_tiles = Vec::new();
+    for (tile, positions) in by_tile {
+        let count = positions.len();
+        let entry = TileUsageEntry {
+            tile,
+            count,
+            cells: positions,
+        };
+        if count > 1 {
+            shared_tiles.push(entry);
+        } else {
+            unique_tiles.push(entry);
+        }
+    }
+    shared_tiles.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tile.cmp(&b.tile)));
+    unique_tiles.sort_by_key(|e| e.tile);
+    let distinct_tiles = shared_tiles.len() + unique_tiles.len();
+    let shared_count = shared_tiles.len();
+    let unique_count = unique_tiles.len();
+    Ok(TileUsageReport {
+        id: asset.id.clone(),
+        width: c.width,
+        height: c.height,
+        total_cells: c.entries.len(),
+        distinct_tiles,
+        shared_count,
+        unique_count,
+        shared_tiles,
+        unique_tiles,
+    })
+}
+
+/// Returns `true` when `rom` has a valid WonderSwan header declaring vertical orientation.
+pub fn is_vertical_rom(rom: &[u8]) -> bool {
+    ws_rom::Header::parse(rom)
+        .ok()
+        .is_some_and(|h| h.orientation() == ws_rom::Orientation::Vertical)
+}
+
+/// Rotate an RGBA8 image 90 degrees counter-clockwise (native vertical WonderSwan -> upright).
+pub fn rotate_ccw_90(image: &Image) -> Result<Image> {
+    let w = image.width as usize;
+    let h = image.height as usize;
+    let new_w = image.height;
+    let new_h = image.width;
+    let mut rgba = Image::try_rgba_buffer(new_w, new_h, MAX_IMAGE_BYTES, "rotated image")?;
+    rgba.resize(Image::rgba_len(new_w, new_h)?, 0);
+    for y in 0..h {
+        for x in 0..w {
+            let src = (y * w + x) * 4;
+            let dst_x = y;
+            let dst_y = w - 1 - x;
+            let dst = (dst_y * h + dst_x) * 4;
+            rgba[dst..dst + 4].copy_from_slice(&image.rgba[src..src + 4]);
+        }
+    }
+    Image::try_new(new_w, new_h, rgba)
+}
+
+/// Rotate an RGBA8 image 90 degrees clockwise (upright -> native vertical WonderSwan).
+pub fn rotate_cw_90(image: &Image) -> Result<Image> {
+    let w = image.width as usize;
+    let h = image.height as usize;
+    let new_w = image.height;
+    let new_h = image.width;
+    let mut rgba = Image::try_rgba_buffer(new_w, new_h, MAX_IMAGE_BYTES, "rotated image")?;
+    rgba.resize(Image::rgba_len(new_w, new_h)?, 0);
+    for y in 0..h {
+        for x in 0..w {
+            let src = (y * w + x) * 4;
+            let dst_x = h - 1 - y;
+            let dst_y = x;
+            let dst = (dst_y * h + dst_x) * 4;
+            rgba[dst..dst + 4].copy_from_slice(&image.rgba[src..src + 4]);
+        }
+    }
+    Image::try_new(new_w, new_h, rgba)
 }

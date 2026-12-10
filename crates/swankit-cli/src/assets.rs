@@ -4,20 +4,24 @@ mod search;
 pub use search::run as search_command;
 
 use crate::{args::Args, io, png, png_read, Result};
+use serde::Deserialize;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use ws_assets::{
-    extract, replace_with, AssetMap, Charmaps, ExtractedFile, LoadedAssetMap, ReplaceInput,
-    ReplaceOptions, Replacement,
+    extract_with, is_vertical_rom, replace_batch_with, replace_with, rotate_cw_90, tile_usage,
+    AssetMap, BatchReplacement, Charmaps, ExtractOptions, ExtractedFile, Kind, LoadedAssetMap,
+    ReplaceInput, ReplaceOptions, Replacement,
 };
 
 pub const HELP: &str = "swankit assets: per-ROM asset maps (formatkit.asset-map.v1 / swankit-asset-map/1)
   assets search ROM [--config JSON] [--output JSON] [--json]
   assets search-corpus MANIFEST --output DIR [--config JSON] [--jobs N] [--resume] [--json]
   assets resolve-table ROM DEFINITION --output RECEIPT [--map-out MAP] [--force] [--json]
-  assets export ROM --asset-map MAP -o OUTDIR [--force] [--json]
-  assets extract ROM MAP OUTDIR [--force] [--json]
-  assets replace ROM MAP --id ID --from FILE -o PATCHED [--text-framing lf] [--ips PATCH] [--map-out MAP] [--allocate] [--force] [--json]
+  assets export ROM --asset-map MAP -o OUTDIR [--upright] [--force] [--json]
+  assets extract ROM MAP OUTDIR [--upright] [--force] [--json]
+  assets replace ROM MAP --id ID --from FILE -o PATCHED [--text-framing lf] [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--force] [--json]
+  assets replace-batch ROM MAP --spec SPEC.json -o PATCHED [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--force] [--json]
+  assets tile-usage ROM MAP --id TILEMAP_ID [--json]
   assets verify ROM MAP [--json]
 --from: .png (tiles/font sheet, tilemap or palette swatch as extracted), .txt (text in
 the charmap's spelling) or any other file
@@ -31,7 +35,9 @@ and LF. Without a final LF, this mode preserves the whole string. Text that brea
 its declared line limits (line_width, lines) is refused; --force writes it and
 reports warnings (and overwrites existing output files). --allocate gives cells of
 a shared tile that were edited differently new tiles from declared free tile
-space and rewrites those tilemap cells.";
+space and rewrites those tilemap cells. --upright rotates rendered tile, font,
+sprite, tilemap, and screen PNGs 90 degrees CCW on extract (and 90 degrees CW on
+replace) when the ROM header declares vertical orientation (no-op on horizontal ROMs).";
 
 const MAX_ROM: usize = 64 * 1024 * 1024;
 
@@ -67,17 +73,68 @@ fn input_paths(rom: &str, map_path: &str, map: &AssetMap) -> Vec<PathBuf> {
     inputs
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum BatchSpec {
+    List(Vec<BatchSpecEntry>),
+    Wrapped { replacements: Vec<BatchSpecEntry> },
+}
+
+#[derive(Deserialize)]
+struct BatchSpecEntry {
+    id: String,
+    input: String,
+    #[serde(default)]
+    upright: Option<bool>,
+    #[serde(default)]
+    text_framing: Option<String>,
+}
+
+fn load_replace_input(path: &Path, text_framing: Option<&str>) -> Result<ReplaceInput> {
+    let extension = path.extension().and_then(|e| e.to_str());
+    if let Some(framing) = text_framing {
+        if framing != "lf" {
+            return Err("--text-framing must be lf".into());
+        }
+        if extension != Some("txt") {
+            return Err("--text-framing lf requires a .txt replacement file".into());
+        }
+    }
+    let raw = io::read(&path.to_string_lossy(), MAX_ROM)?;
+    let input = match extension {
+        Some("png") => ReplaceInput::Image(png_read::decode(&raw)?),
+        Some("txt") => {
+            let text = String::from_utf8(raw).map_err(|_| "text file is not UTF-8")?;
+            let text = text.strip_suffix('\n').unwrap_or(&text);
+            let text = if text_framing.is_some() {
+                text
+            } else {
+                text.strip_suffix('\r').unwrap_or(text)
+            };
+            ReplaceInput::Text(text.to_owned())
+        }
+        Some("json") => {
+            let val: serde_json::Value = serde_json::from_slice(&raw)
+                .map_err(|e| format!("replacement JSON could not be parsed: {e}"))?;
+            ReplaceInput::Json(val)
+        }
+        _ => ReplaceInput::Bytes(raw),
+    };
+    Ok(input)
+}
+
 pub(crate) fn run_extract(
     rom_path: &str,
     map_path: &str,
     out_dir: &str,
+    upright: bool,
     force: bool,
     json_mode: bool,
 ) -> Result<()> {
     let (rom, map, charmaps) = load(rom_path, map_path)?;
     let out = Path::new(out_dir);
     std::fs::create_dir_all(out).map_err(|e| format!("create {}: {e}", out.display()))?;
-    let result = extract(&map, &charmaps, &rom)?;
+    let result = extract_with(&map, &charmaps, &rom, &ExtractOptions { upright })?;
     let mut files = Vec::new();
     for (name, file) in &result.files {
         let bytes = match file {
@@ -91,7 +148,11 @@ pub(crate) fn run_extract(
         serde_json::to_vec_pretty(&result.index)?,
     ));
     output::write(files, &input_paths(rom_path, map_path, &map), force)?;
-    let summary = json!({"files": result.files.len(), "failures": result.failures});
+    let summary = json!({
+        "files": result.files.len(),
+        "failures": result.failures,
+        "upright_rotated": result.index["upright_rotated"],
+    });
     if json_mode {
         println!("{summary}");
     } else {
@@ -183,15 +244,25 @@ pub fn run(words: Vec<String>) -> Result<()> {
         "export" => {
             let map_path = a.require("--asset-map")?;
             let out_dir = a.require("--output")?;
+            let upright = a.flag("--upright");
             a.finish(3)?;
-            run_extract(&a.positional[2], &map_path, &out_dir, force, json_mode)
+            run_extract(
+                &a.positional[2],
+                &map_path,
+                &out_dir,
+                upright,
+                force,
+                json_mode,
+            )
         }
         "extract" => {
+            let upright = a.flag("--upright");
             a.finish(5)?;
             run_extract(
                 &a.positional[2],
                 &a.positional[3],
                 &a.positional[4],
+                upright,
                 force,
                 json_mode,
             )
@@ -203,38 +274,19 @@ pub fn run(words: Vec<String>) -> Result<()> {
             let ips = a.value("--ips");
             let map_out = a.value("--map-out");
             let allocate = a.flag("--allocate");
+            let upright = a.flag("--upright");
             let text_framing = a.value("--text-framing");
             a.finish(4)?;
-            let extension = Path::new(&from).extension().and_then(|e| e.to_str());
-            if let Some(framing) = text_framing.as_deref() {
-                if framing != "lf" {
-                    return Err("--text-framing must be lf".into());
-                }
-                if extension != Some("txt") {
-                    return Err("--text-framing lf requires a .txt replacement file".into());
+            let mut input = load_replace_input(Path::new(&from), text_framing.as_deref())?;
+            let (rom, map, charmaps) = load(&a.positional[2], &a.positional[3])?;
+            if upright && is_vertical_rom(&rom) {
+                let asset = map.asset(&id)?;
+                if asset.kind != Kind::Palette {
+                    if let ReplaceInput::Image(img) = input {
+                        input = ReplaceInput::Image(rotate_cw_90(&img)?);
+                    }
                 }
             }
-            let (rom, map, charmaps) = load(&a.positional[2], &a.positional[3])?;
-            let raw = io::read(&from, MAX_ROM)?;
-            let input = match extension {
-                Some("png") => ReplaceInput::Image(png_read::decode(&raw)?),
-                Some("txt") => {
-                    let text = String::from_utf8(raw).map_err(|_| "text file is not UTF-8")?;
-                    let text = text.strip_suffix('\n').unwrap_or(&text);
-                    let text = if text_framing.is_some() {
-                        text
-                    } else {
-                        text.strip_suffix('\r').unwrap_or(text)
-                    };
-                    ReplaceInput::Text(text.to_owned())
-                }
-                Some("json") => {
-                    let val: serde_json::Value = serde_json::from_slice(&raw)
-                        .map_err(|e| format!("replacement JSON could not be parsed: {e}"))?;
-                    ReplaceInput::Json(val)
-                }
-                _ => ReplaceInput::Bytes(raw),
-            };
             let options = ReplaceOptions { force, allocate };
             let outcome =
                 replace_with(&map, &charmaps, &rom, &Replacement { id, input }, &options)?;
@@ -274,6 +326,150 @@ pub fn run(words: Vec<String>) -> Result<()> {
                     );
                 }
                 println!("Wrote {output}");
+            }
+            Ok(())
+        }
+        "replace-batch" => {
+            let spec_path = a.require("--spec")?;
+            let output = a.require("--output")?;
+            let ips = a.value("--ips");
+            let map_out = a.value("--map-out");
+            let allocate = a.flag("--allocate");
+            let upright = a.flag("--upright");
+            a.finish(4)?;
+            let spec_bytes = io::read(&spec_path, ws_assets::map::MAX_MAP_BYTES)?;
+            let spec: BatchSpec = serde_json::from_slice(&spec_bytes)
+                .map_err(|e| format!("replace-batch spec could not be parsed: {e}"))?;
+            let spec_entries = match spec {
+                BatchSpec::List(list) => list,
+                BatchSpec::Wrapped { replacements } => replacements,
+            };
+            let spec_dir = Path::new(&spec_path)
+                .parent()
+                .unwrap_or_else(|| Path::new("."));
+            let (rom, map, charmaps) = load(&a.positional[2], &a.positional[3])?;
+            let mut batch = Vec::with_capacity(spec_entries.len());
+            let mut inputs = input_paths(&a.positional[2], &a.positional[3], &map);
+            inputs.push(PathBuf::from(&spec_path));
+            for entry in spec_entries {
+                let raw_path = Path::new(&entry.input);
+                let resolved = if raw_path.is_absolute() || raw_path.exists() {
+                    raw_path.to_path_buf()
+                } else {
+                    spec_dir.join(raw_path)
+                };
+                let input = load_replace_input(&resolved, entry.text_framing.as_deref())?;
+                inputs.push(resolved);
+                batch.push(BatchReplacement {
+                    id: entry.id,
+                    input,
+                    upright: entry.upright.unwrap_or(upright),
+                });
+            }
+            let options = ReplaceOptions { force, allocate };
+            let outcome = replace_batch_with(&map, &charmaps, &rom, &batch, &options)?;
+            let mut files = Vec::new();
+            if let Some(path) = &ips {
+                files.push((
+                    PathBuf::from(path),
+                    swankit::patch::create(&rom, &outcome.rom)?,
+                ));
+            }
+            if let Some(path) = &map_out {
+                files.push((PathBuf::from(path), outcome.map.to_json()?));
+            }
+            files.insert(0, (PathBuf::from(&output), outcome.rom));
+            output::write(files, &inputs, force)?;
+            let summary = json!({
+                "output": output,
+                "ips": ips,
+                "map": map_out,
+                "checksum": format!("0x{:04x}", outcome.checksum),
+                "checksum_u16": outcome.checksum,
+                "sha256": outcome.map.rom.sha256,
+                "replaced": outcome.entries.len(),
+                "approximated_pixels": outcome.approximated_pixels,
+                "entries": outcome.entries,
+                "warnings": outcome.warnings,
+            });
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            } else {
+                for entry in &outcome.entries {
+                    let sign = if entry.delta_bytes > 0 { "+" } else { "" };
+                    println!(
+                        "{}: {} -> {} bytes (delta {sign}{}, {} approximated pixels)",
+                        entry.id,
+                        entry.old_bytes,
+                        entry.new_bytes,
+                        entry.delta_bytes,
+                        entry.approximated_pixels
+                    );
+                }
+                for warning in &outcome.warnings {
+                    println!("warning: {warning}");
+                }
+                println!("footer checksum {:#06x}", outcome.checksum);
+                println!("Wrote {output}");
+            }
+            Ok(())
+        }
+        "tile-usage" => {
+            let id_flag = a.value("--id");
+            let tilemap_flag = a.value("--tilemap");
+            let id = match (id_flag, tilemap_flag) {
+                (Some(id), None) | (None, Some(id)) => id,
+                (Some(_), Some(_)) => {
+                    return Err("pass either --id or --tilemap, not both".into());
+                }
+                (None, None) => return Err("required option: --id".into()),
+            };
+            a.finish(4)?;
+            let (rom, map, charmaps) = load(&a.positional[2], &a.positional[3])?;
+            let report = tile_usage(&map, &charmaps, &rom, &id)?;
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "{}: {}x{} ({} cells, {} distinct tiles: {} shared, {} unique)",
+                    report.id,
+                    report.width,
+                    report.height,
+                    report.total_cells,
+                    report.distinct_tiles,
+                    report.shared_count,
+                    report.unique_count
+                );
+                if !report.shared_tiles.is_empty() {
+                    println!("Shared tiles (refcount > 1):");
+                    for e in &report.shared_tiles {
+                        let shown: Vec<String> = e
+                            .cells
+                            .iter()
+                            .take(16)
+                            .map(|c| format!("({},{})", c.col, c.row))
+                            .collect();
+                        let more = if e.cells.len() > 16 {
+                            format!(" ... (+{} more)", e.cells.len() - 16)
+                        } else {
+                            String::new()
+                        };
+                        println!(
+                            "  tile {:#06x} ({}): {} cells [{}{more}]",
+                            e.tile,
+                            e.tile,
+                            e.count,
+                            shown.join(", ")
+                        );
+                    }
+                }
+                if !report.unique_tiles.is_empty() {
+                    println!("Unique tiles (refcount == 1):");
+                    for e in &report.unique_tiles {
+                        let c = e.cells[0];
+                        println!("  tile {:#06x} ({}): ({},{})", e.tile, e.tile, c.col, c.row);
+                    }
+                }
             }
             Ok(())
         }

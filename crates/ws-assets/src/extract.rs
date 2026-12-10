@@ -1,8 +1,8 @@
 //! Extraction: every mapped asset to a file, plus an index.
 use crate::data::decode_asset;
 use crate::gfx::{
-    palette_colors, parse_palette_override, render_palette_swatch_for, render_screen,
-    render_sprites, render_tilemap, render_tiles, MAX_IMAGE_BYTES,
+    is_vertical_rom, palette_colors, parse_palette_override, render_palette_swatch_for,
+    render_screen, render_sprites, render_tilemap, render_tiles, rotate_ccw_90, MAX_IMAGE_BYTES,
 };
 use crate::map::{Asset, AssetMap, Codec, Kind};
 use crate::refs::{read_reference, references_for};
@@ -17,6 +17,16 @@ use ws_text::{FontDefinition, FontFormat, GlyphOrder};
 pub enum ExtractedFile {
     Image(Image),
     Bytes(Vec<u8>),
+}
+
+/// Options for [`extract_with`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ExtractOptions {
+    /// When `true` and the ROM header declares vertical orientation, rotate
+    /// rendered tile, font, sprite, tilemap, and screen images 90 degrees CCW
+    /// so they appear upright. No-op on horizontal ROMs; palette swatches are
+    /// never rotated.
+    pub upright: bool,
 }
 
 #[derive(Debug)]
@@ -315,6 +325,7 @@ pub(crate) fn extract_one(
     rom: &[u8],
     asset: &Asset,
     files: &mut Vec<(String, ExtractedFile)>,
+    rotate_upright: bool,
 ) -> Result<Value> {
     let stored = decode_asset(map, charmaps, rom, &asset.id)?;
     let stored_offset = stored.offset;
@@ -333,11 +344,18 @@ pub(crate) fn extract_one(
         names.push(name.clone());
         files.push((name, file));
     };
+    let maybe_rotate = |img: Image| -> Result<Image> {
+        if rotate_upright {
+            rotate_ccw_90(&img)
+        } else {
+            Ok(img)
+        }
+    };
     let mut extra = json!({});
     match asset.kind {
         Kind::Tiles => add(
             format!("{id}.png"),
-            ExtractedFile::Image(render_tiles(map, charmaps, rom, id)?),
+            ExtractedFile::Image(maybe_rotate(render_tiles(map, charmaps, rom, id)?)?),
             files,
         ),
         Kind::Tilemap if asset.relations.tiles.is_empty() => {
@@ -352,7 +370,7 @@ pub(crate) fn extract_one(
         }
         Kind::Tilemap => add(
             format!("{id}.png"),
-            ExtractedFile::Image(render_tilemap(map, charmaps, rom, id)?),
+            ExtractedFile::Image(maybe_rotate(render_tilemap(map, charmaps, rom, id)?)?),
             files,
         ),
         Kind::SpriteTable if asset.relations.tiles.is_empty() => {
@@ -366,7 +384,7 @@ pub(crate) fn extract_one(
         Kind::SpriteTable => {
             add(
                 format!("{id}.png"),
-                ExtractedFile::Image(render_sprites(map, charmaps, rom, id)?),
+                ExtractedFile::Image(maybe_rotate(render_sprites(map, charmaps, rom, id)?)?),
                 files,
             );
             add(
@@ -385,7 +403,7 @@ pub(crate) fn extract_one(
         }
         Kind::Font => add(
             format!("{id}.png"),
-            ExtractedFile::Image(font_sheet(map, charmaps, rom, asset)?),
+            ExtractedFile::Image(maybe_rotate(font_sheet(map, charmaps, rom, asset)?)?),
             files,
         ),
         Kind::Text => {
@@ -512,12 +530,23 @@ pub(crate) fn extract_one(
 
 /// Extract every asset and screen. Per-asset failures are recorded, not hidden.
 pub fn extract(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<Extraction> {
+    extract_with(map, charmaps, rom, &ExtractOptions::default())
+}
+
+/// Extract every asset and screen with options (e.g. `--upright` vertical rotation).
+pub fn extract_with(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    options: &ExtractOptions,
+) -> Result<Extraction> {
     check_identity(map, rom)?;
+    let rotate_upright = options.upright && is_vertical_rom(rom);
     let mut files = Vec::new();
     let mut assets = Vec::new();
     let mut failures = 0;
     for asset in &map.assets {
-        match extract_one(map, charmaps, rom, asset, &mut files) {
+        match extract_one(map, charmaps, rom, asset, &mut files, rotate_upright) {
             Ok(v) => assets.push(v),
             Err(e) => {
                 failures += 1;
@@ -529,7 +558,13 @@ pub fn extract(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<Extrac
     }
     let mut screens = Vec::new();
     for screen in &map.screens {
-        match render_screen(map, charmaps, rom, &screen.id) {
+        match render_screen(map, charmaps, rom, &screen.id).and_then(|img| {
+            if rotate_upright {
+                rotate_ccw_90(&img)
+            } else {
+                Ok(img)
+            }
+        }) {
             Ok(image) => {
                 let name = format!("{}.png", screen.id);
                 files.push((name.clone(), ExtractedFile::Image(image)));
@@ -545,6 +580,7 @@ pub fn extract(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<Extrac
         "schema": "swankit-asset-extract/1",
         "rom_sha256": map.rom.sha256,
         "rom_size": rom.len(),
+        "upright_rotated": rotate_upright,
         "assets": assets,
         "screens": screens,
         "failures": failures,

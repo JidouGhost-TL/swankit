@@ -84,11 +84,13 @@ pub fn run(words: Vec<String>) -> Result<()> {
             Ok(())
         }
         "extract" => {
+            let upright = a.flag("--upright");
             a.finish(5)?;
             crate::assets::run_extract(
                 &a.positional[2],
                 &a.positional[3],
                 &a.positional[4],
+                upright,
                 force,
                 json_mode,
             )
