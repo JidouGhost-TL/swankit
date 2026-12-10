@@ -614,16 +614,16 @@ pub fn apply_patch_impl(rom: &[u8], patch_bytes: &[u8]) -> Result<Vec<u8>, Strin
 enum WasmCodeModsInput {
     List(Vec<ws_assets::CodeModSpec>),
     Wrapped {
-        #[serde(default, alias = "patches")]
+        #[serde(default, alias = "patches", alias = "hunks")]
         code_mods: Vec<ws_assets::CodeModSpec>,
     },
 }
 
 /// Pure-Rust core implementation of [`apply_code_mods`].
 ///
-/// Accepts a JSON array of raw byte hunks (or `{"code_mods": [...]}` / `{"patches": [...]}`),
-/// verifies optional `expected` bytes, applies all hunks in order, recomputes the
-/// 16-bit WonderSwan footer checksum once, and returns the patched ROM + IPS diff.
+/// Accepts a JSON array of raw byte hunks (or `{"code_mods": [...]}` / `{"patches": [...]}` /
+/// `{"hunks": [...]}`), verifies optional `expected` bytes, applies all hunks in order, recomputes
+/// the 16-bit WonderSwan footer checksum once, and returns the patched ROM + IPS diff.
 pub fn apply_code_mods_impl(
     rom: &[u8],
     code_mods_json: &str,
@@ -637,7 +637,14 @@ pub fn apply_code_mods_impl(
         .map_err(|e| format!("code_mods JSON could not be parsed: {e}"))?;
     let specs = match parsed {
         WasmCodeModsInput::List(list) => list,
-        WasmCodeModsInput::Wrapped { code_mods } => code_mods,
+        WasmCodeModsInput::Wrapped { code_mods } => {
+            if code_mods.is_empty() {
+                return Err("wrapped code_mods object specifies no code_mods \
+                     (expected non-empty \"code_mods\", \"patches\", or \"hunks\" array)"
+                    .into());
+            }
+            code_mods
+        }
     };
     let mut mods = Vec::with_capacity(specs.len());
     for (idx, spec) in specs.into_iter().enumerate() {
@@ -3755,6 +3762,36 @@ mod tests {
         assert_eq!(
             apply_ips_impl(&rom, &out.ips_patch).unwrap(),
             out.patched_rom
+        );
+
+        // "hunks" and "name" aliases are accepted.
+        let hunks_json = serde_json::json!({
+            "hunks": [{
+                "name": "hunk_alias",
+                "offset": "0x0100",
+                "bytes": "90 90",
+                "expected": "74 05"
+            }]
+        })
+        .to_string();
+        let out_hunks = apply_code_mods_impl(&rom, &hunks_json).unwrap();
+        assert_eq!(out_hunks.code_mods_applied[0].label, "hunk_alias");
+        assert_eq!(&out_hunks.patched_rom[0x0100..0x0102], &[0x90, 0x90]);
+
+        // Wrapped manifest with unrecognized key or empty array returns a clear error.
+        let err_unknown = apply_code_mods_impl(
+            &rom,
+            &serde_json::json!({ "unknown": [{ "offset": "0x0100", "bytes": "90" }] }).to_string(),
+        )
+        .unwrap_err();
+        assert!(
+            err_unknown.contains("specifies no code_mods"),
+            "unexpected error: {err_unknown}"
+        );
+        let err_empty = apply_code_mods_impl(&rom, "{}").unwrap_err();
+        assert!(
+            err_empty.contains("specifies no code_mods"),
+            "unexpected error: {err_empty}"
         );
     }
 }

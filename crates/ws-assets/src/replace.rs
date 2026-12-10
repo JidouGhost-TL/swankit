@@ -96,19 +96,61 @@ pub enum BatchOrder {
 
 /// JSON specification for `replace-batch` (array form or wrapped object form).
 #[derive(Debug, Clone, serde::Deserialize)]
-#[serde(untagged)]
+#[serde(try_from = "BatchSpecRaw")]
 pub enum BatchSpec {
+    List(Vec<BatchSpecEntry>),
+    Wrapped {
+        replacements: Vec<BatchSpecEntry>,
+        code_mods: Vec<CodeModSpec>,
+        order: BatchOrder,
+        allow_overlap: bool,
+    },
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(untagged)]
+enum BatchSpecRaw {
     List(Vec<BatchSpecEntry>),
     Wrapped {
         #[serde(default)]
         replacements: Vec<BatchSpecEntry>,
-        #[serde(default, alias = "patches")]
+        #[serde(default, alias = "patches", alias = "hunks")]
         code_mods: Vec<CodeModSpec>,
         #[serde(default)]
         order: BatchOrder,
         #[serde(default)]
         allow_overlap: bool,
     },
+}
+
+impl TryFrom<BatchSpecRaw> for BatchSpec {
+    type Error = String;
+
+    fn try_from(raw: BatchSpecRaw) -> std::result::Result<Self, Self::Error> {
+        match raw {
+            BatchSpecRaw::List(list) => Ok(Self::List(list)),
+            BatchSpecRaw::Wrapped {
+                replacements,
+                code_mods,
+                order,
+                allow_overlap,
+            } => {
+                if replacements.is_empty() && code_mods.is_empty() {
+                    return Err(
+                        "wrapped batch spec specifies neither replacements nor code_mods \
+                         (expected \"replacements\" and/or \"code_mods\" / \"patches\" / \"hunks\")"
+                            .into(),
+                    );
+                }
+                Ok(Self::Wrapped {
+                    replacements,
+                    code_mods,
+                    order,
+                    allow_overlap,
+                })
+            }
+        }
+    }
 }
 
 /// One asset replacement entry in a [`BatchSpec`].
@@ -129,7 +171,7 @@ pub struct BatchSpecEntry {
 pub enum CodeModSpec {
     /// Raw byte hunk at an explicit ROM offset, with an optional expected-bytes guard.
     Raw {
-        #[serde(default)]
+        #[serde(default, alias = "name")]
         label: Option<String>,
         offset: Num,
         #[serde(deserialize_with = "deserialize_hex_or_bytes")]
@@ -139,7 +181,7 @@ pub enum CodeModSpec {
     },
     /// External `.ips` or `.bps` patch file path.
     Patch {
-        #[serde(default)]
+        #[serde(default, alias = "name")]
         label: Option<String>,
         patch: String,
     },
@@ -450,10 +492,11 @@ fn apply_one_replacement(
         if stored.len() <= capacity {
             new_bytes += stored.len();
             out[old.offset..old.offset + stored.len()].copy_from_slice(&stored);
-            written_spans.push((id.clone(), old.offset, old.offset + stored.len()));
+            let mut written_end = old.offset + stored.len();
             if let Some(pad) = asset.format.pad {
                 let pad = u8::try_from(pad.0).map_err(|_| malformed("pad must be a byte"))?;
                 out[old.offset + stored.len()..old.offset + capacity].fill(pad);
+                written_end = old.offset + capacity;
             } else if is_raw_script_text && stored.len() < capacity {
                 let pad = asset
                     .format
@@ -463,7 +506,9 @@ fn apply_one_replacement(
                     .and_then(|seq| seq.first().copied())
                     .unwrap_or(0x00);
                 out[old.offset + stored.len()..old.offset + capacity].fill(pad);
+                written_end = old.offset + capacity;
             }
+            written_spans.push((id.clone(), old.offset, written_end));
             // A self-delimited stream's declared length is its consumed extent.
             if let Some(a) = new_map.assets.iter_mut().find(|a| a.id == *id) {
                 if asset.reserved_capacity.is_some()
@@ -694,6 +739,18 @@ fn diff_spans(before: &[u8], after: &[u8]) -> Vec<(usize, usize)> {
     spans
 }
 
+fn diff_spans_excluding_checksum(before: &[u8], after: &[u8]) -> Vec<(usize, usize)> {
+    let checksum_start = after.len().saturating_sub(2);
+    let mut spans = diff_spans(before, after);
+    spans.retain_mut(|(s, e)| {
+        if *e > checksum_start {
+            *e = checksum_start;
+        }
+        *s < *e
+    });
+    spans
+}
+
 fn ranges_overlap(a: (usize, usize), b: (usize, usize)) -> bool {
     a.0 < b.1 && b.0 < a.1
 }
@@ -727,6 +784,17 @@ fn check_code_mod_asset_collisions(
 /// returning a per-mod report of modified spans. Does not fix the ROM footer
 /// checksum; callers should call [`fix_checksum`] once all edits are applied.
 pub fn apply_code_mods(rom: &mut Vec<u8>, code_mods: &[CodeMod]) -> Result<Vec<CodeModReport>> {
+    let base_rom = rom.clone();
+    apply_code_mods_with_base(rom, &base_rom, code_mods, &[], false)
+}
+
+fn apply_code_mods_with_base(
+    rom: &mut Vec<u8>,
+    base_rom: &[u8],
+    code_mods: &[CodeMod],
+    prior_asset_spans: &[(String, usize, usize)],
+    allow_overlap: bool,
+) -> Result<Vec<CodeModReport>> {
     let mut reports = Vec::with_capacity(code_mods.len());
     for (idx, cm) in code_mods.iter().enumerate() {
         match cm {
@@ -797,51 +865,131 @@ pub fn apply_code_mods(rom: &mut Vec<u8>, code_mods: &[CodeMod]) -> Result<Vec<C
                     label.clone()
                 };
                 let before = rom.clone();
-                let (kind, after) = match ws_patch::PatchFormat::detect(patch_bytes) {
+                match ws_patch::PatchFormat::detect(patch_bytes) {
                     Some(ws_patch::PatchFormat::Ips) => {
                         let patch = ws_patch::Patch::parse(patch_bytes)
                             .map_err(|e| malformed(format!("{tag}: invalid IPS patch: {e}")))?;
-                        let applied = patch
+                        let after = patch
                             .apply(
                                 &before,
                                 ws_patch::ApplyOptions::default(),
                                 ws_patch::DEFAULT_MAX_OUTPUT_SIZE,
                             )
                             .map_err(|e| malformed(format!("{tag}: IPS apply failed: {e}")))?;
-                        ("ips", applied)
+                        if after.len() < ws_rom::MIN_ROM_SIZE {
+                            return Err(malformed(format!(
+                                "{tag}: patched ROM size {} is smaller than minimum WonderSwan ROM size {}",
+                                after.len(),
+                                ws_rom::MIN_ROM_SIZE
+                            )));
+                        }
+                        let spans = diff_spans_excluding_checksum(&before, &after);
+                        let bytes_written: usize = spans.iter().map(|(s, e)| e - s).sum();
+                        *rom = after;
+                        reports.push(CodeModReport {
+                            label: tag,
+                            kind: "ips",
+                            offset: spans.first().map(|(s, _)| *s),
+                            bytes_written,
+                            spans,
+                        });
                     }
                     Some(ws_patch::PatchFormat::Bps) => {
                         let patch = ws_patch::bps::BpsPatch::parse(patch_bytes)
                             .map_err(|e| malformed(format!("{tag}: invalid BPS patch: {e}")))?;
-                        let max_out = before.len().max(64 * 1024 * 1024);
-                        let applied = patch
-                            .apply(&before, max_out)
-                            .map_err(|e| malformed(format!("{tag}: BPS apply failed: {e}")))?;
-                        ("bps", applied)
+                        let max_out = before.len().max(base_rom.len()).max(64 * 1024 * 1024);
+                        match patch.apply(&before, max_out) {
+                            Ok(after) => {
+                                if after.len() < ws_rom::MIN_ROM_SIZE {
+                                    return Err(malformed(format!(
+                                        "{tag}: patched ROM size {} is smaller than minimum WonderSwan ROM size {}",
+                                        after.len(),
+                                        ws_rom::MIN_ROM_SIZE
+                                    )));
+                                }
+                                let spans = diff_spans_excluding_checksum(&before, &after);
+                                let bytes_written: usize = spans.iter().map(|(s, e)| e - s).sum();
+                                *rom = after;
+                                reports.push(CodeModReport {
+                                    label: tag,
+                                    kind: "bps",
+                                    offset: spans.first().map(|(s, _)| *s),
+                                    bytes_written,
+                                    spans,
+                                });
+                            }
+                            Err(direct_err)
+                                if direct_err.to_string().contains("source CRC-32 mismatch")
+                                    && before.as_slice() != base_rom =>
+                            {
+                                let base_applied = patch.apply(base_rom, max_out).map_err(|e| {
+                                    malformed(format!("{tag}: BPS apply failed: {e}"))
+                                })?;
+                                if base_applied.len() < ws_rom::MIN_ROM_SIZE {
+                                    return Err(malformed(format!(
+                                        "{tag}: patched ROM size {} is smaller than minimum WonderSwan ROM size {}",
+                                        base_applied.len(),
+                                        ws_rom::MIN_ROM_SIZE
+                                    )));
+                                }
+                                if base_applied.len() < rom.len() {
+                                    return Err(malformed(format!(
+                                        "{tag}: BPS base-ROM splice cannot shrink ROM from {} to {} bytes",
+                                        rom.len(),
+                                        base_applied.len()
+                                    )));
+                                }
+                                let spans = diff_spans_excluding_checksum(base_rom, &base_applied);
+                                if !allow_overlap {
+                                    for &(cs, ce) in &spans {
+                                        if cs >= ce {
+                                            continue;
+                                        }
+                                        for (asset_id, as_, ae) in prior_asset_spans {
+                                            if as_ < ae && ranges_overlap((cs, ce), (*as_, *ae)) {
+                                                return Err(malformed(format!(
+                                                    "byte-range collision between code mod {tag:?} ({cs:#x}..{ce:#x}) and asset {asset_id:?} ({as_:#x}..{ae:#x}); pass --allow-overlap to permit overlapping writes"
+                                                )));
+                                            }
+                                        }
+                                        for prev in &reports {
+                                            for &(ps, pe) in &prev.spans {
+                                                if ps < pe && ranges_overlap((cs, ce), (ps, pe)) {
+                                                    return Err(malformed(format!(
+                                                        "byte-range collision between code mod {tag:?} ({cs:#x}..{ce:#x}) and prior code mod {:?} ({ps:#x}..{pe:#x}); pass --allow-overlap to permit overlapping writes",
+                                                        prev.label
+                                                    )));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if base_applied.len() > rom.len() {
+                                    rom.resize(base_applied.len(), 0);
+                                }
+                                for &(s, e) in &spans {
+                                    rom[s..e].copy_from_slice(&base_applied[s..e]);
+                                }
+                                let bytes_written: usize = spans.iter().map(|(s, e)| e - s).sum();
+                                reports.push(CodeModReport {
+                                    label: tag,
+                                    kind: "bps",
+                                    offset: spans.first().map(|(s, _)| *s),
+                                    bytes_written,
+                                    spans,
+                                });
+                            }
+                            Err(e) => {
+                                return Err(malformed(format!("{tag}: BPS apply failed: {e}")));
+                            }
+                        }
                     }
                     _ => {
                         return Err(malformed(format!(
                             "{tag}: unrecognized patch format (expected IPS or BPS1)"
                         )));
                     }
-                };
-                if after.len() < ws_rom::MIN_ROM_SIZE {
-                    return Err(malformed(format!(
-                        "{tag}: patched ROM size {} is smaller than minimum WonderSwan ROM size {}",
-                        after.len(),
-                        ws_rom::MIN_ROM_SIZE
-                    )));
                 }
-                let spans = diff_spans(&before, &after);
-                let bytes_written: usize = spans.iter().map(|(s, e)| e - s).sum();
-                *rom = after;
-                reports.push(CodeModReport {
-                    label: tag,
-                    kind,
-                    offset: spans.first().map(|(s, _)| *s),
-                    bytes_written,
-                    spans,
-                });
             }
         }
     }
@@ -972,7 +1120,8 @@ pub fn replace_batch_with_code_mods(
 
     match order {
         BatchOrder::CodeModsFirst => {
-            code_mods_applied = apply_code_mods(&mut out, code_mods)?;
+            code_mods_applied =
+                apply_code_mods_with_base(&mut out, rom, code_mods, &[], allow_overlap)?;
             for rep in &code_mods_applied {
                 actions.push(format!(
                     "code_mod {} ({}): {} bytes written",
@@ -1002,7 +1151,13 @@ pub fn replace_batch_with_code_mods(
                 &mut approximated_pixels,
                 &mut written_asset_spans,
             )?;
-            code_mods_applied = apply_code_mods(&mut out, code_mods)?;
+            code_mods_applied = apply_code_mods_with_base(
+                &mut out,
+                rom,
+                code_mods,
+                &written_asset_spans,
+                allow_overlap,
+            )?;
             for rep in &code_mods_applied {
                 actions.push(format!(
                     "code_mod {} ({}): {} bytes written",
@@ -1240,5 +1395,260 @@ mod tests {
         )
         .unwrap();
         assert_eq!(&allowed.rom[0x0200..0x0204], &[b'1', b'2', 0x90, 0x90]);
+    }
+
+    #[test]
+    fn batch_spec_hunks_and_name_aliases_and_empty_wrapped_error() {
+        let spec_json = serde_json::json!({
+            "hunks": [
+                {
+                    "name": "raw_alias_hunk",
+                    "offset": "0x0100",
+                    "bytes": "90 90"
+                },
+                {
+                    "name": "patch_alias_hunk",
+                    "patch": "mod.bps"
+                }
+            ]
+        });
+        let spec: BatchSpec = serde_json::from_value(spec_json).unwrap();
+        match spec {
+            BatchSpec::Wrapped {
+                replacements,
+                code_mods,
+                ..
+            } => {
+                assert!(replacements.is_empty());
+                assert_eq!(code_mods.len(), 2);
+                match &code_mods[0] {
+                    CodeModSpec::Raw { label, bytes, .. } => {
+                        assert_eq!(label.as_deref(), Some("raw_alias_hunk"));
+                        assert_eq!(bytes, &[0x90, 0x90]);
+                    }
+                    other => panic!("expected Raw, got {other:?}"),
+                }
+                match &code_mods[1] {
+                    CodeModSpec::Patch { label, patch } => {
+                        assert_eq!(label.as_deref(), Some("patch_alias_hunk"));
+                        assert_eq!(patch, "mod.bps");
+                    }
+                    other => panic!("expected Patch, got {other:?}"),
+                }
+            }
+            other => panic!("expected Wrapped, got {other:?}"),
+        }
+
+        // Wrapped manifest with unrecognized top-level key or empty lists fails clearly.
+        let err_unknown = serde_json::from_value::<BatchSpec>(serde_json::json!({
+            "typo_key": [{ "offset": "0x0100", "bytes": "90" }]
+        }))
+        .unwrap_err();
+        assert!(
+            err_unknown
+                .to_string()
+                .contains("neither replacements nor code_mods"),
+            "unexpected error: {err_unknown}"
+        );
+
+        let err_empty = serde_json::from_value::<BatchSpec>(serde_json::json!({})).unwrap_err();
+        assert!(
+            err_empty
+                .to_string()
+                .contains("neither replacements nor code_mods"),
+            "unexpected error: {err_empty}"
+        );
+    }
+
+    #[test]
+    fn padding_tail_overlap_is_rejected() {
+        let mut rom = vec![0x00u8; ws_rom::MIN_ROM_SIZE];
+        // Asset at 0x0300..0x0308 with pad byte 0xFF; replacement writes 4 bytes + 4 pad bytes.
+        rom[0x0300..0x0308].copy_from_slice(b"ABCDEFGH");
+        fix_checksum(&mut rom).unwrap();
+        let sha = sha256_hex(&rom);
+        let doc = serde_json::json!({
+            "schema": crate::SCHEMA,
+            "rom": { "size": rom.len(), "sha256": sha },
+            "assets": [{
+                "id": "padded_blob",
+                "kind": "other",
+                "offset": 0x0300,
+                "length": 4,
+                "reserved_capacity": 8,
+                "codec": "raw",
+                "format": { "pad": 255 }
+            }]
+        });
+        let map = AssetMap::from_json(doc.to_string().as_bytes()).unwrap();
+        let cm = Charmaps::default();
+
+        // Code mod targets 0x0305..0x0307, which is strictly inside the padded tail (0x0304..0x0308).
+        let tail_mod = CodeMod::Raw {
+            label: "tail_hit".into(),
+            offset: 0x0305,
+            bytes: vec![0x90, 0x90],
+            expected: None,
+        };
+        let err = replace_batch_with_code_mods(
+            &map,
+            &cm,
+            &rom,
+            &[BatchReplacement {
+                id: "padded_blob".into(),
+                input: ReplaceInput::Bytes(b"WXYZ".to_vec()),
+                upright: false,
+            }],
+            &[tail_mod],
+            BatchOrder::ReplacementsFirst,
+            false,
+            &ReplaceOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("byte-range collision"),
+            "expected collision error, got: {err}"
+        );
+    }
+
+    #[test]
+    fn bps_under_replacements_first_multi_bps_and_checksum_footer_exclusion() {
+        let (rom, map) = synthetic_rom_and_map(0x0200, b"ABCD");
+        let cm = Charmaps::default();
+
+        // First BPS patch against clean base ROM modifying 0x0180..0x0184 + updated footer checksum.
+        let mut target_a = rom.clone();
+        target_a[0x0180..0x0184].copy_from_slice(&[0xB8, 0x34, 0x12, 0x90]);
+        fix_checksum(&mut target_a).unwrap();
+        let bps_a = ws_patch::bps::BpsPatch::create(&rom, &target_a, None);
+
+        // Second BPS patch ALSO against clean base ROM modifying 0x0190..0x0192 + updated footer checksum.
+        let mut target_b = rom.clone();
+        target_b[0x0190..0x0192].copy_from_slice(&[0xEB, 0xFE]);
+        fix_checksum(&mut target_b).unwrap();
+        let bps_b = ws_patch::bps::BpsPatch::create(&rom, &target_b, None);
+
+        let out = replace_batch_with_code_mods(
+            &map,
+            &cm,
+            &rom,
+            &[BatchReplacement {
+                id: "blob_a".into(),
+                input: ReplaceInput::Bytes(b"1234".to_vec()),
+                upright: false,
+            }],
+            &[
+                CodeMod::Patch {
+                    label: "bps_a".into(),
+                    patch_bytes: bps_a.clone(),
+                },
+                CodeMod::Patch {
+                    label: "bps_b".into(),
+                    patch_bytes: bps_b,
+                },
+            ],
+            BatchOrder::ReplacementsFirst,
+            false,
+            &ReplaceOptions::default(),
+        )
+        .unwrap();
+
+        assert_eq!(&out.rom[0x0180..0x0184], &[0xB8, 0x34, 0x12, 0x90]);
+        assert_eq!(&out.rom[0x0190..0x0192], &[0xEB, 0xFE]);
+        assert_eq!(&out.rom[0x0200..0x0204], b"1234");
+
+        // Final 2 checksum bytes must be excluded from Patch spans and bytes_written.
+        let checksum_start = out.rom.len() - 2;
+        assert_eq!(out.code_mods_applied[0].spans, vec![(0x0180, 0x0184)]);
+        assert_eq!(out.code_mods_applied[0].bytes_written, 4);
+        assert_eq!(out.code_mods_applied[1].spans, vec![(0x0190, 0x0192)]);
+        assert_eq!(out.code_mods_applied[1].bytes_written, 2);
+        for rep in &out.code_mods_applied {
+            assert!(rep.spans.iter().all(|&(_, e)| e <= checksum_start));
+        }
+
+        // Footer checksum is recomputed over the final combined ROM.
+        let expected_sum = formatkit_core::checksum::sum_bytes_u16(&out.rom[..checksum_start], 0);
+        assert_eq!(out.checksum, expected_sum);
+        assert_eq!(
+            u16::from_le_bytes([out.rom[checksum_start], out.rom[checksum_start + 1]]),
+            expected_sum
+        );
+
+        // Direct BPS apply (CodeModsFirst) also excludes the final 2 checksum bytes.
+        let direct = replace_batch_with_code_mods(
+            &map,
+            &cm,
+            &rom,
+            &[],
+            &[CodeMod::Patch {
+                label: "bps_a_direct".into(),
+                patch_bytes: bps_a.clone(),
+            }],
+            BatchOrder::CodeModsFirst,
+            false,
+            &ReplaceOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(direct.code_mods_applied[0].spans, vec![(0x0180, 0x0184)]);
+        assert_eq!(direct.code_mods_applied[0].bytes_written, 4);
+
+        // Colliding second BPS patch under ReplacementsFirst is rejected when allow_overlap = false.
+        let mut target_overlap = rom.clone();
+        target_overlap[0x0201..0x0203].copy_from_slice(&[0xAA, 0xBB]);
+        fix_checksum(&mut target_overlap).unwrap();
+        let bps_overlap = ws_patch::bps::BpsPatch::create(&rom, &target_overlap, None);
+        let err = replace_batch_with_code_mods(
+            &map,
+            &cm,
+            &rom,
+            &[BatchReplacement {
+                id: "blob_a".into(),
+                input: ReplaceInput::Bytes(b"1234".to_vec()),
+                upright: false,
+            }],
+            &[CodeMod::Patch {
+                label: "bps_overlap".into(),
+                patch_bytes: bps_overlap,
+            }],
+            BatchOrder::ReplacementsFirst,
+            false,
+            &ReplaceOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("byte-range collision"),
+            "expected collision error, got: {err}"
+        );
+
+        // Colliding multi-BPS (two BPS patches touching the same range) is also rejected.
+        let mut target_a2 = rom.clone();
+        target_a2[0x0182..0x0186].copy_from_slice(&[0xCC, 0xDD, 0xEE, 0xFF]);
+        fix_checksum(&mut target_a2).unwrap();
+        let bps_a2 = ws_patch::bps::BpsPatch::create(&rom, &target_a2, None);
+        let err_multi = replace_batch_with_code_mods(
+            &map,
+            &cm,
+            &rom,
+            &[],
+            &[
+                CodeMod::Patch {
+                    label: "bps_a".into(),
+                    patch_bytes: bps_a,
+                },
+                CodeMod::Patch {
+                    label: "bps_a2".into(),
+                    patch_bytes: bps_a2,
+                },
+            ],
+            BatchOrder::CodeModsFirst,
+            false,
+            &ReplaceOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            err_multi.to_string().contains("byte-range collision"),
+            "expected multi-BPS collision error, got: {err_multi}"
+        );
     }
 }

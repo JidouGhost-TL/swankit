@@ -65,7 +65,7 @@ Replacement fields:
   upright      Optional bool; overrides the CLI --upright flag for this entry.
   text_framing Optional string (\"lf\"); preserves content CR/LF for .txt replacements.
 
-Code mod fields (\"patches\" is accepted as an alias for \"code_mods\"):
+Code mod fields (\"patches\" and \"hunks\" are accepted as aliases for \"code_mods\"; \"name\" for \"label\"):
   Raw hunk:    {\"label\"?, \"offset\": \"0x...\" | u64, \"bytes\": \"90 90\" | [u8], \"expected\"?: \"74 05\" | [u8]}
   Patch file:  {\"label\"?, \"patch\": \"path/to/mod.ips\" | \"path/to/mod.bps\"}
 
