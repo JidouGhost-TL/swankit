@@ -505,7 +505,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "swankit"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -528,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "swankit-cli"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "crc",
  "formatkit-audio",
@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "swankit-ffi"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
@@ -566,7 +566,7 @@ dependencies = [
 
 [[package]]
 name = "swankit-py"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "swankit-wasm"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-core",
  "formatkit-image",
@@ -743,7 +743,7 @@ dependencies = [
 
 [[package]]
 name = "ws-assets"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-audio",
  "formatkit-core",
@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "ws-compress"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-catalog",
  "formatkit-codec",
@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "ws-discover"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "ws-gfx"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "ws-link"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "ws-patch"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -823,14 +823,14 @@ dependencies = [
 
 [[package]]
 name = "ws-platform"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "windows-sys",
 ]
 
 [[package]]
 name = "ws-rom"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -841,7 +841,7 @@ dependencies = [
 
 [[package]]
 name = "ws-save"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "ws-saves"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "ws-sound"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-audio",
  "formatkit-catalog",
@@ -881,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "ws-text"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-catalog",
  "formatkit-core",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "ws-wondergate"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",
@@ -904,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "ws-wondergate-server"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "formatkit-core",
  "formatkit-corpus-test",

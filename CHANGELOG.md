@@ -2,6 +2,17 @@
 
 All notable changes to `swankit` are documented in this file.
 
+## [0.2.7] - 2026-12-11
+
+### Added
+- **Hardware PPU Layer Split (`ws-gfx`, `swankit-cli`, `swankit-wasm`)**: Added hardware PPU BG1/BG2/OBJ layer split rendering API (`render_ppu_layers`), `swankit ppu split` CLI subcommand, and WASM helper.
+- **Full Codec Write Parity (`ws-compress`, `ws-assets`)**: Implemented encoders for all remaining decode-only codecs (`flag16_distance11`, `lzss_be_units`, `lzss_12_ext`, `lz_command16_lsb`, `mask16_fill`, `lzs2`, `lzss_msb_distance12`), bringing all `65` catalog codecs to `write: true`, and wired full codec + framing write parity into `ws-assets`.
+- **First-Class Code Mods & Patching (`ws-patch`, `ws-assets`, `swankit-cli`, `swankit-wasm`)**: Re-exported `formatkit_patch::{bps, PatchFormat}`, added `code_mods` (raw byte hunks with optional expected-byte guards and external IPS/BPS1 patches, collision detection, `--allow-overlap`) to `BatchSpec` and `replace_batch_with_code_mods`, and exposed `apply_patch` / `apply_code_mods` in `swankit-wasm`.
+- **Batch Replace, Upright Rotation, Tile-Usage Audit & Checksum CLI (`ws-assets`, `swankit-cli`)**: Added `swankit assets replace-batch`, `--upright` auto-rotation for vertical ROMs, `swankit assets tile-usage` shared/unique tile index auditing, and standalone `swankit checksum` verification/repair.
+
+### Fixed
+- **Codec Framing, Palettes & Asset Maps (`ws-assets`, `swankit-wasm`)**: Preserved codec stream header tags on replace (`ws-lzss-11-5-direct`, `ws-planar-rle`, `ws-lzss-token-be`), added grayscale palette fallbacks and per-asset `inline_palettes` preservation, refined `formatkit.asset-map.v1` kind inference, hardened `code_mods` spec parsing / padding overlap / BPS splicing, and added clean broken-pipe handling in `swankit-cli`.
+
 ## [0.2.6] - 2026-12-09
 
 ### Fixed
