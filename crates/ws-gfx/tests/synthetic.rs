@@ -1,7 +1,8 @@
 use formatkit_core::Image;
 use ws_gfx::{
-    decode_tile, render_atlas, render_tile, transparent, Arrangement, AtlasLayout, ColorPalettes,
-    MapEntry, MonoPalettes, RenderProfile, Snapshot, Sprite, TileFormat,
+    decode_tile, render_atlas, render_ppu_layers, render_tile, transparent, Arrangement,
+    AtlasLayout, ColorPalettes, MapEntry, MonoPalettes, PpuMode, RenderProfile, Snapshot, Sprite,
+    TileFormat, COLOR_RAM_SIZE, MONO_RAM_SIZE, PORTS_SIZE, WIDTH,
 };
 
 fn ports() -> [u8; 256] {
@@ -387,4 +388,155 @@ fn malformed_inputs_and_allocation_limits_return_errors() {
     assert!(s
         .render_map(&[e], 1, RenderProfile::Hardware, [0; 4], 256)
         .is_err());
+    assert!(render_ppu_layers(&[0; 0x3fff], &[0; 256]).is_err());
+    assert!(render_ppu_layers(&[0; 0x4000], &[0; 255]).is_err());
+}
+
+fn layer_px(rgba: &[u8], x: usize, y: usize) -> [u8; 4] {
+    let o = (y * WIDTH as usize + x) * 4;
+    [rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]]
+}
+
+#[test]
+fn ppu_layers_split_mono_2bpp_16kib_with_transparency_and_windows() {
+    // 16 KiB Mono Work RAM + 256-byte ports.
+    let mut ram = vec![0u8; MONO_RAM_SIZE];
+    let mut p = ports();
+    // Enable BG1 (bit 0), BG2 (bit 1), OAM (bit 2), Sprite window (bit 3), BG2 window inside (bit 5).
+    p[0] = 0x2F;
+    p[1] = 0; // Background shade 0 -> [255, 255, 255, 255]
+    p[4] = 0x08; // OAM table at 0x1000
+    p[5] = 0;
+    p[6] = 1; // 1 sprite
+    p[7] = 0x10; // BG1 map at 0x0000, BG2 map at 0x0800
+                 // BG2 window: x in [8, 15], y in [0, 7]
+    p[8] = 8;
+    p[9] = 0;
+    p[10] = 15;
+    p[11] = 7;
+    // Sprite window: x in [16, 23], y in [0, 7]
+    p[12] = 16;
+    p[13] = 0;
+    p[14] = 23;
+    p[15] = 7;
+
+    // Tile 1 at 0x2010 (2bpp, 16 bytes): left half index 1, right half index 0.
+    for row in 0..8 {
+        ram[0x2010 + row * 2] = 0xF0;
+        ram[0x2010 + row * 2 + 1] = 0x00;
+    }
+    // Palette 4 has transparent color 0 in 2bpp (palette & 4 != 0); index 1 -> shade 1 (221).
+    // BG1 cell (0,0) = tile 1, palette 4 -> (0..4, 0..8) opaque shade 1, (4..8, 0..8) transparent.
+    ram[0x0000..0x0002].copy_from_slice(&0x0801u16.to_le_bytes());
+    // BG2 cells (0,0) and (1,0) = tile 1, palette 5 (transparent color 0).
+    // BG2 window clips (0,0) out and allows (1,0) at x=8..11 (and x=12..15 is color-0 transparent).
+    ram[0x0800..0x0802].copy_from_slice(&0x0A01u16.to_le_bytes());
+    ram[0x0802..0x0804].copy_from_slice(&0x0A01u16.to_le_bytes());
+    // Sprite 0 at (16, 0) using tile 1, palette 12 (attr bits 9..11 = 4 -> 0x0800, transparent color 0),
+    // high priority (bit 13 = 0x2000), inside sprite window (bit 12 = 0).
+    ram[0x1000..0x1004].copy_from_slice(&[0x01, 0x28, 0x00, 0x10]);
+
+    let layers = render_ppu_layers(&ram, &p).unwrap();
+    assert_eq!((layers.width, layers.height), (224, 144));
+    assert_eq!(layers.mode, PpuMode::Mono2bpp);
+    assert!(layers.bg1_enabled && layers.bg2_enabled && layers.oam_enabled);
+    assert_eq!(layers.sprite_count, 1);
+
+    // BG1 drawn at (0,0), transparent at (5,0) due to color-0 transparency on palette 4.
+    assert_eq!(layer_px(&layers.bg1, 0, 0)[3], 255);
+    assert_eq!(layer_px(&layers.bg1, 5, 0), [0, 0, 0, 0]);
+    assert_eq!(layer_px(&layers.bg2, 0, 0), [0, 0, 0, 0]); // clipped by BG2 window
+
+    // BG2 drawn at (8,0) inside window, transparent at (13,0) due to color 0.
+    assert_eq!(layer_px(&layers.bg2, 8, 0)[3], 255);
+    assert_eq!(layer_px(&layers.bg2, 13, 0), [0, 0, 0, 0]);
+
+    // OAM drawn at (16,0) inside sprite window, transparent at (21,0) due to color 0.
+    assert_eq!(layer_px(&layers.oam, 16, 0)[3], 255);
+    assert_eq!(layer_px(&layers.oam_high, 16, 0)[3], 255);
+    assert_eq!(layer_px(&layers.oam_low, 16, 0), [0, 0, 0, 0]);
+    assert_eq!(layer_px(&layers.oam, 21, 0), [0, 0, 0, 0]);
+
+    // Composite matches Snapshot::render(Hardware) byte-for-byte.
+    let mut padded = vec![0u8; COLOR_RAM_SIZE];
+    padded[..MONO_RAM_SIZE].copy_from_slice(&ram);
+    let expected = Snapshot::new(&padded, &p, false)
+        .unwrap()
+        .render(RenderProfile::Hardware)
+        .unwrap();
+    assert_eq!(layers.composite, expected.rgba);
+}
+
+#[test]
+fn ppu_layers_split_wsc_4bpp_planar_and_packed() {
+    // Test both 4bpp Planar (port 0x60 = 0xC0) and 4bpp Packed (port 0x60 = 0xE0).
+    for (port60, expected_mode) in [
+        (0xC0u8, PpuMode::Color4bppPlanar),
+        (0xE0u8, PpuMode::Color4bppPacked),
+    ] {
+        let mut ram = vec![0u8; COLOR_RAM_SIZE];
+        let mut p = [0u8; PORTS_SIZE];
+        p[0] = 0x07; // BG1 + BG2 + OAM
+        p[1] = 0x00; // Background = palette 0 color 0 (black)
+        p[4] = 0x08; // OAM at 0x1000
+        p[6] = 2; // 2 sprites: 0 = low priority, 1 = high priority
+        p[7] = 0x10; // BG1 at 0x0000, BG2 at 0x0800
+        p[0x60] = port60;
+
+        // Palette 0 color 1 = red, palette 1 color 1 = green, palette 8 color 1 = blue, palette 9 color 1 = yellow
+        ram[0xfe02..0xfe04].copy_from_slice(&0x0f00u16.to_le_bytes());
+        ram[0xfe22..0xfe24].copy_from_slice(&0x00f0u16.to_le_bytes());
+        ram[0xff02..0xff04].copy_from_slice(&0x000fu16.to_le_bytes());
+        ram[0xff22..0xff24].copy_from_slice(&0x0ff0u16.to_le_bytes());
+
+        // Tile 1 at 0x4020 (32 bytes): solid color index 1 everywhere.
+        if expected_mode == PpuMode::Color4bppPlanar {
+            for row in 0..8 {
+                ram[0x4020 + row * 4] = 0xff;
+            }
+        } else {
+            ram[0x4020..0x4040].fill(0x11);
+        }
+
+        // BG1 cell (0,0) = tile 1, palette 0 (red)
+        ram[0x0000..0x0002].copy_from_slice(&0x0001u16.to_le_bytes());
+        // BG2 cell (0,0) = tile 1, palette 1 (green), overlapping BG1!
+        ram[0x0800..0x0802].copy_from_slice(&0x0201u16.to_le_bytes());
+        // Low-priority sprite at (0,0): tile 1, palette 8 (blue), behind BG2.
+        ram[0x1000..0x1004].copy_from_slice(&[0x01, 0x00, 0x00, 0x00]);
+        // High-priority sprite at (8,0): tile 1, palette 9 (yellow), above BG2.
+        ram[0x1004..0x1008].copy_from_slice(&[0x01, 0x22, 0x00, 0x08]);
+
+        let layers = render_ppu_layers(&ram, &p).unwrap();
+        assert_eq!(layers.mode, expected_mode);
+        assert_eq!(layers.sprite_count, 2);
+
+        // At (0,0): BG1 is red, BG2 is green, OAM is blue (low priority), composite is green (BG2 over low OAM).
+        assert_eq!(layer_px(&layers.bg1, 0, 0), [255, 0, 0, 255]);
+        assert_eq!(layer_px(&layers.bg2, 0, 0), [0, 255, 0, 255]);
+        assert_eq!(layer_px(&layers.oam, 0, 0), [0, 0, 255, 255]);
+        assert_eq!(layer_px(&layers.oam_low, 0, 0), [0, 0, 255, 255]);
+        assert_eq!(layer_px(&layers.oam_high, 0, 0), [0, 0, 0, 0]);
+        assert_eq!(layer_px(&layers.composite, 0, 0), [0, 255, 0, 255]);
+
+        // At (8,0): BG1/BG2 are transparent (tile 0 = color 0), OAM high is yellow, composite is yellow.
+        assert_eq!(layer_px(&layers.bg1, 8, 0), [0, 0, 0, 0]);
+        assert_eq!(layer_px(&layers.bg2, 8, 0), [0, 0, 0, 0]);
+        assert_eq!(layer_px(&layers.oam, 8, 0), [255, 255, 0, 255]);
+        assert_eq!(layer_px(&layers.oam_high, 8, 0), [255, 255, 0, 255]);
+        assert_eq!(layer_px(&layers.composite, 8, 0), [255, 255, 0, 255]);
+
+        // At (32,0): nothing drawn on any layer -> transparent in all layers, opaque black in composite.
+        assert_eq!(layer_px(&layers.bg1, 32, 0), [0, 0, 0, 0]);
+        assert_eq!(layer_px(&layers.bg2, 32, 0), [0, 0, 0, 0]);
+        assert_eq!(layer_px(&layers.oam, 32, 0), [0, 0, 0, 0]);
+        assert_eq!(layer_px(&layers.composite, 32, 0), [0, 0, 0, 255]);
+
+        // Composite matches Snapshot::render(Hardware) byte-for-byte.
+        let expected = Snapshot::new(&ram, &p, true)
+            .unwrap()
+            .render(RenderProfile::Hardware)
+            .unwrap();
+        assert_eq!(layers.composite, expected.rgba);
+    }
 }

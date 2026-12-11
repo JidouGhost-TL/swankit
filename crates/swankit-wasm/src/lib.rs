@@ -1753,6 +1753,76 @@ pub fn render_tilemap_composite(
     .map_err(|e| JsValue::from_str(&e))
 }
 
+/// Internal PPU layer split output converted to a JS object at the WASM boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PpuSplitOutput {
+    pub width: u32,
+    pub height: u32,
+    pub mode: &'static str,
+    pub bg1_enabled: bool,
+    pub bg2_enabled: bool,
+    pub oam_enabled: bool,
+    pub sprite_count: usize,
+    pub composite: Vec<u8>,
+    pub bg1: Vec<u8>,
+    pub bg2: Vec<u8>,
+    pub oam: Vec<u8>,
+}
+
+/// Pure-Rust core implementation of [`split_ppu_layers`].
+///
+/// Renders separated hardware PPU layers (`composite`, `bg1`, `bg2`, `oam`) as
+/// 224x144 RGBA PNG byte buffers plus display mode and layer metadata.
+pub fn split_ppu_layers_impl(ram: &[u8], ports: &[u8]) -> Result<PpuSplitOutput, String> {
+    let layers = ws_gfx::render_ppu_layers(ram, ports).map_err(|e| e.to_string())?;
+    let encode = |rgba: Vec<u8>| -> Result<Vec<u8>, String> {
+        let img = Image::try_new(layers.width, layers.height, rgba).map_err(|e| e.to_string())?;
+        encode_rgba_png(&img)
+    };
+    Ok(PpuSplitOutput {
+        width: layers.width,
+        height: layers.height,
+        mode: layers.mode.as_str(),
+        bg1_enabled: layers.bg1_enabled,
+        bg2_enabled: layers.bg2_enabled,
+        oam_enabled: layers.oam_enabled,
+        sprite_count: layers.sprite_count,
+        composite: encode(layers.composite)?,
+        bg1: encode(layers.bg1)?,
+        bg2: encode(layers.bg2)?,
+        oam: encode(layers.oam)?,
+    })
+}
+
+/// Split a WonderSwan Work RAM dump (>= 16 KiB Mono or 64 KiB WSC) and a 256-byte
+/// I/O port dump into `{ width, height, mode, bg1_enabled, bg2_enabled, oam_enabled,
+/// sprite_count, composite, bg1, bg2, oam }` where each layer is a PNG `Uint8Array`.
+#[wasm_bindgen]
+pub fn split_ppu_layers(ram: &[u8], ports: &[u8]) -> Result<JsValue, JsValue> {
+    let out = split_ppu_layers_impl(ram, ports).map_err(|e| JsValue::from_str(&e))?;
+    let obj = Object::new();
+    set_prop(&obj, "width", &JsValue::from_f64(f64::from(out.width)))?;
+    set_prop(&obj, "height", &JsValue::from_f64(f64::from(out.height)))?;
+    set_prop(&obj, "mode", &JsValue::from_str(out.mode))?;
+    set_prop(&obj, "bg1_enabled", &JsValue::from_bool(out.bg1_enabled))?;
+    set_prop(&obj, "bg2_enabled", &JsValue::from_bool(out.bg2_enabled))?;
+    set_prop(&obj, "oam_enabled", &JsValue::from_bool(out.oam_enabled))?;
+    set_prop(
+        &obj,
+        "sprite_count",
+        &JsValue::from_f64(out.sprite_count as f64),
+    )?;
+    set_prop(
+        &obj,
+        "composite",
+        &Uint8Array::from(out.composite.as_slice()),
+    )?;
+    set_prop(&obj, "bg1", &Uint8Array::from(out.bg1.as_slice()))?;
+    set_prop(&obj, "bg2", &Uint8Array::from(out.bg2.as_slice()))?;
+    set_prop(&obj, "oam", &Uint8Array::from(out.oam.as_slice()))?;
+    Ok(obj.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3793,5 +3863,46 @@ mod tests {
             err_empty.contains("specifies no code_mods"),
             "unexpected error: {err_empty}"
         );
+    }
+
+    #[test]
+    fn wasm_split_ppu_layers_encodes_all_four_pngs() {
+        let mut ram = vec![0u8; ws_gfx::COLOR_RAM_SIZE];
+        let mut ports = vec![0u8; ws_gfx::PORTS_SIZE];
+        // WSC 4bpp planar mode, BG1 + BG2 + OAM enabled.
+        ports[0] = 0x07;
+        ports[4] = 0x08; // OAM table at 0x1000
+        ports[6] = 1; // 1 sprite
+        ports[7] = 0x10; // BG1 map at 0x0000, BG2 map at 0x0800
+        ports[0x60] = 0xC0; // Color 4bpp planar
+                            // Palette 0 color 1 = red, palette 1 color 1 = green, palette 8 color 1 = blue
+        ram[0xfe02..0xfe04].copy_from_slice(&0x0f00u16.to_le_bytes());
+        ram[0xfe22..0xfe24].copy_from_slice(&0x00f0u16.to_le_bytes());
+        ram[0xff02..0xff04].copy_from_slice(&0x000fu16.to_le_bytes());
+        // Tile 1 at 0x4020 (4bpp planar, 32 bytes): plane 0 set to 0xff -> index 1 everywhere.
+        for row in 0..8 {
+            ram[0x4020 + row * 4] = 0xff;
+        }
+        // BG1 (0,0) = tile 1, palette 0
+        ram[0..2].copy_from_slice(&0x0001u16.to_le_bytes());
+        // BG2 (1,0) = tile 1, palette 1
+        ram[0x0802..0x0804].copy_from_slice(&0x0201u16.to_le_bytes());
+        // Sprite 0 at (16, 0) using tile 1, palette 8, high priority
+        let oam_off = 0x1000;
+        ram[oam_off..oam_off + 4].copy_from_slice(&[0x01, 0x20, 0x00, 0x10]);
+
+        let out = split_ppu_layers_impl(&ram, &ports).unwrap();
+        assert_eq!((out.width, out.height), (224, 144));
+        assert_eq!(out.mode, "color-4bpp-planar");
+        assert!(out.bg1_enabled && out.bg2_enabled && out.oam_enabled);
+        assert_eq!(out.sprite_count, 1);
+        for png in [&out.composite, &out.bg1, &out.bg2, &out.oam] {
+            assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+            let decoded = formatkit_image::decode_png_rgba(png, 224 * 144).unwrap();
+            assert_eq!((decoded.width, decoded.height), (224, 144));
+        }
+        // Rejects truncated RAM or ports.
+        assert!(split_ppu_layers_impl(&ram[..0x100], &ports).is_err());
+        assert!(split_ppu_layers_impl(&ram, &ports[..128]).is_err());
     }
 }

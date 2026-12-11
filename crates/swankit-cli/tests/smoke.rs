@@ -1861,3 +1861,143 @@ fn assets_replace_batch_code_mods_ips_bps_and_collision_guard() {
         &[b'W', b'X', 0x90, 0x90]
     );
 }
+
+#[test]
+fn ppu_split_cli_writes_four_layer_pngs_and_validates_inputs() {
+    let f = Fixture::new();
+
+    // Help routing for `ppu --help` and `ppu split --help`.
+    let ppu_help = String::from_utf8(ok(&["ppu", "--help"]).stdout).unwrap();
+    assert!(ppu_help.contains("ppu split --ram"));
+    let split_help = String::from_utf8(ok(&["ppu", "split", "--help"]).stdout).unwrap();
+    assert!(split_help.contains("composite.png"));
+
+    // Synthetic 64 KiB WSC 4bpp planar frame with BG1 red, BG2 green, OAM blue.
+    let mut ram = vec![0u8; 0x10000];
+    let mut ports = vec![0u8; 256];
+    ports[0] = 0x07; // BG1 + BG2 + OAM
+    ports[4] = 0x08; // OAM table at 0x1000
+    ports[6] = 1; // 1 sprite
+    ports[7] = 0x10; // BG1 map at 0x0000, BG2 map at 0x0800
+    ports[0x60] = 0xC0; // Color 4bpp planar
+    ram[0xfe02..0xfe04].copy_from_slice(&0x0f00u16.to_le_bytes()); // pal 0 idx 1 = red
+    ram[0xfe22..0xfe24].copy_from_slice(&0x00f0u16.to_le_bytes()); // pal 1 idx 1 = green
+    ram[0xff02..0xff04].copy_from_slice(&0x000fu16.to_le_bytes()); // pal 8 idx 1 = blue
+    for row in 0..8 {
+        ram[0x4020 + row * 4] = 0xff; // tile 1 = index 1
+    }
+    ram[0x0000..0x0002].copy_from_slice(&0x0001u16.to_le_bytes()); // BG1 (0,0) = tile 1, pal 0
+    ram[0x0802..0x0804].copy_from_slice(&0x0201u16.to_le_bytes()); // BG2 (1,0) = tile 1, pal 1
+    ram[0x1000..0x1004].copy_from_slice(&[0x01, 0x20, 0x00, 0x10]); // Sprite 0 at (16,0), high prio
+
+    let ram_path = f.put("ram.bin", &ram);
+    let ports_path = f.put("ports.bin", &ports);
+    let out_dir = f.path("ppu_out");
+
+    let report = value(&[
+        "ppu",
+        "split",
+        "--ram",
+        &ram_path,
+        "--ports",
+        &ports_path,
+        "-o",
+        &out_dir,
+        "--json",
+    ]);
+    assert_eq!(report["width"], 224);
+    assert_eq!(report["height"], 144);
+    assert_eq!(report["mode"], "color-4bpp-planar");
+    assert_eq!(report["bg1_enabled"], true);
+    assert_eq!(report["bg2_enabled"], true);
+    assert_eq!(report["oam_enabled"], true);
+    assert_eq!(report["sprite_count"], 1);
+
+    let comp = png(report["outputs"]["composite"].as_str().unwrap(), 224, 144);
+    let bg1 = png(report["outputs"]["bg1"].as_str().unwrap(), 224, 144);
+    let bg2 = png(report["outputs"]["bg2"].as_str().unwrap(), 224, 144);
+    let oam = png(report["outputs"]["oam"].as_str().unwrap(), 224, 144);
+
+    // Row 0 in raw PNG scanline data starts with filter byte 0, so pixel (x, 0) is at 1 + x*4.
+    fn px0(scanlines: &[u8], x: usize) -> &[u8] {
+        &scanlines[1 + x * 4..1 + (x + 1) * 4]
+    }
+    // (0,0) red in BG1 & composite, transparent in BG2 & OAM.
+    assert_eq!(px0(&bg1, 0), &[255, 0, 0, 255]);
+    assert_eq!(px0(&bg2, 0), &[0, 0, 0, 0]);
+    assert_eq!(px0(&oam, 0), &[0, 0, 0, 0]);
+    assert_eq!(px0(&comp, 0), &[255, 0, 0, 255]);
+    // (8,0) green in BG2 & composite, transparent in BG1 & OAM.
+    assert_eq!(px0(&bg2, 8), &[0, 255, 0, 255]);
+    assert_eq!(px0(&bg1, 8), &[0, 0, 0, 0]);
+    assert_eq!(px0(&comp, 8), &[0, 255, 0, 255]);
+    // (16,0) blue in OAM & composite, transparent in BG1 & BG2.
+    assert_eq!(px0(&oam, 16), &[0, 0, 255, 255]);
+    assert_eq!(px0(&comp, 16), &[0, 0, 255, 255]);
+
+    // Refuses overwrite without --force; succeeds with --force.
+    let no_force = command(&[
+        "ppu",
+        "split",
+        "--ram",
+        &ram_path,
+        "--ports",
+        &ports_path,
+        "-o",
+        &out_dir,
+    ]);
+    assert!(!no_force.status.success());
+    ok(&[
+        "ppu",
+        "split",
+        "--ram",
+        &ram_path,
+        "--ports",
+        &ports_path,
+        "-o",
+        &out_dir,
+        "--force",
+    ]);
+
+    // Accepts 16 KiB Mono RAM dump and rejects truncated RAM or ports.
+    let mono_ram = f.put("mono_ram.bin", &vec![0u8; 0x4000]);
+    let mono_out = f.path("mono_out");
+    let mono_report = value(&[
+        "ppu",
+        "split",
+        "--ram",
+        &mono_ram,
+        "--ports",
+        &ports_path,
+        "-o",
+        &mono_out,
+        "--json",
+    ]);
+    assert_eq!(mono_report["mode"], "mono-2bpp");
+
+    let short_ram = f.put("short_ram.bin", &vec![0u8; 0x1000]);
+    let bad_ram = command(&[
+        "ppu",
+        "split",
+        "--ram",
+        &short_ram,
+        "--ports",
+        &ports_path,
+        "-o",
+        &f.path("bad1"),
+    ]);
+    assert!(!bad_ram.status.success());
+
+    let short_ports = f.put("short_ports.bin", &[0u8; 128]);
+    let bad_ports = command(&[
+        "ppu",
+        "split",
+        "--ram",
+        &ram_path,
+        "--ports",
+        &short_ports,
+        "-o",
+        &f.path("bad2"),
+    ]);
+    assert!(!bad_ports.status.success());
+}

@@ -8,7 +8,10 @@ mod render;
 mod tile;
 
 pub use palette::{transparent, ColorPalettes, MonoPalettes};
-pub use render::{MapEntry, RenderProfile, Snapshot, Sprite, HEIGHT, WIDTH};
+pub use render::{
+    render_ppu_layers, MapEntry, PpuLayers, PpuMode, RenderProfile, Snapshot, Sprite,
+    COLOR_RAM_SIZE, HEIGHT, MONO_RAM_SIZE, PORTS_SIZE, WIDTH,
+};
 pub use tile::{
     decode_tile, encode_tile, render_atlas, render_mono_atlas, render_tile, Arrangement,
     AtlasLayout, Order, TileFormat,

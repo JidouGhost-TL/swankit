@@ -5,6 +5,83 @@ use formatkit_layout::U16Field;
 
 pub const WIDTH: u32 = 224;
 pub const HEIGHT: u32 = 144;
+/// Minimum RAM size accepted by [`render_ppu_layers`] (16 KiB Mono Work RAM).
+pub const MONO_RAM_SIZE: usize = 0x4000;
+/// Full WonderSwan Color Work RAM size (64 KiB).
+pub const COLOR_RAM_SIZE: usize = 0x10000;
+/// WonderSwan I/O port space size (256 bytes).
+pub const PORTS_SIZE: usize = 256;
+
+/// Active WonderSwan PPU display mode derived from I/O port `0x60` and hardware type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PpuMode {
+    Mono2bpp,
+    Color2bpp,
+    Color4bppPlanar,
+    Color4bppPacked,
+}
+
+impl PpuMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mono2bpp => "mono-2bpp",
+            Self::Color2bpp => "color-2bpp",
+            Self::Color4bppPlanar => "color-4bpp-planar",
+            Self::Color4bppPacked => "color-4bpp-packed",
+        }
+    }
+}
+
+/// Separated RGBA8888 PPU layer renders and hardware display metadata for a single 224x144 frame.
+///
+/// `composite` is fully opaque; `bg1`, `bg2`, `oam`, `oam_low`, and `oam_high` have alpha `0`
+/// where no pixel is drawn (honoring transparent color 0, layer enable flags, and BG2/Sprite windows).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PpuLayers {
+    pub width: u32,
+    pub height: u32,
+    pub mode: PpuMode,
+    pub bg1_enabled: bool,
+    pub bg2_enabled: bool,
+    pub oam_enabled: bool,
+    pub sprite_count: usize,
+    pub composite: Vec<u8>,
+    pub bg1: Vec<u8>,
+    pub bg2: Vec<u8>,
+    pub oam: Vec<u8>,
+    pub oam_low: Vec<u8>,
+    pub oam_high: Vec<u8>,
+}
+
+/// Render separated hardware PPU layers (`composite`, `bg1`, `bg2`, `oam`, `oam_low`, `oam_high`)
+/// from a Work RAM dump (`>= 0x4000` bytes: 16 KiB Mono or 64 KiB WSC) and an I/O port dump
+/// (`>= 256` bytes) using [`RenderProfile::Hardware`].
+pub fn render_ppu_layers(ram: &[u8], ports: &[u8]) -> Result<PpuLayers> {
+    if ram.len() < MONO_RAM_SIZE {
+        return Err(Error::Truncated {
+            offset: ram.len(),
+            needed: MONO_RAM_SIZE - ram.len(),
+            available: 0,
+        });
+    }
+    if ports.len() < PORTS_SIZE {
+        return Err(Error::Truncated {
+            offset: ports.len(),
+            needed: PORTS_SIZE - ports.len(),
+            available: 0,
+        });
+    }
+    let ports_slice = &ports[..PORTS_SIZE];
+    if ram.len() >= COLOR_RAM_SIZE {
+        let snapshot = Snapshot::new(&ram[..COLOR_RAM_SIZE], ports_slice, true)?;
+        snapshot.render_layers(RenderProfile::Hardware)
+    } else {
+        let mut padded = vec![0u8; COLOR_RAM_SIZE];
+        padded[..MONO_RAM_SIZE].copy_from_slice(&ram[..MONO_RAM_SIZE]);
+        let snapshot = Snapshot::new(&padded, ports_slice, false)?;
+        snapshot.render_layers(RenderProfile::Hardware)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MapEntry {
@@ -219,6 +296,111 @@ impl<'a> Snapshot<'a> {
             }
         }
         Ok(out)
+    }
+
+    /// Render the LCD area into separate RGBA8888 layer buffers (`composite`, `bg1`, `bg2`,
+    /// `oam`, `oam_low`, `oam_high`) plus hardware mode and layer metadata.
+    pub fn render_layers(&self, profile: RenderProfile) -> Result<PpuLayers> {
+        let colors = ColorPalettes::parse(&self.ram[0xfe00..])?;
+        let rgba_len = WIDTH as usize * HEIGHT as usize * 4;
+        let mut composite = image(WIDTH, HEIGHT, rgba_len, [0, 0, 0, 255])?.rgba;
+        let mut bg1 = vec![0u8; rgba_len];
+        let mut bg2 = vec![0u8; rgba_len];
+        let mut oam = vec![0u8; rgba_len];
+        let mut oam_low = vec![0u8; rgba_len];
+        let mut oam_high = vec![0u8; rgba_len];
+
+        for y in 0..HEIGHT as usize {
+            let ports = self.line_ports.map_or(self.ports, |rows| &rows[y]);
+            let c = Context::new(self.ram, ports, self.color_hardware, profile, &colors)?;
+            let sprites = c.sprites_for_line(y)?;
+            for x in 0..WIDTH as usize {
+                let offset = (y * WIDTH as usize + x) * 4;
+                let mut pixel = c.background()?;
+                let hardware_sprite = if profile == RenderProfile::Hardware {
+                    c.sprite_pixel(&sprites, x, y, None)?
+                } else {
+                    None
+                };
+                if ports[0] & 1 != 0 {
+                    if let Some(p) =
+                        c.screen_pixel(ports[7] & 15, ports[0x10], ports[0x11], x, y)?
+                    {
+                        bg1[offset..offset + 4].copy_from_slice(&p);
+                        pixel = p;
+                    }
+                }
+                if ports[0] & 4 != 0 {
+                    let sprite = if profile == RenderProfile::Hardware {
+                        hardware_sprite.filter(|s| !s.1)
+                    } else {
+                        c.sprite_pixel(&sprites, x, y, Some(false))?
+                    };
+                    if let Some((p, _)) = sprite {
+                        oam_low[offset..offset + 4].copy_from_slice(&p);
+                        oam[offset..offset + 4].copy_from_slice(&p);
+                        pixel = p;
+                    }
+                }
+                if ports[0] & 2 != 0
+                    && (ports[0] & 0x20 == 0 || inside(ports, 8, x, y) == (ports[0] & 0x10 == 0))
+                {
+                    if let Some(p) =
+                        c.screen_pixel(ports[7] >> 4, ports[0x12], ports[0x13], x, y)?
+                    {
+                        bg2[offset..offset + 4].copy_from_slice(&p);
+                        pixel = p;
+                    }
+                }
+                if ports[0] & 4 != 0 {
+                    let sprite = if profile == RenderProfile::Hardware {
+                        hardware_sprite.filter(|s| s.1)
+                    } else {
+                        c.sprite_pixel(&sprites, x, y, Some(true))?
+                    };
+                    if let Some((p, _)) = sprite {
+                        oam_high[offset..offset + 4].copy_from_slice(&p);
+                        oam[offset..offset + 4].copy_from_slice(&p);
+                        pixel = p;
+                    }
+                }
+                composite[offset..offset + 4].copy_from_slice(&pixel);
+            }
+        }
+
+        let (color, format) = mode(self.ports, self.color_hardware);
+        let ppu_mode = match (color, format) {
+            (false, _) => PpuMode::Mono2bpp,
+            (true, TileFormat::Bpp2) => PpuMode::Color2bpp,
+            (true, TileFormat::Bpp4Planar) => PpuMode::Color4bppPlanar,
+            (true, TileFormat::Bpp4Packed) => PpuMode::Color4bppPacked,
+        };
+        let bg1_enabled = self.ports[0] & 1 != 0;
+        let bg2_enabled = self.ports[0] & 2 != 0;
+        let oam_enabled = self.ports[0] & 4 != 0;
+        let sprite_count = if oam_enabled {
+            let first = (self.ports[5] & 127) as usize;
+            let end = (first + self.ports[6] as usize).min(128);
+            end - first
+        } else {
+            0
+        };
+
+        Ok(PpuLayers {
+            width: WIDTH,
+            height: HEIGHT,
+            mode: ppu_mode,
+            bg1_enabled,
+            bg2_enabled,
+            oam_enabled,
+            sprite_count,
+            composite,
+            bg1,
+            bg2,
+            oam,
+            oam_low,
+            oam_high,
+        })
     }
 
     /// Render a full 256x256 screen without scroll. Transparent pixels use

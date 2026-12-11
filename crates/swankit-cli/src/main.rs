@@ -19,6 +19,7 @@ mod link {
 mod map;
 mod png;
 mod png_read;
+mod ppu;
 #[cfg(feature = "saves")]
 mod save;
 mod sound;
@@ -38,6 +39,7 @@ const HELP: &str = "swankit: WonderSwan format tools
   detect FILE... [--json]
   tiles FILE --format 2bpp|4bpp-planar|4bpp-packed --offset N --length N --output PNG
   tiles SNAPSHOT --snapshot [--color] [--profile hardware|java] [--line-ports FILE] --output PNG
+  ppu split --ram RAM_BIN --ports PORTS_BIN -o OUT_DIR [--force] [--json]
   extract text ROM --def JSON_OR_ID --table NAME [--output JSON] [--json]
   extract font ROM --def JSON_OR_ID --font NAME --output PNG [--columns N]
   extract sound FILE --def JSON [--output JSON] [--json]
@@ -190,6 +192,7 @@ fn command_help(words: &[String]) -> Result<bool> {
         ["assets", "replace-batch"] => assets::REPLACE_BATCH_HELP.to_owned(),
         ["assets", "tile-usage"] => assets::TILE_USAGE_HELP.to_owned(),
         ["map"] | ["map", "verify" | "extract" | "markdown"] => map::HELP.to_owned(),
+        ["ppu"] | ["ppu", "split"] => ppu::HELP.to_owned(),
         ["link"] => link::HELP.to_owned(),
         ["sound"]
         | ["sound", "list" | "render" | "render-all" | "sdk-discover" | "sdk-render" | "cell-render"] => {
@@ -250,6 +253,9 @@ fn run(words: Vec<String>) -> Result<()> {
     }
     if words.first().is_some_and(|s| s == "map") {
         return map::run(words);
+    }
+    if words.first().is_some_and(|s| s == "ppu") {
+        return ppu::run(words);
     }
     if words.first().is_some_and(|s| s == "assets") {
         if words

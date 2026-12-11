@@ -83,6 +83,49 @@ filter zero, noninterlaced images with stored DEFLATE blocks according to the
 [PNG specification](https://www.w3.org/TR/png-3/); it favors simple, valid output
 rather than compressed file size. No PNG dependency enters the product library.
 
+## PPU layer split
+
+```sh
+swankit ppu split --ram ram.bin --ports ports.bin -o out_dir [--force] [--json]
+```
+
+Splits a live WonderSwan Work RAM dump (`>= 16 KiB` for Mono or `64 KiB` for
+Color) and a `256`-byte I/O port dump into four `224x144` RGBA PNGs inside
+`out_dir`:
+
+- `composite.png`: full opaque hardware-composited LCD frame
+- `bg1.png`: Screen 1 (BG1) layer only, transparent where disabled or color-0 transparent
+- `bg2.png`: Screen 2 (BG2) layer only, honoring the BG2 window and color-0 transparency
+- `oam.png`: Sprite (OAM) layer only, honoring the sprite window, 32-per-scanline limit, and color-0 transparency
+
+Supports Mono 2bpp, Color 2bpp, Color 4bpp Planar, and Color 4bpp Packed modes
+automatically from port `0x60` and the RAM buffer size. `-o` also accepts
+`--output` or `--out-dir`; pass `--force` to overwrite existing PNGs and
+`--json` for structured metadata (`width`, `height`, `mode`, `bg1_enabled`,
+`bg2_enabled`, `oam_enabled`, `sprite_count`, `outputs`).
+
+To capture `ram.bin` and `ports.bin` from Mesen2 at the current frame, run this
+Lua snippet in the Mesen2 Script Window:
+
+```lua
+local ram_size = emu.getMemorySize(emu.memType.wsWorkRam)
+local ram = {}
+for i = 0, ram_size - 1 do
+  ram[i + 1] = string.char(emu.read(i, emu.memType.wsWorkRam))
+end
+local f_ram = assert(io.open("ram.bin", "wb"))
+f_ram:write(table.concat(ram))
+f_ram:close()
+
+local ports = {}
+for i = 0, 255 do
+  ports[i + 1] = string.char(emu.read(i, emu.memType.wsPort))
+end
+local f_ports = assert(io.open("ports.bin", "wb"))
+f_ports:write(table.concat(ports))
+f_ports:close()
+```
+
 ## Text and fonts
 
 ```sh

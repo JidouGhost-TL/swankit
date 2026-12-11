@@ -588,6 +588,7 @@ dependencies = [
  "wasm-bindgen",
  "ws-assets",
  "ws-compress",
+ "ws-gfx",
  "ws-patch",
  "ws-rom",
  "ws-saves",
