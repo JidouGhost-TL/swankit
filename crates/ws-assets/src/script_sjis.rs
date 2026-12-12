@@ -759,6 +759,7 @@ mod tests {
                 confidence: Default::default(),
                 evidence: Default::default(),
                 inline_palettes: Default::default(),
+                format_id: None,
             }],
             screens: Vec::new(),
             coverage: Default::default(),

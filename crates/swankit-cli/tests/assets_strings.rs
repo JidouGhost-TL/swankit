@@ -360,3 +360,209 @@ fn cli_sequential_repack_and_replace_batch_with_strings_json() {
     assert_eq!(&batched[0x5000..0x5000 + expected.len()], expected);
     assert_eq!(u16::from_le_bytes([batched[0x200], batched[0x201]]), 0x5000);
 }
+
+#[test]
+fn cli_assets_strings_creates_missing_parent_dirs_and_handles_text_data_table() {
+    let dir = temp_dir("nested-and-data-table");
+    let mut rom = vec![0xFFu8; 0x10000];
+    let bank_off = 0x1000usize;
+    let bank = b"ALPHA\0\0\0BETA\0";
+    rom[bank_off..bank_off + bank.len()].copy_from_slice(bank);
+    fix_checksum(&mut rom).expect("checksum");
+
+    let map = json!({
+        "schema": "formatkit.asset-map.v1",
+        "schema_version": 1,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [{
+            "id": "table.strings",
+            "offset": bank_off,
+            "size": bank.len(),
+            "status": "mapped",
+            "format_id": "ws.text.shift-jis",
+            "mapping": {
+                "kind": "opaque",
+                "inner_format": "data-table",
+                "opaque_class": "table"
+            }
+        }]
+    });
+    let rom_path = dir.join("test.wsc");
+    let map_path = dir.join("map.json");
+    fs::write(&rom_path, &rom).unwrap();
+    fs::write(&map_path, serde_json::to_vec_pretty(&map).unwrap()).unwrap();
+
+    // Bug 3 + Bug 2: nested output directory does not exist yet, and target entry is
+    // format_id ws.text.shift-jis with inner_format data-table.
+    let nested_out = dir.join("nested").join("edited").join("out.strings.json");
+    assert!(!nested_out.parent().unwrap().exists());
+    let export = swankit()
+        .args([
+            "assets",
+            "strings",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "table.strings",
+            "--output",
+            nested_out.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        export.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+    assert!(nested_out.is_file());
+    let mut doc: Value = serde_json::from_slice(&fs::read(&nested_out).unwrap()).unwrap();
+    assert_eq!(doc["records"][0]["text"], "ALPHA");
+    assert_eq!(doc["records"][1]["text"], "BETA");
+
+    doc["records"][0]["text"] = json!("NEW");
+    fs::write(&nested_out, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+
+    let patched_rom = dir.join("patched.wsc");
+    let patched_map = dir.join("patched-map.json");
+    let rep = swankit()
+        .args([
+            "assets",
+            "replace",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "table.strings",
+            "--from",
+            nested_out.to_str().unwrap(),
+            "-o",
+            patched_rom.to_str().unwrap(),
+            "--map-out",
+            patched_map.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        rep.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&rep.stderr)
+    );
+
+    let verify = swankit()
+        .args([
+            "assets",
+            "verify",
+            patched_rom.to_str().unwrap(),
+            patched_map.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        verify.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+}
+
+#[test]
+fn cli_compressed_lzss12_ext_shorter_replace_map_out_verifies_and_extracts() {
+    let dir = temp_dir("lzss12-ext-shorter");
+    let mut rom = vec![0xFFu8; 0x10000];
+    let asset_off = 0x2000usize;
+    let orig_decoded: Vec<u8> = (0..512u32).map(|i| ((i * 59 + 7) & 0xFF) as u8).collect();
+    let orig_compressed =
+        swankit::compress::lzss_12_ext::encode(&orig_decoded).expect("compress orig");
+    let new_decoded = vec![0x11u8; orig_decoded.len()];
+    let new_compressed =
+        swankit::compress::lzss_12_ext::encode(&new_decoded).expect("compress new");
+    assert!(new_compressed.len() < orig_compressed.len());
+
+    rom[asset_off..asset_off + orig_compressed.len()].copy_from_slice(&orig_compressed);
+    fix_checksum(&mut rom).expect("checksum");
+
+    let map = json!({
+        "schema": "swankit-asset-map/1",
+        "rom": {
+            "sha256": sha256_hex(&rom),
+            "size": format!("0x{:x}", rom.len())
+        },
+        "assets": [{
+            "id": "compressed.blob",
+            "kind": "data-table",
+            "offset": format!("0x{asset_off:x}"),
+            "length": orig_compressed.len(),
+            "codec": "ws-lzss-12-ext",
+            "codec_params": {
+                "decoded_length": orig_decoded.len()
+            }
+        }]
+    });
+    let rom_path = dir.join("orig.ws");
+    let map_path = dir.join("orig-map.json");
+    let payload_path = dir.join("new.bin");
+    fs::write(&rom_path, &rom).unwrap();
+    fs::write(&map_path, serde_json::to_vec_pretty(&map).unwrap()).unwrap();
+    fs::write(&payload_path, &new_decoded).unwrap();
+
+    let patched_rom = dir.join("patched.ws");
+    let patched_map = dir.join("patched-map.json");
+    let rep = swankit()
+        .args([
+            "assets",
+            "replace",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "compressed.blob",
+            "--from",
+            payload_path.to_str().unwrap(),
+            "-o",
+            patched_rom.to_str().unwrap(),
+            "--map-out",
+            patched_map.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        rep.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&rep.stderr)
+    );
+
+    let verify = swankit()
+        .args([
+            "assets",
+            "verify",
+            patched_rom.to_str().unwrap(),
+            patched_map.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        verify.status.success(),
+        "verify stderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&verify.stderr),
+        String::from_utf8_lossy(&verify.stdout)
+    );
+
+    let extract_dir = dir.join("extracted");
+    let extract = swankit()
+        .args([
+            "assets",
+            "extract",
+            patched_rom.to_str().unwrap(),
+            patched_map.to_str().unwrap(),
+            extract_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        extract.status.success(),
+        "extract stderr: {}",
+        String::from_utf8_lossy(&extract.stderr)
+    );
+}

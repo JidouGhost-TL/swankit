@@ -221,63 +221,170 @@ fn text_limits() -> TextLimits {
     }
 }
 
-fn decode_record(asset: &Asset, charmaps: &Charmaps, content: &[u8]) -> Result<String> {
+/// Text decoding strategy selected for `assets strings` and `.strings.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StringsCodec {
+    Charmap,
+    ScriptSjis,
+    Ascii,
+}
+
+fn resolve_strings_codec(asset: &Asset) -> Option<StringsCodec> {
+    if asset.kind == Kind::Text {
+        if is_script_sjis(asset) {
+            return Some(StringsCodec::ScriptSjis);
+        }
+        if asset.relations.charmap.is_some() {
+            return Some(StringsCodec::Charmap);
+        }
+        return match asset.format_id.as_deref() {
+            Some("ws.text.shift-jis" | "ws.text.script-sjis") => Some(StringsCodec::ScriptSjis),
+            Some("ws.text.ascii") => Some(StringsCodec::Ascii),
+            _ => Some(StringsCodec::Charmap),
+        };
+    }
+    if asset.kind == Kind::DataTable {
+        if let Some(fid) = asset.format_id.as_deref() {
+            if fid.starts_with("ws.text.") {
+                return match fid {
+                    "ws.text.shift-jis" | "ws.text.script-sjis" => Some(StringsCodec::ScriptSjis),
+                    "ws.text.ascii" => Some(StringsCodec::Ascii),
+                    _ if asset.relations.charmap.is_some() => Some(StringsCodec::Charmap),
+                    _ => Some(StringsCodec::ScriptSjis),
+                };
+            }
+        }
+    }
+    None
+}
+
+/// Whether `asset` can be exported via `assets strings` and patched via
+/// `swankit.strings/1` documents.
+pub(crate) fn supports_strings_asset(asset: &Asset) -> bool {
+    resolve_strings_codec(asset).is_some()
+}
+
+fn looks_like_hex_token(bytes: &[u8]) -> bool {
+    bytes.len() >= 6
+        && bytes[0] == b'<'
+        && bytes[1] == b'0'
+        && matches!(bytes[2], b'x' | b'X')
+        && bytes[3].is_ascii_hexdigit()
+        && bytes[4].is_ascii_hexdigit()
+        && bytes[5] == b'>'
+}
+
+fn decode_ascii_record(content: &[u8]) -> String {
+    let mut out = String::with_capacity(content.len());
+    for (i, &b) in content.iter().enumerate() {
+        if (0x20..=0x7E).contains(&b) && !(b == b'<' && looks_like_hex_token(&content[i..])) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("<0x{b:02X}>"));
+        }
+    }
+    out
+}
+
+fn encode_ascii_record(asset_id: &str, text: &str) -> Result<Vec<u8>> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'<' && looks_like_hex_token(&bytes[i..]) {
+            let hex = std::str::from_utf8(&bytes[i + 3..i + 5])
+                .map_err(|_| malformed(format!("{asset_id}: invalid hex escape")))?;
+            let val = u8::from_str_radix(hex, 16)
+                .map_err(|_| malformed(format!("{asset_id}: invalid hex escape <0x{hex}>")))?;
+            out.push(val);
+            i += 6;
+            continue;
+        }
+        let ch = text[i..].chars().next().unwrap();
+        if ch.is_ascii() {
+            out.push(ch as u8);
+            i += 1;
+        } else {
+            return Err(malformed(format!(
+                "{asset_id}: non-ASCII character {ch:?} in ws.text.ascii record"
+            )));
+        }
+    }
+    Ok(out)
+}
+
+fn decode_record(
+    asset: &Asset,
+    charmaps: &Charmaps,
+    codec: StringsCodec,
+    content: &[u8],
+) -> Result<String> {
     if content.is_empty() {
         return Ok(String::new());
     }
-    if is_script_sjis(asset) {
-        let decoded = decode_script_sjis_record(content, &params_for_asset(asset))
-            .map_err(|e| malformed(format!("{}: {e}", asset.id)))?;
-        return Ok(decoded.text);
+    match codec {
+        StringsCodec::ScriptSjis => {
+            let decoded = decode_script_sjis_record(content, &params_for_asset(asset))
+                .map_err(|e| malformed(format!("{}: {e}", asset.id)))?;
+            Ok(decoded.text)
+        }
+        StringsCodec::Ascii => Ok(decode_ascii_record(content)),
+        StringsCodec::Charmap => {
+            let charmap = charmaps.for_asset(asset)?;
+            let decoded = charmap.decode(content, text_limits())?;
+            if decoded.consumed != content.len() {
+                return Err(malformed(format!(
+                    "{}: text record stopped at byte {} of {}",
+                    asset.id,
+                    decoded.consumed,
+                    content.len()
+                )));
+            }
+            Ok(decoded.text)
+        }
     }
-    let charmap = charmaps.for_asset(asset)?;
-    let decoded = charmap.decode(content, text_limits())?;
-    if decoded.consumed != content.len() {
-        return Err(malformed(format!(
-            "{}: text record stopped at byte {} of {}",
-            asset.id,
-            decoded.consumed,
-            content.len()
-        )));
-    }
-    Ok(decoded.text)
 }
 
 fn encode_record(
     asset: &Asset,
     charmaps: &Charmaps,
+    codec: StringsCodec,
     orig_content: &[u8],
     text: &str,
 ) -> Result<Vec<u8>> {
-    if is_script_sjis(asset) {
-        return encode_script_sjis(text, &params_for_asset(asset))
-            .map_err(|e| malformed(format!("{}: {e}", asset.id)));
-    }
-    let charmap = charmaps.for_asset(asset)?;
-    let limits = text_limits();
-    let mut encoded = if !orig_content.is_empty() && charmap.decode(orig_content, limits).is_ok() {
-        charmap
-            .encode_edit(orig_content, text, limits)
-            .map_err(|e| malformed(format!("{}: {e}", asset.id)))?
-    } else {
-        charmap
-            .encode(text, MAX_TEXT_BYTES)
-            .map_err(|e| malformed(format!("{}: {e}", asset.id)))?
-    };
-    // `CharacterMap::encode` appends an invisible `0x00` end control when the
-    // charmap defines one. Strip that trailing NUL because record boundaries
-    // manage their own NUL terminators.
-    if encoded.last() == Some(&0x00) {
-        let without_nul = &encoded[..encoded.len() - 1];
-        if without_nul.is_empty() && text.is_empty() {
-            encoded.pop();
-        } else if let Ok(check) = charmap.decode(without_nul, limits) {
-            if check.text == text && check.consumed == without_nul.len() {
-                encoded.pop();
+    match codec {
+        StringsCodec::ScriptSjis => encode_script_sjis(text, &params_for_asset(asset))
+            .map_err(|e| malformed(format!("{}: {e}", asset.id))),
+        StringsCodec::Ascii => encode_ascii_record(&asset.id, text),
+        StringsCodec::Charmap => {
+            let charmap = charmaps.for_asset(asset)?;
+            let limits = text_limits();
+            let mut encoded =
+                if !orig_content.is_empty() && charmap.decode(orig_content, limits).is_ok() {
+                    charmap
+                        .encode_edit(orig_content, text, limits)
+                        .map_err(|e| malformed(format!("{}: {e}", asset.id)))?
+                } else {
+                    charmap
+                        .encode(text, MAX_TEXT_BYTES)
+                        .map_err(|e| malformed(format!("{}: {e}", asset.id)))?
+                };
+            // `CharacterMap::encode` appends an invisible `0x00` end control when the
+            // charmap defines one. Strip that trailing NUL because record boundaries
+            // manage their own NUL terminators.
+            if encoded.last() == Some(&0x00) {
+                let without_nul = &encoded[..encoded.len() - 1];
+                if without_nul.is_empty() && text.is_empty() {
+                    encoded.pop();
+                } else if let Ok(check) = charmap.decode(without_nul, limits) {
+                    if check.text == text && check.consumed == without_nul.len() {
+                        encoded.pop();
+                    }
+                }
             }
+            Ok(encoded)
         }
     }
-    Ok(encoded)
 }
 
 /// Export all NUL-delimited (`0x00`) string records of a text asset using
@@ -301,19 +408,19 @@ pub fn export_strings_with(
 ) -> Result<StringsDocument> {
     check_identity(map, rom)?;
     let asset = map.asset(id)?;
-    if asset.kind != Kind::Text {
-        return Err(malformed(format!(
+    let codec = resolve_strings_codec(asset).ok_or_else(|| {
+        malformed(format!(
             "{id}: assets strings requires a text asset (got {})",
             asset.kind.name()
-        )));
-    }
+        ))
+    })?;
     let (stored, framing) = decode_asset_with_framing(map, charmaps, rom, id)?;
     let payload_prefix = framing.codec_header.len() + framing.format_header.len();
     let raw_records = split_nul_records(&stored.decoded);
     let mut records = Vec::with_capacity(raw_records.len());
     for (index, raw) in raw_records.iter().enumerate() {
         let content = &stored.decoded[raw.start..raw.content_end];
-        let text = decode_record(asset, charmaps, content).map_err(|e| {
+        let text = decode_record(asset, charmaps, codec, content).map_err(|e| {
             malformed(format!(
                 "{id}: record {index} at payload offset {:#x}: {e}",
                 raw.start
@@ -349,13 +456,13 @@ pub(crate) fn patch_strings_payload(
     original_decoded: &[u8],
     doc: &StringsDocument,
 ) -> Result<PatchedStrings> {
-    if asset.kind != Kind::Text {
-        return Err(malformed(format!(
+    let codec = resolve_strings_codec(asset).ok_or_else(|| {
+        malformed(format!(
             "{}: {STRINGS_SCHEMA} input requires a text asset (got {})",
             asset.id,
             asset.kind.name()
-        )));
-    }
+        ))
+    })?;
     if let Some(doc_id) = doc.asset_id.as_deref().filter(|s| !s.is_empty()) {
         if doc_id != asset.id {
             return Err(malformed(format!(
@@ -417,12 +524,12 @@ pub(crate) fn patch_strings_payload(
                     payload.extend_from_slice(orig_slot);
                     continue;
                 };
-                let orig_text = decode_record(asset, charmaps, orig_content)?;
+                let orig_text = decode_record(asset, charmaps, codec, orig_content)?;
                 if patch.text == orig_text && patch.pad.is_none() {
                     payload.extend_from_slice(orig_slot);
                     continue;
                 }
-                let encoded = encode_record(asset, charmaps, orig_content, &patch.text)?;
+                let encoded = encode_record(asset, charmaps, codec, orig_content, &patch.text)?;
                 if encoded.len() > raw.max_bytes {
                     return Err(malformed(format!(
                         "{}: string record index {} overflow: encoded_bytes={} exceeds max_bytes={}",
@@ -450,12 +557,12 @@ pub(crate) fn patch_strings_payload(
                         payload.extend_from_slice(orig_content);
                     }
                     Some(patch) => {
-                        let orig_text = decode_record(asset, charmaps, orig_content)?;
+                        let orig_text = decode_record(asset, charmaps, codec, orig_content)?;
                         if patch.text == orig_text {
                             payload.extend_from_slice(orig_content);
                         } else {
                             let encoded =
-                                encode_record(asset, charmaps, orig_content, &patch.text)?;
+                                encode_record(asset, charmaps, codec, orig_content, &patch.text)?;
                             payload.extend_from_slice(&encoded);
                         }
                     }
@@ -477,12 +584,12 @@ pub(crate) fn patch_strings_payload(
                         payload.extend_from_slice(orig_content);
                     }
                     Some(patch) => {
-                        let orig_text = decode_record(asset, charmaps, orig_content)?;
+                        let orig_text = decode_record(asset, charmaps, codec, orig_content)?;
                         if patch.text == orig_text {
                             payload.extend_from_slice(orig_content);
                         } else {
                             let encoded =
-                                encode_record(asset, charmaps, orig_content, &patch.text)?;
+                                encode_record(asset, charmaps, codec, orig_content, &patch.text)?;
                             payload.extend_from_slice(&encoded);
                         }
                     }
@@ -697,6 +804,7 @@ mod tests {
                 confidence: Confidence::High,
                 evidence: Evidence::default(),
                 inline_palettes: BTreeMap::new(),
+                format_id: None,
             }],
             screens: Vec::new(),
             coverage: None,
@@ -1132,6 +1240,7 @@ mod tests {
                 confidence: Confidence::High,
                 evidence: Evidence::default(),
                 inline_palettes: BTreeMap::new(),
+                format_id: None,
             }],
             screens: Vec::new(),
             coverage: None,
@@ -1220,5 +1329,220 @@ mod tests {
         let re_exported = export_strings(&out.rom, &out.map, "comp.text").expect("re-export");
         assert_eq!(re_exported.records[0].text, "HI_WORLD");
         assert_eq!(re_exported.records[1].text, "GOODBYE_WORLD");
+    }
+
+    #[test]
+    fn formatkit_v1_text_data_table_entries_export_and_replace() {
+        let mut rom = make_rom(0x10000);
+        let sjis_off = 0x1000usize;
+        let mut sjis_bank = Vec::new();
+        sjis_bank.extend_from_slice(&encode_cp932("スタート").unwrap());
+        sjis_bank.extend_from_slice(&[0x00, 0x00]); // max_bytes = 9
+        sjis_bank.extend_from_slice(&[0x02]);
+        sjis_bank.extend_from_slice(&encode_cp932("オプション").unwrap());
+        sjis_bank.push(0x00);
+        rom[sjis_off..sjis_off + sjis_bank.len()].copy_from_slice(&sjis_bank);
+
+        let ascii_off = 0x1200usize;
+        let ascii_bank = b"START\0\0\0\x01OPTIONS\0";
+        rom[ascii_off..ascii_off + ascii_bank.len()].copy_from_slice(ascii_bank);
+
+        let raw_table_off = 0x1400usize;
+        let raw_table = [0x10u8, 0x20, 0x30, 0x00];
+        rom[raw_table_off..raw_table_off + raw_table.len()].copy_from_slice(&raw_table);
+        fix_checksum(&mut rom).unwrap();
+
+        let fk_json = serde_json::json!({
+            "schema": "formatkit.asset-map.v1",
+            "schema_version": 1,
+            "kit": "swankit",
+            "media": {
+                "kind": "flat-rom",
+                "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+                "total_bytes": rom.len()
+            },
+            "entries": [
+                {
+                    "id": "menu.sjis",
+                    "offset": sjis_off,
+                    "size": sjis_bank.len(),
+                    "status": "mapped",
+                    "format_id": "ws.text.shift-jis",
+                    "mapping": {
+                        "kind": "opaque",
+                        "inner_format": "data-table",
+                        "opaque_class": "table"
+                    }
+                },
+                {
+                    "id": "menu.ascii",
+                    "offset": ascii_off,
+                    "size": ascii_bank.len(),
+                    "status": "mapped",
+                    "format_id": "ws.text.ascii",
+                    "mapping": {
+                        "kind": "opaque",
+                        "inner_format": "data-table",
+                        "opaque_class": "table"
+                    }
+                },
+                {
+                    "id": "plain.table",
+                    "offset": raw_table_off,
+                    "size": raw_table.len(),
+                    "status": "mapped",
+                    "format_id": "ws.data.table",
+                    "mapping": {
+                        "kind": "opaque",
+                        "inner_format": "data-table",
+                        "opaque_class": "table"
+                    }
+                }
+            ]
+        });
+
+        let map = AssetMap::from_json(&serde_json::to_vec(&fk_json).unwrap()).expect("load map");
+        // infer_kind must remain untouched: all three entries stay Kind::DataTable.
+        assert_eq!(map.asset("menu.sjis").unwrap().kind, Kind::DataTable);
+        assert_eq!(map.asset("menu.ascii").unwrap().kind, Kind::DataTable);
+        assert_eq!(map.asset("plain.table").unwrap().kind, Kind::DataTable);
+
+        // Plain data-table without ws.text.* format_id is still rejected.
+        let err = export_strings(&rom, &map, "plain.table").unwrap_err();
+        assert!(err.to_string().contains("got data-table"), "err: {err}");
+
+        // Shift-JIS data-table exports and patches cleanly.
+        let sjis_doc = export_strings(&rom, &map, "menu.sjis").expect("export sjis");
+        assert_eq!(sjis_doc.records.len(), 2);
+        assert_eq!(sjis_doc.records[0].text, "スタート");
+        assert_eq!(sjis_doc.records[1].text, "<0x02>オプション");
+
+        let charmaps = Charmaps::default();
+        let sjis_patch = serde_json::json!({
+            "schema": "swankit.strings/1",
+            "mode": "in-place",
+            "records": [{ "index": 0, "text": "PLAY" }]
+        });
+        let out1 = replace(
+            &map,
+            &charmaps,
+            &rom,
+            &Replacement {
+                id: "menu.sjis".into(),
+                input: ReplaceInput::Json(sjis_patch),
+            },
+        )
+        .expect("patch sjis data-table");
+        assert!(crate::verify(&out1.map, &charmaps, &out1.rom).unwrap().ok());
+        let re_sjis = export_strings(&out1.rom, &out1.map, "menu.sjis").expect("re-export sjis");
+        assert_eq!(re_sjis.records[0].text, "PLAY");
+        assert_eq!(re_sjis.records[1].text, "<0x02>オプション");
+
+        // ASCII data-table exports and patches cleanly, rejecting non-ASCII edits.
+        let ascii_doc = export_strings(&out1.rom, &out1.map, "menu.ascii").expect("export ascii");
+        assert_eq!(ascii_doc.records.len(), 2);
+        assert_eq!(ascii_doc.records[0].text, "START");
+        assert_eq!(ascii_doc.records[1].text, "<0x01>OPTIONS");
+
+        let bad_ascii = serde_json::json!({
+            "schema": "swankit.strings/1",
+            "mode": "in-place",
+            "records": [{ "index": 0, "text": "開始" }]
+        });
+        assert!(replace(
+            &out1.map,
+            &charmaps,
+            &out1.rom,
+            &Replacement {
+                id: "menu.ascii".into(),
+                input: ReplaceInput::Json(bad_ascii),
+            },
+        )
+        .is_err());
+
+        let ascii_patch = serde_json::json!({
+            "schema": "swankit.strings/1",
+            "mode": "in-place",
+            "records": [{ "index": 0, "text": "GO!" }]
+        });
+        let out2 = replace(
+            &out1.map,
+            &charmaps,
+            &out1.rom,
+            &Replacement {
+                id: "menu.ascii".into(),
+                input: ReplaceInput::Json(ascii_patch),
+            },
+        )
+        .expect("patch ascii data-table");
+        assert!(crate::verify(&out2.map, &charmaps, &out2.rom).unwrap().ok());
+        let re_ascii = export_strings(&out2.rom, &out2.map, "menu.ascii").expect("re-export ascii");
+        assert_eq!(re_ascii.records[0].text, "GO!");
+        assert_eq!(re_ascii.records[1].text, "<0x01>OPTIONS");
+    }
+
+    #[test]
+    fn compressed_lzss12_ext_shorter_in_place_updates_length_and_verifies() {
+        let mut rom = make_rom(0x10000);
+        let asset_off = 0x2000usize;
+        // High-entropy original payload compresses larger than a repetitive replacement.
+        let orig_decoded: Vec<u8> = (0..512u32).map(|i| ((i * 73 + 19) & 0xFF) as u8).collect();
+        let orig_compressed =
+            ws_compress::lzss_12_ext::encode(&orig_decoded).expect("compress orig");
+        let new_decoded = vec![0x42u8; orig_decoded.len()];
+        let new_compressed = ws_compress::lzss_12_ext::encode(&new_decoded).expect("compress new");
+        assert!(
+            new_compressed.len() < orig_compressed.len(),
+            "expected shorter compressed payload ({} < {})",
+            new_compressed.len(),
+            orig_compressed.len()
+        );
+
+        rom[asset_off..asset_off + orig_compressed.len()].copy_from_slice(&orig_compressed);
+        fix_checksum(&mut rom).unwrap();
+
+        let map_json = serde_json::json!({
+            "schema": "swankit-asset-map/1",
+            "rom": {
+                "sha256": sha256_hex(&rom),
+                "size": rom.len()
+            },
+            "assets": [{
+                "id": "level.data",
+                "kind": "data-table",
+                "offset": asset_off,
+                "length": orig_compressed.len(),
+                "codec": "ws-lzss-12-ext",
+                "codec_params": {
+                    "decoded_length": orig_decoded.len()
+                }
+            }]
+        });
+        let map = AssetMap::from_json(&serde_json::to_vec(&map_json).unwrap()).expect("map");
+        let charmaps = Charmaps::default();
+        assert!(crate::verify(&map, &charmaps, &rom).unwrap().ok());
+
+        let out = replace(
+            &map,
+            &charmaps,
+            &rom,
+            &Replacement {
+                id: "level.data".into(),
+                input: ReplaceInput::Bytes(new_decoded.clone()),
+            },
+        )
+        .expect("shorter lzss-12-ext replace");
+
+        let updated = out.map.asset("level.data").unwrap();
+        assert_eq!(updated.length, Some(Num(new_compressed.len() as u64)));
+        assert_eq!(
+            updated.reserved_capacity,
+            Some(Num(orig_compressed.len() as u64))
+        );
+        let report = crate::verify(&out.map, &charmaps, &out.rom).expect("verify patched");
+        assert!(report.ok(), "verify errors: {:?}", report.errors);
+        let decoded = crate::data::decode_asset(&out.map, &charmaps, &out.rom, "level.data")
+            .expect("re-decode");
+        assert_eq!(decoded.decoded, new_decoded);
     }
 }

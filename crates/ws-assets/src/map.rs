@@ -801,6 +801,11 @@ pub struct Asset {
     /// multiple entries can define distinct preview palettes without colliding.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inline_palettes: BTreeMap<String, InlinePalette>,
+    /// Optional `ws.text.*` format identifier preserved from
+    /// `formatkit.asset-map.v1` so string tools can decode text-bearing
+    /// `data-table` or charmap-less text entries without altering `kind`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_id: Option<String>,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {

@@ -740,7 +740,10 @@ pub fn format_id_for(asset: &Asset) -> String {
             }
             Kind::Text => match asset.format.text_format.as_deref() {
                 Some("script-sjis") => "ws.text.script-sjis".into(),
-                _ => "ws.text.charmap".into(),
+                _ => asset
+                    .format_id
+                    .clone()
+                    .unwrap_or_else(|| "ws.text.charmap".into()),
             },
             Kind::PointerTable => "ws.pointer-table".into(),
             Kind::Pcm => match asset.format.sample_format.as_deref().unwrap_or("u8") {
@@ -752,6 +755,8 @@ pub fn format_id_for(asset: &Asset) -> String {
             Kind::DataTable => {
                 if asset.format.schema.is_some() {
                     "ws.data.schema".into()
+                } else if let Some(fid) = &asset.format_id {
+                    fid.clone()
                 } else {
                     "ws.data.table".into()
                 }
@@ -1700,6 +1705,9 @@ fn entry_to_asset(
         }
         None => inferred,
     };
+    if kind != Kind::Text {
+        format.text_format = None;
+    }
     if format.palette_index.is_none() {
         format.palette_index = parse_param::<Num>(params, "palette_index", &entry.id)?;
     }
@@ -1850,6 +1858,16 @@ fn entry_to_asset(
         palettes.entry(name.clone()).or_insert_with(|| pal.clone());
     }
 
+    let format_id = entry
+        .format_id
+        .as_deref()
+        .filter(|fid| {
+            fid.starts_with("ws.text.")
+                && (kind != Kind::Text
+                    || !matches!(*fid, "ws.text.charmap" | "ws.text.script-sjis"))
+        })
+        .map(str::to_owned);
+
     Ok(Asset {
         id: entry.id.clone(),
         kind,
@@ -1867,5 +1885,6 @@ fn entry_to_asset(
         confidence,
         evidence,
         inline_palettes,
+        format_id,
     })
 }

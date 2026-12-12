@@ -333,10 +333,15 @@ pub fn run(words: Vec<String>) -> Result<()> {
             let pretty = serde_json::to_string_pretty(&doc)?;
             let mut stdout = std::io::stdout().lock();
             if let Some(path) = out_path {
+                let target = PathBuf::from(&path);
+                if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("create {}: {e}", parent.display()))?;
+                }
                 let mut bytes = pretty.into_bytes();
                 bytes.push(b'\n');
                 output::write(
-                    vec![(PathBuf::from(&path), bytes)],
+                    vec![(target, bytes)],
                     &input_paths(&a.positional[2], &a.positional[3], &map),
                     force,
                 )?;

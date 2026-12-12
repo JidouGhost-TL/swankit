@@ -377,6 +377,18 @@ fn payloads(
             patched_strings.insert(r.id.clone(), patched);
             (BTreeMap::from([(r.id.clone(), bytes)]), 0)
         }
+        (ReplaceInput::Json(val), Kind::DataTable)
+            if crate::strings::supports_strings_asset(asset)
+                && (!crate::schema_data::is_schema_data(asset)
+                    || crate::strings::is_strings_document(val)) =>
+        {
+            let doc = crate::strings::parse_strings_document(val)?;
+            let old = decode_asset(map, charmaps, rom, &r.id)?.decoded;
+            let patched = crate::strings::patch_strings_payload(asset, charmaps, &old, &doc)?;
+            let bytes = patched.payload.clone();
+            patched_strings.insert(r.id.clone(), patched);
+            (BTreeMap::from([(r.id.clone(), bytes)]), 0)
+        }
         (ReplaceInput::Json(val), Kind::DataTable) if crate::schema_data::is_schema_data(asset) => {
             let old = decode_asset(map, charmaps, rom, &r.id)?.decoded;
             let bytes = crate::schema_data::patch_schema_json(asset, &old, val)?;
@@ -537,21 +549,17 @@ fn apply_one_replacement(
                 written_end = old.offset + capacity;
             }
             written_spans.push((id.clone(), old.offset, written_end));
-            // A self-delimited stream's declared length is its consumed extent.
+            // A compressed or self-delimited stream's declared length is its
+            // consumed extent.
+            let tracks_consumed_length = asset.codec != Codec::Raw || is_raw_script_text;
             if let Some(a) = new_map.assets.iter_mut().find(|a| a.id == *id) {
                 if asset.reserved_capacity.is_some()
-                    || (a.length.is_some()
-                        && (asset.codec.terminated()
-                            || asset.codec == Codec::Lzss12
-                            || is_raw_script_text))
+                    || (a.length.is_some() && tracks_consumed_length)
                 {
                     a.length = Some(Num(stored.len() as u64));
                 }
                 if capacity > stored.len()
-                    && (asset.reserved_capacity.is_some()
-                        || asset.codec.terminated()
-                        || asset.codec == Codec::Lzss12
-                        || is_raw_script_text)
+                    && (asset.reserved_capacity.is_some() || tracks_consumed_length)
                 {
                     // The verified original stored extent is an allocation
                     // proof even when its length was inferred from a terminator.
