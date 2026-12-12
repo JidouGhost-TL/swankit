@@ -178,6 +178,8 @@ swankit map markdown assets.json
 swankit assets export cartridge.wsc --asset-map assets.json -o extracted [--upright]
 swankit assets verify cartridge.wsc assets.json --json
 swankit assets extract cartridge.wsc assets.json extracted [--upright]
+swankit assets strings cartridge.wsc assets.json --id message \
+  --output message.strings.json [--force] [--json]
 swankit assets tile-usage cartridge.wsc assets.json --id bg_map [--upright] [--json]
 swankit assets replace cartridge.wsc assets.json --id message \
   --from extracted/message.txt --text-framing lf \
@@ -193,6 +195,33 @@ test-decodes every `mapped` entry, reporting mapped bytes and ROM coverage.
 `map markdown` prints a Markdown summary table of the map's entries.
 `assets export ROM --asset-map MAP -o DIR` exports all mapped assets to `DIR`
 with the same output safety and `--force` / `--json` semantics as `assets extract`.
+
+`assets strings ROM MAP --id ID [--output FILE.strings.json] [--force] [--json]`
+splits a NUL-delimited (`0x00`) text asset into indexed `swankit.strings/1`
+records (`index`, `offset`, `rom_offset` when uncompressed, `max_bytes`,
+`nul_count`, `orig`, `text`) using the asset's configured text decoder
+(`shift-jis`, `ascii`, `charmap`, or `script-sjis`). Omit `--output` to print
+the JSON document to stdout, or pass `--output FILE.strings.json` (with optional
+`--json` for a concise receipt).
+
+Passing a `.strings.json` file (or any JSON document with
+`"schema": "swankit.strings/1"`) to `assets replace --from` or
+`assets replace-batch` applies record-level patching against the original
+decoded payload. Partial `records` lists are matched by `index` and leave
+untouched records bit-for-bit identical:
+
+- `"mode": "in-place"` (default): hard-fails with `index`, `encoded_bytes`, and
+  `max_bytes` if any edited record overflows its slot; auto-pads shorter records
+  with `"pad": "nul"` (`0x00`, default) or `"space"` (`0x20`, overrideable per
+  record) so every `<0x00>` record offset stays invariant.
+- `"mode": "sequential"`: reassembles all records back-to-back with their
+  original NUL separators (no per-record `max_bytes` cap) and delegates placement
+  and whole-asset relocation into `free_space` (when `references_complete: true`)
+  to the standard replacement pipeline.
+- `"mode": "repack"`: packs variable-length records back-to-back with single NUL
+  terminators, delegates placement/relocation, and optionally rewrites a declared
+  `pointer_table` (`{"offset", "width", "endian", "base"}`) with each record's
+  final offset relative to the placed bank base.
 
 `assets tile-usage` audits how many tilemap cells reference each tile index,
 separating shared tiles (`count > 1`) from unique tiles (`count == 1`). It

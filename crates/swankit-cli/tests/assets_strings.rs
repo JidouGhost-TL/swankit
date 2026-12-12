@@ -1,0 +1,362 @@
+use serde_json::{json, Value};
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use ws_assets::{fix_checksum, sha256_hex};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn temp_dir(label: &str) -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "swankit-assets-strings-{label}-{}-{n}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn swankit() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_swankit"))
+}
+
+fn ascii_charmap() -> Value {
+    let entries: Vec<Value> = (0x20u8..=0x7Eu8)
+        .map(|b| {
+            json!({
+                "bytes": format!("{b:02x}"),
+                "text": (b as char).to_string()
+            })
+        })
+        .collect();
+    json!({
+        "schema": "swankit-charmap/1",
+        "encoding": "table",
+        "entries": entries,
+        "controls": [{ "code": 0, "ends": true }]
+    })
+}
+
+fn write_rom_and_map(
+    dir: &std::path::Path,
+    bank_offset: usize,
+    bank_bytes: &[u8],
+    ref_at: Option<usize>,
+    ptr_table: Option<(usize, &[u16])>,
+    free_space: Value,
+) -> (PathBuf, PathBuf) {
+    let mut rom = vec![0xFFu8; 0x10000];
+    rom[bank_offset..bank_offset + bank_bytes.len()].copy_from_slice(bank_bytes);
+    if let Some(r) = ref_at {
+        rom[r..r + 2].copy_from_slice(&(bank_offset as u16).to_le_bytes());
+    }
+    if let Some((pt_off, ptrs)) = ptr_table {
+        for (i, &p) in ptrs.iter().enumerate() {
+            rom[pt_off + i * 2..pt_off + i * 2 + 2].copy_from_slice(&p.to_le_bytes());
+        }
+    }
+    fix_checksum(&mut rom).expect("checksum");
+
+    let references = if let Some(r) = ref_at {
+        json!([{
+            "at": format!("0x{r:x}"),
+            "width": 2,
+            "endian": "little",
+            "anchor": "file",
+            "kind": "code-immediate"
+        }])
+    } else {
+        json!([])
+    };
+
+    let map = json!({
+        "schema": "swankit-asset-map/1",
+        "rom": {
+            "sha256": sha256_hex(&rom),
+            "size": format!("0x{:x}", rom.len())
+        },
+        "charmaps": {
+            "ascii": { "inline": ascii_charmap() }
+        },
+        "free_space": free_space,
+        "assets": [{
+            "id": "dialog.bank",
+            "kind": "text",
+            "offset": format!("0x{bank_offset:x}"),
+            "length": bank_bytes.len(),
+            "codec": "raw",
+            "relations": { "charmap": "ascii" },
+            "references": references,
+            "references_complete": ref_at.is_some(),
+            "confidence": "high"
+        }]
+    });
+
+    let rom_path = dir.join("test.wsc");
+    let map_path = dir.join("assets.json");
+    fs::write(&rom_path, &rom).expect("write rom");
+    fs::write(&map_path, serde_json::to_vec_pretty(&map).unwrap()).expect("write map");
+    (rom_path, map_path)
+}
+
+#[test]
+fn cli_assets_strings_help_export_and_in_place_patch() {
+    let help = swankit()
+        .args(["assets", "strings", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let help_str = String::from_utf8_lossy(&help.stdout);
+    assert!(help_str.contains("swankit.strings/1"));
+
+    let dir = temp_dir("in-place");
+    let bank = b"HELLO\0\0\0WORLD\0TEST\0\0";
+    let (rom_path, map_path) = write_rom_and_map(&dir, 0x1000, bank, None, None, json!([]));
+
+    // 1. Export to stdout
+    let stdout_export = swankit()
+        .args([
+            "assets",
+            "strings",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "dialog.bank",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        stdout_export.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&stdout_export.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&stdout_export.stdout).unwrap();
+    assert_eq!(doc["schema"], "swankit.strings/1");
+    assert_eq!(doc["asset_id"], "dialog.bank");
+    assert_eq!(doc["records"].as_array().unwrap().len(), 3);
+    assert_eq!(doc["records"][0]["rom_offset"], "0x1000");
+    assert_eq!(doc["records"][0]["max_bytes"], 7);
+    assert_eq!(doc["records"][0]["orig"], "HELLO");
+
+    // 2. Export to file with --json receipt
+    let exported_path = dir.join("dialog.strings.json");
+    let file_export = swankit()
+        .args([
+            "assets",
+            "strings",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "dialog.bank",
+            "--output",
+            exported_path.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(file_export.status.success());
+    let receipt: Value = serde_json::from_slice(&file_export.stdout).unwrap();
+    assert_eq!(receipt["schema"], "swankit.strings/1");
+    assert_eq!(receipt["records"], 3);
+
+    // 3. Partial in-place patch via `assets replace --from`
+    let patch_path = dir.join("edit.strings.json");
+    fs::write(
+        &patch_path,
+        serde_json::to_vec_pretty(&json!({
+            "schema": "swankit.strings/1",
+            "asset_id": "dialog.bank",
+            "mode": "in-place",
+            "pad": "nul",
+            "records": [
+                { "index": 0, "text": "HI", "pad": "space" },
+                { "index": 2, "text": "OK" }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let patched_rom = dir.join("patched.wsc");
+    let rep = swankit()
+        .args([
+            "assets",
+            "replace",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "dialog.bank",
+            "--from",
+            patch_path.to_str().unwrap(),
+            "-o",
+            patched_rom.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        rep.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&rep.stderr)
+    );
+    let out_bytes = fs::read(&patched_rom).unwrap();
+    assert_eq!(
+        &out_bytes[0x1000..0x1000 + bank.len()],
+        b"HI     \0WORLD\0OK\0\0\0\0"
+    );
+
+    // 4. Overflow rejected cleanly
+    let overflow_path = dir.join("overflow.strings.json");
+    fs::write(
+        &overflow_path,
+        serde_json::to_vec_pretty(&json!({
+            "schema": "swankit.strings/1",
+            "mode": "in-place",
+            "records": [{ "index": 1, "text": "OVERFLOWING" }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let bad = swankit()
+        .args([
+            "assets",
+            "replace",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "dialog.bank",
+            "--from",
+            overflow_path.to_str().unwrap(),
+            "-o",
+            dir.join("never.wsc").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    let err_str = String::from_utf8_lossy(&bad.stderr);
+    assert!(err_str.contains("index 1"));
+    assert!(err_str.contains("encoded_bytes=11"));
+    assert!(err_str.contains("max_bytes=5"));
+}
+
+#[test]
+fn cli_sequential_repack_and_replace_batch_with_strings_json() {
+    let dir = temp_dir("repack-batch");
+    let bank = b"AA\0\0\0\0BB\0\0\0\0"; // 12 bytes
+    let (rom_path, map_path) = write_rom_and_map(
+        &dir,
+        0x1000,
+        bank,
+        Some(0x0200),
+        Some((0x0300, &[0x1000, 0x1006])),
+        json!([{ "offset": "0x5000", "length": "0x100", "fill": "0xff" }]),
+    );
+
+    // 1. Repack + relocation + pointer_table rewrite via `assets replace`
+    let repack_path = dir.join("repack.strings.json");
+    fs::write(
+        &repack_path,
+        serde_json::to_vec_pretty(&json!({
+            "schema": "swankit.strings/1",
+            "mode": "repack",
+            "pointer_table": {
+                "offset": "0x300",
+                "width": 2,
+                "endian": "little",
+                "base": "0x0"
+            },
+            "records": [
+                { "index": 0, "text": "LONG_FIRST" },
+                { "index": 1, "text": "LONG_SECOND" }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let repack_rom = dir.join("repacked.wsc");
+    let repack_map = dir.join("repacked.map.json");
+    let out = swankit()
+        .args([
+            "assets",
+            "replace",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "dialog.bank",
+            "--from",
+            repack_path.to_str().unwrap(),
+            "-o",
+            repack_rom.to_str().unwrap(),
+            "--map-out",
+            repack_map.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let repacked = fs::read(&repack_rom).unwrap();
+    assert_eq!(&repacked[0x5000..0x5017], b"LONG_FIRST\0LONG_SECOND\0");
+    assert_eq!(
+        u16::from_le_bytes([repacked[0x200], repacked[0x201]]),
+        0x5000
+    );
+    assert_eq!(
+        u16::from_le_bytes([repacked[0x300], repacked[0x301]]),
+        0x5000
+    );
+    assert_eq!(
+        u16::from_le_bytes([repacked[0x302], repacked[0x303]]),
+        0x500b
+    );
+
+    // 2. `assets replace-batch` with `.strings.json` input (sequential relocation)
+    let seq_path = dir.join("seq.strings.json");
+    fs::write(
+        &seq_path,
+        serde_json::to_vec_pretty(&json!({
+            "schema": "swankit.strings/1",
+            "mode": "sequential",
+            "records": [
+                { "index": 0, "text": "EXPANDED_RECORD_ZERO" }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let spec_path = dir.join("batch.json");
+    fs::write(
+        &spec_path,
+        serde_json::to_vec_pretty(&json!([
+            { "id": "dialog.bank", "input": "seq.strings.json" }
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let batch_rom = dir.join("batch.wsc");
+    let batch_out = swankit()
+        .args([
+            "assets",
+            "replace-batch",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--spec",
+            spec_path.to_str().unwrap(),
+            "-o",
+            batch_rom.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        batch_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&batch_out.stderr)
+    );
+    let batched = fs::read(&batch_rom).unwrap();
+    let expected = b"EXPANDED_RECORD_ZERO\0\0\0\0BB\0\0\0\0";
+    assert_eq!(&batched[0x5000..0x5000 + expected.len()], expected);
+    assert_eq!(u16::from_le_bytes([batched[0x200], batched[0x201]]), 0x5000);
+}

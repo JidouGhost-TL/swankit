@@ -10,10 +10,10 @@ use std::{
     path::{Path, PathBuf},
 };
 use ws_assets::{
-    extract_with, is_vertical_rom, replace_batch_with_code_mods, replace_with, rotate_cw_90,
-    tile_usage_with, AssetMap, BatchOrder, BatchReplacement, BatchSpec, Charmaps, CodeMod,
-    CodeModSpec, ExtractOptions, ExtractedFile, Kind, LoadedAssetMap, ReplaceInput, ReplaceOptions,
-    Replacement,
+    export_strings_with, extract_with, is_strings_document, is_vertical_rom,
+    replace_batch_with_code_mods, replace_with, rotate_cw_90, tile_usage_with, AssetMap,
+    BatchOrder, BatchReplacement, BatchSpec, Charmaps, CodeMod, CodeModSpec, ExtractOptions,
+    ExtractedFile, Kind, LoadedAssetMap, ReplaceInput, ReplaceOptions, Replacement,
 };
 
 pub const HELP: &str = "swankit assets: per-ROM asset maps (formatkit.asset-map.v1 / swankit-asset-map/1)
@@ -22,12 +22,14 @@ pub const HELP: &str = "swankit assets: per-ROM asset maps (formatkit.asset-map.
   assets resolve-table ROM DEFINITION --output RECEIPT [--map-out MAP] [--force] [--json]
   assets export ROM --asset-map MAP -o OUTDIR [--upright] [--force] [--json]
   assets extract ROM MAP OUTDIR [--upright] [--force] [--json]
+  assets strings ROM MAP --id ID [--output FILE.strings.json] [--force] [--json]
   assets replace ROM MAP --id ID --from FILE -o PATCHED [--text-framing lf] [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--force] [--json]
   assets replace-batch ROM MAP --spec SPEC.json -o PATCHED [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--allow-overlap] [--force] [--json]
   assets tile-usage ROM MAP (--id TILEMAP_ID | --tilemap TILEMAP_ID) [--upright] [--json]
   assets verify ROM MAP [--json]
 --from: .png (tiles/font sheet, tilemap or palette swatch as extracted), .txt (text in
-the charmap's spelling) or any other file
+the charmap's spelling), .strings.json (swankit.strings/1 record-level text patch),
+.json (ws.data.schema edit/value JSON), or any other file
 (decoded payload bytes). Replacement re-encodes with the asset's codec, writes
 in place when it fits, relocates into declared free space only when every
 reference is listed, and always recomputes the final two checksum bytes (minimum
@@ -59,7 +61,7 @@ SPEC.json schema:
 
 Replacement fields:
   id           Required asset ID from MAP.
-  input        Required replacement file path (.png, .txt, .json, or raw payload).
+  input        Required replacement file path (.png, .txt, .strings.json, .json, or raw payload).
                \"from\" is accepted as an alias for \"input\".
                Relative paths are checked against cwd first, then the directory of SPEC.json.
   upright      Optional bool; overrides the CLI --upright flag for this entry.
@@ -73,6 +75,26 @@ Applies code mods and replacements in deterministic order (default: code-mods-fi
 rejects byte-range collisions between code mods and queued assets unless --allow-overlap
 is passed, recomputes the WonderSwan footer checksum once, and writes PATCHED (plus
 optional --ips and --map-out).";
+
+pub const STRINGS_HELP: &str =
+    "swankit assets strings: export NUL-delimited text asset records as swankit.strings/1 JSON
+  assets strings ROM MAP --id ID [--output FILE.strings.json] [--force] [--json]
+
+Options:
+  --id ID        Text asset ID in MAP.
+  --output FILE  Write pretty-printed swankit.strings/1 JSON to FILE (alias: -o).
+                 When omitted, prints the JSON document to stdout.
+  --force        Overwrite an existing --output file.
+  --json         With --output, emit a concise JSON receipt on stdout.
+
+Pass the edited .strings.json file back into `assets replace --from FILE.strings.json`
+or `assets replace-batch` to patch individual records:
+  mode \"in-place\"   (default) Enforces per-record max_bytes, auto-pads shorter records
+                    with \"nul\" (0x00) or \"space\" (0x20), preserves untouched records.
+  mode \"sequential\" Reassembles records back-to-back with original NUL separators;
+                    fits in-place or relocates via free_space + references_complete.
+  mode \"repack\"     Packs variable-length records back-to-back and optionally rewrites
+                    pointer_table {offset, width, endian, base} relative to placed base.";
 
 pub const TILE_USAGE_HELP: &str =
     "swankit assets tile-usage: audit shared vs. unique tile references in a tilemap
@@ -146,7 +168,14 @@ fn load_replace_input(path: &Path, text_framing: Option<&str>) -> Result<Replace
                 .map_err(|e| format!("replacement JSON could not be parsed: {e}"))?;
             ReplaceInput::Json(val)
         }
-        _ => ReplaceInput::Bytes(raw),
+        _ => {
+            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&raw) {
+                if is_strings_document(&val) {
+                    return Ok(ReplaceInput::Json(val));
+                }
+            }
+            ReplaceInput::Bytes(raw)
+        }
     };
     Ok(input)
 }
@@ -294,6 +323,45 @@ pub fn run(words: Vec<String>) -> Result<()> {
                 force,
                 json_mode,
             )
+        }
+        "strings" => {
+            let id = a.require("--id")?;
+            let out_path = a.value("--output");
+            a.finish(4)?;
+            let (rom, map, charmaps) = load(&a.positional[2], &a.positional[3])?;
+            let doc = export_strings_with(&rom, &map, &charmaps, &id)?;
+            let pretty = serde_json::to_string_pretty(&doc)?;
+            let mut stdout = std::io::stdout().lock();
+            if let Some(path) = out_path {
+                let mut bytes = pretty.into_bytes();
+                bytes.push(b'\n');
+                output::write(
+                    vec![(PathBuf::from(&path), bytes)],
+                    &input_paths(&a.positional[2], &a.positional[3], &map),
+                    force,
+                )?;
+                if json_mode {
+                    let receipt = json!({
+                        "schema": doc.schema,
+                        "asset_id": doc.asset_id,
+                        "output": path,
+                        "records": doc.records.len(),
+                    });
+                    writeln!(stdout, "{}", serde_json::to_string_pretty(&receipt)?)
+                        .map_err(crate::map_stdout_err)?;
+                } else {
+                    writeln!(
+                        stdout,
+                        "Wrote {} string records for {} to {path}",
+                        doc.records.len(),
+                        id
+                    )
+                    .map_err(crate::map_stdout_err)?;
+                }
+            } else {
+                writeln!(stdout, "{pretty}").map_err(crate::map_stdout_err)?;
+            }
+            Ok(())
         }
         "replace" => {
             let id = a.require("--id")?;

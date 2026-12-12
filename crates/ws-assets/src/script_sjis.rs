@@ -300,6 +300,33 @@ fn longest_matching_terminator<'a>(bytes: &[u8], terminators: &'a [Vec<u8>]) -> 
 /// `<0xXX>` control tokens and validate that it contains genuine Shift-JIS
 /// dialogue runs.
 pub fn decode_script_sjis(bytes: &[u8], params: &ScriptSjisParams<'_>) -> Result<DecodedText> {
+    decode_script_sjis_inner(bytes, params, true)
+}
+
+/// Decode one individual NUL-delimited record from a `ws.text.script-sjis`
+/// asset without applying whole-script dialogue density heuristics.
+pub(crate) fn decode_script_sjis_record(
+    bytes: &[u8],
+    params: &ScriptSjisParams<'_>,
+) -> Result<DecodedText> {
+    if bytes.is_empty() {
+        return Ok(DecodedText {
+            text: String::new(),
+            normalized: String::new(),
+            consumed: 0,
+            terminated: true,
+            final_page: 0,
+            tokens: Vec::new(),
+        });
+    }
+    decode_script_sjis_inner(bytes, params, false)
+}
+
+fn decode_script_sjis_inner(
+    bytes: &[u8],
+    params: &ScriptSjisParams<'_>,
+    validate_dialogue: bool,
+) -> Result<DecodedText> {
     if bytes.is_empty() {
         return Err(malformed("script-sjis payload is empty"));
     }
@@ -410,27 +437,29 @@ pub fn decode_script_sjis(bytes: &[u8], params: &ScriptSjisParams<'_>) -> Result
     }
     flush_run(&mut run_bytes, &mut run_chars, params.min_run, &mut stats);
 
-    if stats.valid_runs == 0 {
-        return Err(malformed(
-            "script-sjis payload contains no genuine dialogue runs",
-        ));
-    }
-    if bytes.len() >= 128 {
-        let has_jp = stats.valid_kana_chars > 0;
-        let has_en = stats.valid_ascii_alpha_chars >= 16
-            && stats.valid_run_bytes.saturating_mul(100) >= bytes.len().saturating_mul(20);
-        if stats.valid_run_bytes.saturating_mul(100) < bytes.len().saturating_mul(10)
-            || (!has_jp && !has_en)
-        {
-            return Err(malformed(format!(
-                "script-sjis payload failed dialogue density check ({} runs, {}/{} bytes, {} kana, {} kanji, {} ascii)",
-                stats.valid_runs,
-                stats.valid_run_bytes,
-                bytes.len(),
-                stats.valid_kana_chars,
-                stats.valid_kanji_chars,
-                stats.valid_ascii_alpha_chars
-            )));
+    if validate_dialogue {
+        if stats.valid_runs == 0 {
+            return Err(malformed(
+                "script-sjis payload contains no genuine dialogue runs",
+            ));
+        }
+        if bytes.len() >= 128 {
+            let has_jp = stats.valid_kana_chars > 0;
+            let has_en = stats.valid_ascii_alpha_chars >= 16
+                && stats.valid_run_bytes.saturating_mul(100) >= bytes.len().saturating_mul(20);
+            if stats.valid_run_bytes.saturating_mul(100) < bytes.len().saturating_mul(10)
+                || (!has_jp && !has_en)
+            {
+                return Err(malformed(format!(
+                    "script-sjis payload failed dialogue density check ({} runs, {}/{} bytes, {} kana, {} kanji, {} ascii)",
+                    stats.valid_runs,
+                    stats.valid_run_bytes,
+                    bytes.len(),
+                    stats.valid_kana_chars,
+                    stats.valid_kanji_chars,
+                    stats.valid_ascii_alpha_chars
+                )));
+            }
         }
     }
 

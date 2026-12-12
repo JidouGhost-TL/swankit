@@ -328,6 +328,7 @@ fn palette_from_swatch(image: &Image, old: &[u8], cols: usize) -> Result<Vec<u8>
 }
 
 /// New decoded payloads keyed by asset id.
+#[allow(clippy::type_complexity)]
 fn payloads(
     map: &AssetMap,
     charmaps: &Charmaps,
@@ -335,6 +336,7 @@ fn payloads(
     r: &Replacement,
     options: &ReplaceOptions,
     allocated: &mut Vec<Allocation>,
+    patched_strings: &mut BTreeMap<String, crate::strings::PatchedStrings>,
 ) -> Result<(BTreeMap<String, Vec<u8>>, usize)> {
     let asset = map.asset(&r.id)?;
     Ok(match (&r.input, asset.kind) {
@@ -365,6 +367,14 @@ fn payloads(
         (ReplaceInput::Text(text), Kind::Text) => {
             let old = decode_asset(map, charmaps, rom, &r.id)?.decoded;
             let bytes = charmaps.encode_edit(asset, &old, text)?;
+            (BTreeMap::from([(r.id.clone(), bytes)]), 0)
+        }
+        (ReplaceInput::Json(val), Kind::Text) => {
+            let doc = crate::strings::parse_strings_document(val)?;
+            let old = decode_asset(map, charmaps, rom, &r.id)?.decoded;
+            let patched = crate::strings::patch_strings_payload(asset, charmaps, &old, &doc)?;
+            let bytes = patched.payload.clone();
+            patched_strings.insert(r.id.clone(), patched);
             (BTreeMap::from([(r.id.clone(), bytes)]), 0)
         }
         (ReplaceInput::Json(val), Kind::DataTable) if crate::schema_data::is_schema_data(asset) => {
@@ -438,6 +448,7 @@ fn apply_one_replacement(
     let snapshot_map = new_map.clone();
     let footer_start = out.len().saturating_sub(ws_rom::FOOTER_SIZE);
     let mut allocated = Vec::new();
+    let mut patched_strings = BTreeMap::new();
     let (decoded, approximated_pixels) = payloads(
         &snapshot_map,
         charmaps,
@@ -445,6 +456,7 @@ fn apply_one_replacement(
         replacement,
         options,
         &mut allocated,
+        &mut patched_strings,
     )?;
     let mut warnings = Vec::new();
     for (id, payload) in &decoded {
@@ -478,10 +490,26 @@ fn apply_one_replacement(
                 "{id}: asset range overlaps the ROM footer"
             )));
         }
+        let payload_prefix_len = framing.codec_header.len() + framing.format_header.len();
         old_bytes += old.length;
         if *payload == old.decoded {
             new_bytes += old.length;
             actions.push(format!("{id}: unchanged"));
+            if let Some(ps) = patched_strings.get(id) {
+                if let Some(pt) = &ps.pointer_table {
+                    let (pt_spans, pt_action) = crate::strings::rewrite_pointer_table(
+                        id,
+                        pt,
+                        &ps.record_offsets,
+                        old.offset,
+                        payload_prefix_len,
+                        out,
+                        footer_start,
+                    )?;
+                    written_spans.extend(pt_spans);
+                    actions.push(pt_action);
+                }
+            }
             continue;
         }
         let stored = encode_payload_with_framing(asset, payload, Some(&framing))?;
@@ -536,6 +564,21 @@ fn apply_one_replacement(
                 stored.len(),
                 capacity
             ));
+            if let Some(ps) = patched_strings.get(id) {
+                if let Some(pt) = &ps.pointer_table {
+                    let (pt_spans, pt_action) = crate::strings::rewrite_pointer_table(
+                        id,
+                        pt,
+                        &ps.record_offsets,
+                        old.offset,
+                        payload_prefix_len,
+                        out,
+                        footer_start,
+                    )?;
+                    written_spans.extend(pt_spans);
+                    actions.push(pt_action);
+                }
+            }
             continue;
         }
         // Relocation: every pointer must be known and expressible at the target.
@@ -650,6 +693,21 @@ fn apply_one_replacement(
             stored.len(),
             refs.len()
         ));
+        if let Some(ps) = patched_strings.get(id) {
+            if let Some(pt) = &ps.pointer_table {
+                let (pt_spans, pt_action) = crate::strings::rewrite_pointer_table(
+                    id,
+                    pt,
+                    &ps.record_offsets,
+                    at,
+                    payload_prefix_len,
+                    out,
+                    footer_start,
+                )?;
+                written_spans.extend(pt_spans);
+                actions.push(pt_action);
+            }
+        }
     }
     let delta_bytes = new_bytes as isize - old_bytes as isize;
     Ok(BatchReplaceEntry {

@@ -22,6 +22,7 @@ mod refs;
 mod replace;
 pub mod schema_data;
 pub mod script_sjis;
+pub mod strings;
 mod text;
 mod verify;
 
@@ -60,6 +61,10 @@ pub use schema_data::{
 pub use script_sjis::{
     decode_script_sjis, encode_script_sjis, is_script_sjis, ScriptSjisParams, DEFAULT_MIN_RUN,
     MAX_SCRIPT_BYTES,
+};
+pub use strings::{
+    export_strings, export_strings_with, is_strings_document, parse_strings_document, StringRecord,
+    StringsDocument, StringsMode, StringsPad, StringsPointerTable, STRINGS_SCHEMA,
 };
 pub use text::Charmaps;
 pub use verify::{verify, Finding, VerifyReport};

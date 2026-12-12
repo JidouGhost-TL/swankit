@@ -57,7 +57,7 @@ const HELP: &str = "swankit: WonderSwan format tools
   patch create BASE TARGET --output IPS [--json]
   map verify ROM MAP [--json]
   map markdown MAP
-  assets search|search-corpus|discover|resolve-table|export|extract|replace|verify|replace-batch|tile-usage ... (see swankit assets --help)
+  assets search|search-corpus|discover|resolve-table|export|extract|replace|verify|replace-batch|tile-usage|strings ... (see swankit assets --help)
 Options: --json where listed; output-writing commands accept --force to replace files.
 Integers accept decimal or 0x hexadecimal.
 For save set, the input must already hold a usable record under the definition.
@@ -190,6 +190,7 @@ fn command_help(words: &[String]) -> Result<bool> {
             assets::HELP.to_owned()
         }
         ["assets", "replace-batch"] => assets::REPLACE_BATCH_HELP.to_owned(),
+        ["assets", "strings"] => assets::STRINGS_HELP.to_owned(),
         ["assets", "tile-usage"] => assets::TILE_USAGE_HELP.to_owned(),
         ["map"] | ["map", "verify" | "extract" | "markdown"] => map::HELP.to_owned(),
         ["ppu"] | ["ppu", "split"] => ppu::HELP.to_owned(),
