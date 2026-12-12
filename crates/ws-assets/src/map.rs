@@ -803,7 +803,8 @@ pub struct Asset {
     pub inline_palettes: BTreeMap<String, InlinePalette>,
     /// Optional `ws.text.*` format identifier preserved from
     /// `formatkit.asset-map.v1` so string tools can decode text-bearing
-    /// `data-table` or charmap-less text entries without altering `kind`.
+    /// `data-table`, `other` (opaque), or charmap-less text entries without
+    /// altering `kind`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format_id: Option<String>,
 }

@@ -761,7 +761,13 @@ pub fn format_id_for(asset: &Asset) -> String {
                     "ws.data.table".into()
                 }
             }
-            Kind::Other => "ws.data.raw".into(),
+            Kind::Other => {
+                if let Some(fid) = &asset.format_id {
+                    fid.clone()
+                } else {
+                    "ws.data.raw".into()
+                }
+            }
         },
         Codec::LzRle7f => "ws.codec.lz-rle-7f".into(),
         Codec::LzBits16 => "ws.codec.lz-bits-16".into(),

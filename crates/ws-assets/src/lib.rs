@@ -63,8 +63,9 @@ pub use script_sjis::{
     MAX_SCRIPT_BYTES,
 };
 pub use strings::{
-    export_strings, export_strings_with, is_strings_document, parse_strings_document, StringRecord,
-    StringsDocument, StringsMode, StringsPad, StringsPointerTable, STRINGS_SCHEMA,
+    export_strings, export_strings_with, export_strings_with_terminator, is_strings_document,
+    parse_strings_document, parse_terminator_hex, StringRecord, StringsDocument, StringsMode,
+    StringsPad, StringsPointerTable, STRINGS_SCHEMA,
 };
 pub use text::Charmaps;
 pub use verify::{verify, Finding, VerifyReport};

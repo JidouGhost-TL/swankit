@@ -10,10 +10,11 @@ use std::{
     path::{Path, PathBuf},
 };
 use ws_assets::{
-    export_strings_with, extract_with, is_strings_document, is_vertical_rom,
-    replace_batch_with_code_mods, replace_with, rotate_cw_90, tile_usage_with, AssetMap,
-    BatchOrder, BatchReplacement, BatchSpec, Charmaps, CodeMod, CodeModSpec, ExtractOptions,
-    ExtractedFile, Kind, LoadedAssetMap, ReplaceInput, ReplaceOptions, Replacement,
+    export_strings_with_terminator, extract_with, is_strings_document, is_vertical_rom,
+    parse_terminator_hex, replace_batch_with_code_mods, replace_with, rotate_cw_90,
+    tile_usage_with, AssetMap, BatchOrder, BatchReplacement, BatchSpec, Charmaps, CodeMod,
+    CodeModSpec, ExtractOptions, ExtractedFile, Kind, LoadedAssetMap, ReplaceInput, ReplaceOptions,
+    Replacement,
 };
 
 pub const HELP: &str = "swankit assets: per-ROM asset maps (formatkit.asset-map.v1 / swankit-asset-map/1)
@@ -22,7 +23,7 @@ pub const HELP: &str = "swankit assets: per-ROM asset maps (formatkit.asset-map.
   assets resolve-table ROM DEFINITION --output RECEIPT [--map-out MAP] [--force] [--json]
   assets export ROM --asset-map MAP -o OUTDIR [--upright] [--force] [--json]
   assets extract ROM MAP OUTDIR [--upright] [--force] [--json]
-  assets strings ROM MAP --id ID [--output FILE.strings.json] [--force] [--json]
+  assets strings ROM MAP --id ID [--terminator HEX] [--output FILE.strings.json] [--force] [--json]
   assets replace ROM MAP --id ID --from FILE -o PATCHED [--text-framing lf] [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--force] [--json]
   assets replace-batch ROM MAP --spec SPEC.json -o PATCHED [--ips PATCH] [--map-out MAP] [--allocate] [--upright] [--allow-overlap] [--force] [--json]
   assets tile-usage ROM MAP (--id TILEMAP_ID | --tilemap TILEMAP_ID) [--upright] [--json]
@@ -77,15 +78,16 @@ is passed, recomputes the WonderSwan footer checksum once, and writes PATCHED (p
 optional --ips and --map-out).";
 
 pub const STRINGS_HELP: &str =
-    "swankit assets strings: export NUL-delimited text asset records as swankit.strings/1 JSON
-  assets strings ROM MAP --id ID [--output FILE.strings.json] [--force] [--json]
+    "swankit assets strings: export delimited text asset records as swankit.strings/1 JSON
+  assets strings ROM MAP --id ID [--terminator HEX] [--output FILE.strings.json] [--force] [--json]
 
 Options:
-  --id ID        Text asset ID in MAP.
-  --output FILE  Write pretty-printed swankit.strings/1 JSON to FILE (alias: -o).
-                 When omitted, prints the JSON document to stdout.
-  --force        Overwrite an existing --output file.
-  --json         With --output, emit a concise JSON receipt on stdout.
+  --id ID            Text asset ID in MAP.
+  --terminator HEX   1- or 2-byte hexadecimal record terminator (default: 00; e.g. ff, ffff, 0xff).
+  --output FILE      Write pretty-printed swankit.strings/1 JSON to FILE (alias: -o).
+                     When omitted, prints the JSON document to stdout.
+  --force            Overwrite an existing --output file.
+  --json             With --output, emit a concise JSON receipt on stdout.
 
 Pass the edited .strings.json file back into `assets replace --from FILE.strings.json`
 or `assets replace-batch` to patch individual records:
@@ -327,9 +329,14 @@ pub fn run(words: Vec<String>) -> Result<()> {
         "strings" => {
             let id = a.require("--id")?;
             let out_path = a.value("--output");
+            let terminator_hex = a.value("--terminator");
             a.finish(4)?;
+            let terminator = match terminator_hex.as_deref() {
+                Some(hex) => parse_terminator_hex(hex)?,
+                None => vec![0x00],
+            };
             let (rom, map, charmaps) = load(&a.positional[2], &a.positional[3])?;
-            let doc = export_strings_with(&rom, &map, &charmaps, &id)?;
+            let doc = export_strings_with_terminator(&rom, &map, &charmaps, &id, &terminator)?;
             let pretty = serde_json::to_string_pretty(&doc)?;
             let mut stdout = std::io::stdout().lock();
             if let Some(path) = out_path {

@@ -566,3 +566,346 @@ fn cli_compressed_lzss12_ext_shorter_replace_map_out_verifies_and_extracts() {
         String::from_utf8_lossy(&extract.stderr)
     );
 }
+
+#[test]
+fn cli_assets_strings_handles_opaque_other_text_and_rejects_non_text_opaque() {
+    let dir = temp_dir("opaque-other-text");
+    let mut rom = vec![0xFFu8; 0x10000];
+    let text_off = 0x1000usize;
+    let text_bank = b"ONE\0\0TWO\0";
+    rom[text_off..text_off + text_bank.len()].copy_from_slice(text_bank);
+    let raw_off = 0x1200usize;
+    let raw_blob = b"RAW\0BYTES\0";
+    rom[raw_off..raw_off + raw_blob.len()].copy_from_slice(raw_blob);
+    fix_checksum(&mut rom).expect("checksum");
+
+    let map = json!({
+        "schema": "formatkit.asset-map.v1",
+        "schema_version": 1,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "opaque.text",
+                "offset": text_off,
+                "size": text_bank.len(),
+                "status": "mapped",
+                "format_id": "ws.text.shift-jis",
+                "mapping": {
+                    "kind": "opaque",
+                    "inner_format": "other",
+                    "opaque_class": "other"
+                }
+            },
+            {
+                "id": "opaque.raw",
+                "offset": raw_off,
+                "size": raw_blob.len(),
+                "status": "mapped",
+                "format_id": "ws.data.raw",
+                "mapping": {
+                    "kind": "opaque",
+                    "inner_format": "other",
+                    "opaque_class": "other"
+                }
+            }
+        ]
+    });
+    let rom_path = dir.join("test.wsc");
+    let map_path = dir.join("map.json");
+    fs::write(&rom_path, &rom).unwrap();
+    fs::write(&map_path, serde_json::to_vec_pretty(&map).unwrap()).unwrap();
+
+    // Non-text opaque entry is rejected.
+    let bad = swankit()
+        .args([
+            "assets",
+            "strings",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "opaque.raw",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+
+    // Opaque entry with ws.text.shift-jis exports, patches, and verifies.
+    let strings_path = dir.join("opaque.strings.json");
+    let export = swankit()
+        .args([
+            "assets",
+            "strings",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "opaque.text",
+            "--output",
+            strings_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        export.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+    let mut doc: Value = serde_json::from_slice(&fs::read(&strings_path).unwrap()).unwrap();
+    assert_eq!(doc["records"][0]["text"], "ONE");
+    assert_eq!(doc["records"][1]["text"], "TWO");
+    assert!(doc.get("terminator").is_none());
+
+    doc["records"][0]["text"] = json!("FOUR");
+    fs::write(&strings_path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+
+    let patched_rom = dir.join("patched.wsc");
+    let patched_map = dir.join("patched-map.json");
+    let rep = swankit()
+        .args([
+            "assets",
+            "replace",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "opaque.text",
+            "--from",
+            strings_path.to_str().unwrap(),
+            "-o",
+            patched_rom.to_str().unwrap(),
+            "--map-out",
+            patched_map.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        rep.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&rep.stderr)
+    );
+    let patched_bytes = fs::read(&patched_rom).unwrap();
+    assert_eq!(
+        &patched_bytes[text_off..text_off + text_bank.len()],
+        b"FOUR\0TWO\0"
+    );
+
+    let verify = swankit()
+        .args([
+            "assets",
+            "verify",
+            patched_rom.to_str().unwrap(),
+            patched_map.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        verify.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+}
+
+#[test]
+fn cli_assets_strings_custom_terminator_ff_and_ffff_round_trip() {
+    let dir = temp_dir("custom-terminator");
+    let mut rom = vec![0x00u8; 0x10000];
+    let bank_ff_off = 0x1000usize;
+    let bank_ff = b"START\xFF\xFFQUIT\xFF";
+    rom[bank_ff_off..bank_ff_off + bank_ff.len()].copy_from_slice(bank_ff);
+
+    let bank_ffff_off = 0x1200usize;
+    let bank_ffff = b"ABCD\xFF\xFF\xFF\xFFEFGH\xFF\xFF";
+    rom[bank_ffff_off..bank_ffff_off + bank_ffff.len()].copy_from_slice(bank_ffff);
+    fix_checksum(&mut rom).expect("checksum");
+
+    let map = json!({
+        "schema": "formatkit.asset-map.v1",
+        "schema_version": 1,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "menu.ff",
+                "offset": bank_ff_off,
+                "size": bank_ff.len(),
+                "status": "mapped",
+                "format_id": "ws.text.ascii",
+                "mapping": { "kind": "opaque", "inner_format": "other" }
+            },
+            {
+                "id": "menu.ffff",
+                "offset": bank_ffff_off,
+                "size": bank_ffff.len(),
+                "status": "mapped",
+                "format_id": "ws.text.ascii",
+                "mapping": { "kind": "opaque", "inner_format": "other" }
+            }
+        ]
+    });
+    let rom_path = dir.join("test.wsc");
+    let map_path = dir.join("map.json");
+    fs::write(&rom_path, &rom).unwrap();
+    fs::write(&map_path, serde_json::to_vec_pretty(&map).unwrap()).unwrap();
+
+    // Reject invalid terminator values cleanly.
+    for bad in ["", "f", "fff", "010203", "zz"] {
+        let res = swankit()
+            .args([
+                "assets",
+                "strings",
+                rom_path.to_str().unwrap(),
+                map_path.to_str().unwrap(),
+                "--id",
+                "menu.ff",
+                "--terminator",
+                bad,
+            ])
+            .output()
+            .unwrap();
+        assert!(!res.status.success(), "expected {bad:?} to fail");
+    }
+
+    // 1-byte --terminator ff round-trip
+    let ff_json = dir.join("menu_ff.strings.json");
+    let export_ff = swankit()
+        .args([
+            "assets",
+            "strings",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "menu.ff",
+            "--terminator",
+            "ff",
+            "--output",
+            ff_json.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        export_ff.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&export_ff.stderr)
+    );
+    let mut doc_ff: Value = serde_json::from_slice(&fs::read(&ff_json).unwrap()).unwrap();
+    assert_eq!(doc_ff["terminator"], "ff");
+    assert_eq!(doc_ff["records"][0]["text"], "START");
+    assert_eq!(doc_ff["records"][0]["max_bytes"], 6);
+    assert_eq!(doc_ff["records"][1]["text"], "QUIT");
+
+    doc_ff["records"][0]["text"] = json!("GO");
+    fs::write(&ff_json, serde_json::to_vec_pretty(&doc_ff).unwrap()).unwrap();
+
+    let rom_after_ff = dir.join("after_ff.wsc");
+    let map_after_ff = dir.join("after_ff-map.json");
+    let rep_ff = swankit()
+        .args([
+            "assets",
+            "replace",
+            rom_path.to_str().unwrap(),
+            map_path.to_str().unwrap(),
+            "--id",
+            "menu.ff",
+            "--from",
+            ff_json.to_str().unwrap(),
+            "-o",
+            rom_after_ff.to_str().unwrap(),
+            "--map-out",
+            map_after_ff.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        rep_ff.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&rep_ff.stderr)
+    );
+    let after_ff_bytes = fs::read(&rom_after_ff).unwrap();
+    assert_eq!(
+        &after_ff_bytes[bank_ff_off..bank_ff_off + bank_ff.len()],
+        b"GO\xFF\xFF\xFF\xFF\xFFQUIT\xFF"
+    );
+
+    // 2-byte --terminator 0xffff round-trip
+    let ffff_json = dir.join("menu_ffff.strings.json");
+    let export_ffff = swankit()
+        .args([
+            "assets",
+            "strings",
+            rom_after_ff.to_str().unwrap(),
+            map_after_ff.to_str().unwrap(),
+            "--id",
+            "menu.ffff",
+            "--terminator",
+            "0xffff",
+            "--output",
+            ffff_json.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        export_ffff.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&export_ffff.stderr)
+    );
+    let mut doc_ffff: Value = serde_json::from_slice(&fs::read(&ffff_json).unwrap()).unwrap();
+    assert_eq!(doc_ffff["terminator"], "ffff");
+    assert_eq!(doc_ffff["records"][0]["text"], "ABCD");
+    assert_eq!(doc_ffff["records"][0]["max_bytes"], 6);
+    assert_eq!(doc_ffff["records"][1]["text"], "EFGH");
+
+    doc_ffff["records"][0]["text"] = json!("XY");
+    fs::write(&ffff_json, serde_json::to_vec_pretty(&doc_ffff).unwrap()).unwrap();
+
+    let rom_after_ffff = dir.join("after_ffff.wsc");
+    let map_after_ffff = dir.join("after_ffff-map.json");
+    let rep_ffff = swankit()
+        .args([
+            "assets",
+            "replace",
+            rom_after_ff.to_str().unwrap(),
+            map_after_ff.to_str().unwrap(),
+            "--id",
+            "menu.ffff",
+            "--from",
+            ffff_json.to_str().unwrap(),
+            "-o",
+            rom_after_ffff.to_str().unwrap(),
+            "--map-out",
+            map_after_ffff.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        rep_ffff.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&rep_ffff.stderr)
+    );
+    let after_ffff_bytes = fs::read(&rom_after_ffff).unwrap();
+    assert_eq!(
+        &after_ffff_bytes[bank_ffff_off..bank_ffff_off + bank_ffff.len()],
+        b"XY\xFF\xFF\xFF\xFF\xFF\xFFEFGH\xFF\xFF"
+    );
+
+    let verify = swankit()
+        .args([
+            "assets",
+            "verify",
+            rom_after_ffff.to_str().unwrap(),
+            map_after_ffff.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        verify.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+}

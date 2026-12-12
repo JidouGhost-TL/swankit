@@ -141,6 +141,10 @@ pub struct StringsDocument {
     /// Default padding byte for shorter `in-place` records (`"nul"` or `"space"`).
     #[serde(default)]
     pub pad: StringsPad,
+    /// Optional 1- or 2-byte hexadecimal record terminator (e.g. `"ff"`, `"ffff"`).
+    /// Defaults to `"00"` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminator: Option<String>,
     /// Optional pointer table rewritten in `"repack"` mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer_table: Option<StringsPointerTable>,
@@ -154,8 +158,75 @@ struct RawRecord {
     start: usize,
     content_end: usize,
     slot_end: usize,
-    nul_count: usize,
+    term_count: usize,
     max_bytes: usize,
+}
+
+/// Parse a 1- or 2-byte hexadecimal record terminator (optional `0x` prefix).
+pub fn parse_terminator_hex(s: &str) -> Result<Vec<u8>> {
+    let trimmed = s.trim();
+    let hex = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    if hex.is_empty() {
+        return Err(malformed(format!(
+            "invalid terminator {s:?}: expected 1- or 2-byte hexadecimal value (e.g. \"00\", \"ff\", \"ffff\")"
+        )));
+    }
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(malformed(format!(
+            "invalid terminator {s:?}: must contain only hexadecimal digits"
+        )));
+    }
+    if !hex.len().is_multiple_of(2) {
+        return Err(malformed(format!(
+            "invalid terminator {s:?}: expected an even number of hex digits (2 or 4, got {})",
+            hex.len()
+        )));
+    }
+    let byte_len = hex.len() / 2;
+    if !(1..=2).contains(&byte_len) {
+        return Err(malformed(format!(
+            "invalid terminator {s:?}: must be 1 or 2 bytes (got {byte_len} bytes)"
+        )));
+    }
+    let mut out = Vec::with_capacity(byte_len);
+    for pair in hex.as_bytes().chunks_exact(2) {
+        let pair_str = std::str::from_utf8(pair).map_err(|_| malformed("invalid hex utf8"))?;
+        let byte = u8::from_str_radix(pair_str, 16)
+            .map_err(|e| malformed(format!("invalid terminator byte {pair_str:?}: {e}")))?;
+        out.push(byte);
+    }
+    Ok(out)
+}
+
+fn validate_terminator(terminator: &[u8]) -> Result<()> {
+    if !(1..=2).contains(&terminator.len()) {
+        return Err(malformed(format!(
+            "invalid terminator length {}: must be 1 or 2 bytes",
+            terminator.len()
+        )));
+    }
+    Ok(())
+}
+
+fn format_terminator_hex(terminator: &[u8]) -> String {
+    let mut s = String::with_capacity(terminator.len() * 2);
+    for &b in terminator {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
+fn fill_repeating(buf: &mut Vec<u8>, target_len: usize, pattern: &[u8]) {
+    if buf.len() >= target_len || pattern.is_empty() {
+        return;
+    }
+    let rem = target_len - buf.len();
+    for i in 0..rem {
+        buf.push(pattern[i % pattern.len()]);
+    }
 }
 
 /// Result of applying a [`StringsDocument`] to an asset's decoded payload.
@@ -181,25 +252,31 @@ pub fn parse_strings_document(value: &serde_json::Value) -> Result<StringsDocume
             doc.schema
         )));
     }
+    if let Some(term) = &doc.terminator {
+        parse_terminator_hex(term)?;
+    }
     Ok(doc)
 }
 
-fn split_nul_records(decoded: &[u8]) -> Vec<RawRecord> {
+fn split_records(decoded: &[u8], terminator: &[u8]) -> Vec<RawRecord> {
+    let tlen = terminator.len();
+    debug_assert!((1..=2).contains(&tlen));
     let mut records = Vec::new();
     let mut pos = 0usize;
     while pos < decoded.len() {
         let start = pos;
-        while pos < decoded.len() && decoded[pos] != 0x00 {
+        while pos < decoded.len() && !decoded[pos..].starts_with(terminator) {
             pos += 1;
         }
         let content_end = pos;
-        while pos < decoded.len() && decoded[pos] == 0x00 {
-            pos += 1;
+        let mut term_count = 0usize;
+        while decoded[pos..].starts_with(terminator) {
+            pos += tlen;
+            term_count += 1;
         }
-        let nul_count = pos - content_end;
         let content_len = content_end - start;
-        let max_bytes = if nul_count > 0 {
-            content_len + (nul_count - 1)
+        let max_bytes = if term_count > 0 {
+            content_len + (term_count - 1) * tlen
         } else {
             content_len
         };
@@ -207,7 +284,7 @@ fn split_nul_records(decoded: &[u8]) -> Vec<RawRecord> {
             start,
             content_end,
             slot_end: pos,
-            nul_count,
+            term_count,
             max_bytes,
         });
     }
@@ -243,7 +320,7 @@ fn resolve_strings_codec(asset: &Asset) -> Option<StringsCodec> {
             _ => Some(StringsCodec::Charmap),
         };
     }
-    if asset.kind == Kind::DataTable {
+    if matches!(asset.kind, Kind::DataTable | Kind::Other) {
         if let Some(fid) = asset.format_id.as_deref() {
             if fid.starts_with("ws.text.") {
                 return match fid {
@@ -351,6 +428,7 @@ fn encode_record(
     codec: StringsCodec,
     orig_content: &[u8],
     text: &str,
+    terminator: &[u8],
 ) -> Result<Vec<u8>> {
     match codec {
         StringsCodec::ScriptSjis => encode_script_sjis(text, &params_for_asset(asset))
@@ -369,16 +447,16 @@ fn encode_record(
                         .encode(text, MAX_TEXT_BYTES)
                         .map_err(|e| malformed(format!("{}: {e}", asset.id)))?
                 };
-            // `CharacterMap::encode` appends an invisible `0x00` end control when the
-            // charmap defines one. Strip that trailing NUL because record boundaries
-            // manage their own NUL terminators.
-            if encoded.last() == Some(&0x00) {
-                let without_nul = &encoded[..encoded.len() - 1];
-                if without_nul.is_empty() && text.is_empty() {
-                    encoded.pop();
-                } else if let Ok(check) = charmap.decode(without_nul, limits) {
-                    if check.text == text && check.consumed == without_nul.len() {
-                        encoded.pop();
+            // `CharacterMap::encode` appends an invisible end control when the
+            // charmap defines one. Strip that trailing terminator because
+            // record boundaries manage their own terminators.
+            if encoded.ends_with(terminator) {
+                let without_term = &encoded[..encoded.len() - terminator.len()];
+                if without_term.is_empty() && text.is_empty() {
+                    encoded.truncate(without_term.len());
+                } else if let Ok(check) = charmap.decode(without_term, limits) {
+                    if check.text == text && check.consumed == without_term.len() {
+                        encoded.truncate(without_term.len());
                     }
                 }
             }
@@ -406,6 +484,19 @@ pub fn export_strings_with(
     charmaps: &Charmaps,
     id: &str,
 ) -> Result<StringsDocument> {
+    export_strings_with_terminator(rom, map, charmaps, id, &[0x00])
+}
+
+/// Export all string records of a text asset delimited by a 1- or 2-byte
+/// `terminator` sequence with pre-loaded character maps.
+pub fn export_strings_with_terminator(
+    rom: &[u8],
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    id: &str,
+    terminator: &[u8],
+) -> Result<StringsDocument> {
+    validate_terminator(terminator)?;
     check_identity(map, rom)?;
     let asset = map.asset(id)?;
     let codec = resolve_strings_codec(asset).ok_or_else(|| {
@@ -416,7 +507,7 @@ pub fn export_strings_with(
     })?;
     let (stored, framing) = decode_asset_with_framing(map, charmaps, rom, id)?;
     let payload_prefix = framing.codec_header.len() + framing.format_header.len();
-    let raw_records = split_nul_records(&stored.decoded);
+    let raw_records = split_records(&stored.decoded, terminator);
     let mut records = Vec::with_capacity(raw_records.len());
     for (index, raw) in raw_records.iter().enumerate() {
         let content = &stored.decoded[raw.start..raw.content_end];
@@ -433,17 +524,23 @@ pub fn export_strings_with(
             offset: Some(raw.start),
             rom_offset,
             max_bytes: Some(raw.max_bytes),
-            nul_count: Some(raw.nul_count),
+            nul_count: Some(raw.term_count),
             pad: None,
             orig: Some(text.clone()),
             text,
         });
     }
+    let terminator_field = if terminator == [0x00] {
+        None
+    } else {
+        Some(format_terminator_hex(terminator))
+    };
     Ok(StringsDocument {
         schema: STRINGS_SCHEMA.to_owned(),
         asset_id: Some(id.to_owned()),
         mode: StringsMode::InPlace,
         pad: StringsPad::Nul,
+        terminator: terminator_field,
         pointer_table: None,
         records,
     })
@@ -492,7 +589,11 @@ pub(crate) fn patch_strings_payload(
         }
     }
 
-    let orig_records = split_nul_records(original_decoded);
+    let terminator = match doc.terminator.as_deref() {
+        Some(hex) => parse_terminator_hex(hex)?,
+        None => vec![0x00],
+    };
+    let orig_records = split_records(original_decoded, &terminator);
     let mut patches: BTreeMap<usize, &StringRecord> = BTreeMap::new();
     for rec in &doc.records {
         if rec.index >= orig_records.len() {
@@ -529,7 +630,14 @@ pub(crate) fn patch_strings_payload(
                     payload.extend_from_slice(orig_slot);
                     continue;
                 }
-                let encoded = encode_record(asset, charmaps, codec, orig_content, &patch.text)?;
+                let encoded = encode_record(
+                    asset,
+                    charmaps,
+                    codec,
+                    orig_content,
+                    &patch.text,
+                    &terminator,
+                )?;
                 if encoded.len() > raw.max_bytes {
                     return Err(malformed(format!(
                         "{}: string record index {} overflow: encoded_bytes={} exceeds max_bytes={}",
@@ -539,12 +647,23 @@ pub(crate) fn patch_strings_payload(
                         raw.max_bytes
                     )));
                 }
-                let pad_byte = patch.pad.unwrap_or(doc.pad).byte();
-                payload.extend_from_slice(&encoded);
+                let pad_kind = patch.pad.unwrap_or(doc.pad);
                 let pad_len = raw.max_bytes - encoded.len();
-                payload.resize(payload.len() + pad_len, pad_byte);
-                if raw.nul_count > 0 {
-                    payload.push(0x00);
+                payload.extend_from_slice(&encoded);
+                match pad_kind {
+                    StringsPad::Space => {
+                        payload.resize(payload.len() + pad_len, pad_kind.byte());
+                        if raw.term_count > 0 {
+                            payload.extend_from_slice(&terminator);
+                        }
+                    }
+                    StringsPad::Nul => {
+                        if raw.term_count > 0 {
+                            payload.extend_from_slice(&terminator);
+                        }
+                        let target_len = payload.len() + pad_len;
+                        fill_repeating(&mut payload, target_len, &terminator);
+                    }
                 }
             }
         }
@@ -561,18 +680,27 @@ pub(crate) fn patch_strings_payload(
                         if patch.text == orig_text {
                             payload.extend_from_slice(orig_content);
                         } else {
-                            let encoded =
-                                encode_record(asset, charmaps, codec, orig_content, &patch.text)?;
+                            let encoded = encode_record(
+                                asset,
+                                charmaps,
+                                codec,
+                                orig_content,
+                                &patch.text,
+                                &terminator,
+                            )?;
                             payload.extend_from_slice(&encoded);
                         }
                     }
                 }
-                payload.resize(payload.len() + raw.nul_count, 0x00);
+                for _ in 0..raw.term_count {
+                    payload.extend_from_slice(&terminator);
+                }
             }
-            // Zero-fill any reclaimed tail in a raw bank so stale bytes from
-            // the previous layout do not linger inside the asset's stored range.
+            // Fill any reclaimed tail in a raw bank with the terminator sequence
+            // so stale bytes from the previous layout do not linger inside the
+            // asset's stored range.
             if asset.codec == Codec::Raw && payload.len() < original_decoded.len() {
-                payload.resize(original_decoded.len(), 0x00);
+                fill_repeating(&mut payload, original_decoded.len(), &terminator);
             }
         }
         StringsMode::Repack => {
@@ -588,18 +716,24 @@ pub(crate) fn patch_strings_payload(
                         if patch.text == orig_text {
                             payload.extend_from_slice(orig_content);
                         } else {
-                            let encoded =
-                                encode_record(asset, charmaps, codec, orig_content, &patch.text)?;
+                            let encoded = encode_record(
+                                asset,
+                                charmaps,
+                                codec,
+                                orig_content,
+                                &patch.text,
+                                &terminator,
+                            )?;
                             payload.extend_from_slice(&encoded);
                         }
                     }
                 }
-                if raw.nul_count > 0 {
-                    payload.push(0x00);
+                if raw.term_count > 0 {
+                    payload.extend_from_slice(&terminator);
                 }
             }
             if asset.codec == Codec::Raw && payload.len() < original_decoded.len() {
-                payload.resize(original_decoded.len(), 0x00);
+                fill_repeating(&mut payload, original_decoded.len(), &terminator);
             }
         }
     }
@@ -1544,5 +1678,292 @@ mod tests {
         let decoded = crate::data::decode_asset(&out.map, &charmaps, &out.rom, "level.data")
             .expect("re-decode");
         assert_eq!(decoded.decoded, new_decoded);
+    }
+
+    #[test]
+    fn opaque_other_with_ws_text_format_id_exports_and_patches_while_non_text_rejected() {
+        let mut rom = make_rom(0x10000);
+        let sjis_off = 0x1000usize;
+        let mut sjis_bank = Vec::new();
+        sjis_bank.extend_from_slice(&encode_cp932("スタート").unwrap());
+        sjis_bank.extend_from_slice(&[0x00, 0x00]);
+        sjis_bank.extend_from_slice(&encode_cp932("つづき").unwrap());
+        sjis_bank.push(0x00);
+        rom[sjis_off..sjis_off + sjis_bank.len()].copy_from_slice(&sjis_bank);
+
+        let raw_off = 0x1200usize;
+        let raw_blob = b"BINARY\0DATA\0";
+        rom[raw_off..raw_off + raw_blob.len()].copy_from_slice(raw_blob);
+        fix_checksum(&mut rom).unwrap();
+
+        let fk_json = serde_json::json!({
+            "schema": "formatkit.asset-map.v1",
+            "schema_version": 1,
+            "kit": "swankit",
+            "media": {
+                "kind": "flat-rom",
+                "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+                "total_bytes": rom.len()
+            },
+            "entries": [
+                {
+                    "id": "opaque.sjis",
+                    "offset": sjis_off,
+                    "size": sjis_bank.len(),
+                    "status": "mapped",
+                    "format_id": "ws.text.shift-jis",
+                    "mapping": {
+                        "kind": "opaque",
+                        "inner_format": "other",
+                        "opaque_class": "other"
+                    }
+                },
+                {
+                    "id": "opaque.raw",
+                    "offset": raw_off,
+                    "size": raw_blob.len(),
+                    "status": "mapped",
+                    "format_id": "ws.data.raw",
+                    "mapping": {
+                        "kind": "opaque",
+                        "inner_format": "other",
+                        "opaque_class": "other"
+                    }
+                }
+            ]
+        });
+        let map = AssetMap::from_json(&serde_json::to_vec(&fk_json).unwrap()).expect("map");
+        assert_eq!(map.asset("opaque.sjis").unwrap().kind, Kind::Other);
+        assert_eq!(
+            map.asset("opaque.sjis").unwrap().format_id.as_deref(),
+            Some("ws.text.shift-jis")
+        );
+        assert_eq!(map.asset("opaque.raw").unwrap().kind, Kind::Other);
+        assert_eq!(map.asset("opaque.raw").unwrap().format_id, None);
+
+        // Non-text Kind::Other entry must still be rejected for export and replace.
+        let err = export_strings(&rom, &map, "opaque.raw").unwrap_err();
+        assert!(err.to_string().contains("requires a text asset"), "{err}");
+        let charmaps = Charmaps::default();
+        let dummy_patch = serde_json::json!({
+            "schema": "swankit.strings/1",
+            "mode": "in-place",
+            "records": [{ "index": 0, "text": "NOPE" }]
+        });
+        assert!(replace(
+            &map,
+            &charmaps,
+            &rom,
+            &Replacement {
+                id: "opaque.raw".into(),
+                input: ReplaceInput::Json(dummy_patch),
+            },
+        )
+        .is_err());
+
+        // Kind::Other with ws.text.shift-jis exports, patches, and preserves format_id on round-trip.
+        let doc = export_strings(&rom, &map, "opaque.sjis").expect("export opaque sjis");
+        assert_eq!(doc.records.len(), 2);
+        assert_eq!(doc.records[0].text, "スタート");
+        assert_eq!(doc.records[1].text, "つづき");
+
+        let patch = serde_json::json!({
+            "schema": "swankit.strings/1",
+            "mode": "in-place",
+            "records": [{ "index": 0, "text": "START" }]
+        });
+        let out = replace(
+            &map,
+            &charmaps,
+            &rom,
+            &Replacement {
+                id: "opaque.sjis".into(),
+                input: ReplaceInput::Json(patch),
+            },
+        )
+        .expect("patch opaque sjis");
+        assert!(crate::verify(&out.map, &charmaps, &out.rom).unwrap().ok());
+        let re = export_strings(&out.rom, &out.map, "opaque.sjis").expect("re-export opaque sjis");
+        assert_eq!(re.records[0].text, "START");
+        assert_eq!(re.records[1].text, "つづき");
+
+        // Converting back to formatkit.asset-map.v1 preserves ws.text.shift-jis on Kind::Other.
+        let fk_out = crate::to_formatkit_v1(&out.map, &out.rom).expect("to formatkit");
+        let fk_entry = fk_out
+            .entries
+            .iter()
+            .find(|e| e.id == "opaque.sjis")
+            .unwrap();
+        assert_eq!(fk_entry.format_id.as_deref(), Some("ws.text.shift-jis"));
+    }
+
+    #[test]
+    fn custom_terminator_1byte_and_2byte_round_trip_and_validation() {
+        // Validation of parse_terminator_hex
+        assert_eq!(parse_terminator_hex("00").unwrap(), vec![0x00]);
+        assert_eq!(parse_terminator_hex("ff").unwrap(), vec![0xFF]);
+        assert_eq!(parse_terminator_hex("0xFF").unwrap(), vec![0xFF]);
+        assert_eq!(parse_terminator_hex("ffff").unwrap(), vec![0xFF, 0xFF]);
+        assert_eq!(parse_terminator_hex("0x00Fe").unwrap(), vec![0x00, 0xFE]);
+        for bad in ["", "   ", "0x", "f", "fff", "010203", "zz", "ff ff", "-01"] {
+            assert!(
+                parse_terminator_hex(bad).is_err(),
+                "expected {bad:?} to be rejected"
+            );
+        }
+
+        let mut rom = make_rom(0x10000);
+        let bank1_off = 0x1000usize;
+        let mut bank1 = Vec::new();
+        bank1.extend_from_slice(b"ALPHA");
+        bank1.extend_from_slice(&[0xFF, 0xFF]);
+        bank1.extend_from_slice(b"BETA");
+        bank1.push(0xFF);
+        rom[bank1_off..bank1_off + bank1.len()].copy_from_slice(&bank1);
+
+        let bank2_off = 0x1200usize;
+        let mut bank2 = Vec::new();
+        bank2.extend_from_slice(&encode_cp932("テスト").unwrap()); // 6 bytes
+        bank2.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]); // 2 terminators -> max_bytes = 8
+        bank2.extend_from_slice(&encode_cp932("おわり").unwrap()); // 6 bytes
+        bank2.extend_from_slice(&[0xFF, 0xFF]); // 1 terminator -> max_bytes = 6
+        rom[bank2_off..bank2_off + bank2.len()].copy_from_slice(&bank2);
+        fix_checksum(&mut rom).unwrap();
+
+        let fk_json = serde_json::json!({
+            "schema": "formatkit.asset-map.v1",
+            "schema_version": 1,
+            "kit": "swankit",
+            "media": {
+                "kind": "flat-rom",
+                "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+                "total_bytes": rom.len()
+            },
+            "entries": [
+                {
+                    "id": "text.ff",
+                    "offset": bank1_off,
+                    "size": bank1.len(),
+                    "status": "mapped",
+                    "format_id": "ws.text.ascii",
+                    "mapping": { "kind": "opaque", "inner_format": "data-table" }
+                },
+                {
+                    "id": "text.ffff",
+                    "offset": bank2_off,
+                    "size": bank2.len(),
+                    "status": "mapped",
+                    "format_id": "ws.text.shift-jis",
+                    "mapping": { "kind": "opaque", "inner_format": "other" }
+                }
+            ]
+        });
+        let map = AssetMap::from_json(&serde_json::to_vec(&fk_json).unwrap()).expect("map");
+        let charmaps = Charmaps::default();
+
+        // 1-byte 0xFF terminator round-trip
+        let doc1 = export_strings_with_terminator(&rom, &map, &charmaps, "text.ff", &[0xFF])
+            .expect("export ff");
+        assert_eq!(doc1.terminator.as_deref(), Some("ff"));
+        assert_eq!(doc1.records.len(), 2);
+        assert_eq!(doc1.records[0].text, "ALPHA");
+        assert_eq!(doc1.records[0].max_bytes, Some(6));
+        assert_eq!(doc1.records[0].nul_count, Some(2));
+        assert_eq!(doc1.records[1].text, "BETA");
+        assert_eq!(doc1.records[1].max_bytes, Some(4));
+
+        // Overflow rejected against max_bytes=6
+        let overflow1 = serde_json::json!({
+            "schema": "swankit.strings/1",
+            "terminator": "ff",
+            "records": [{ "index": 0, "text": "TOOLONG" }]
+        });
+        assert!(replace(
+            &map,
+            &charmaps,
+            &rom,
+            &Replacement {
+                id: "text.ff".into(),
+                input: ReplaceInput::Json(overflow1),
+            },
+        )
+        .is_err());
+
+        // Shorter replacement pads with 0xFF and preserves record 1 bit-for-bit
+        let patch1 = serde_json::json!({
+            "schema": "swankit.strings/1",
+            "terminator": "0xFF",
+            "records": [{ "index": 0, "text": "HI" }]
+        });
+        let out1 = replace(
+            &map,
+            &charmaps,
+            &rom,
+            &Replacement {
+                id: "text.ff".into(),
+                input: ReplaceInput::Json(patch1),
+            },
+        )
+        .expect("patch ff");
+        assert_eq!(
+            &out1.rom[bank1_off..bank1_off + bank1.len()],
+            b"HI\xFF\xFF\xFF\xFF\xFFBETA\xFF"
+        );
+        let re1 =
+            export_strings_with_terminator(&out1.rom, &out1.map, &charmaps, "text.ff", &[0xFF])
+                .expect("re-export ff");
+        assert_eq!(re1.records.len(), 2);
+        assert_eq!(re1.records[0].text, "HI");
+        assert_eq!(re1.records[1].text, "BETA");
+
+        // 2-byte 0xFFFF terminator round-trip
+        let doc2 = export_strings_with_terminator(
+            &out1.rom,
+            &out1.map,
+            &charmaps,
+            "text.ffff",
+            &[0xFF, 0xFF],
+        )
+        .expect("export ffff");
+        assert_eq!(doc2.terminator.as_deref(), Some("ffff"));
+        assert_eq!(doc2.records.len(), 2);
+        assert_eq!(doc2.records[0].text, "テスト");
+        assert_eq!(doc2.records[0].max_bytes, Some(8));
+        assert_eq!(doc2.records[0].nul_count, Some(2));
+        assert_eq!(doc2.records[1].text, "おわり");
+        assert_eq!(doc2.records[1].max_bytes, Some(6));
+
+        let patch2 = serde_json::json!({
+            "schema": "swankit.strings/1",
+            "terminator": "ffff",
+            "records": [{ "index": 0, "text": "はい" }]
+        });
+        let out2 = replace(
+            &out1.map,
+            &charmaps,
+            &out1.rom,
+            &Replacement {
+                id: "text.ffff".into(),
+                input: ReplaceInput::Json(patch2),
+            },
+        )
+        .expect("patch ffff");
+        let mut expected2 = Vec::new();
+        expected2.extend_from_slice(&encode_cp932("はい").unwrap()); // 4 bytes
+        expected2.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]); // 6 bytes -> total 10
+        expected2.extend_from_slice(&encode_cp932("おわり").unwrap());
+        expected2.extend_from_slice(&[0xFF, 0xFF]);
+        assert_eq!(&out2.rom[bank2_off..bank2_off + bank2.len()], &expected2);
+        let re2 = export_strings_with_terminator(
+            &out2.rom,
+            &out2.map,
+            &charmaps,
+            "text.ffff",
+            &[0xFF, 0xFF],
+        )
+        .expect("re-export ffff");
+        assert_eq!(re2.records.len(), 2);
+        assert_eq!(re2.records[0].text, "はい");
+        assert_eq!(re2.records[1].text, "おわり");
     }
 }

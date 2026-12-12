@@ -377,7 +377,7 @@ fn payloads(
             patched_strings.insert(r.id.clone(), patched);
             (BTreeMap::from([(r.id.clone(), bytes)]), 0)
         }
-        (ReplaceInput::Json(val), Kind::DataTable)
+        (ReplaceInput::Json(val), Kind::DataTable | Kind::Other)
             if crate::strings::supports_strings_asset(asset)
                 && (!crate::schema_data::is_schema_data(asset)
                     || crate::strings::is_strings_document(val)) =>
