@@ -2,6 +2,16 @@
 
 All notable changes to `swankit` are documented in this file.
 
+## [0.2.8] - 2026-12-12
+
+### Added
+- **Record-Level Multi-String Export & Replacement (`ws-assets`, `swankit-cli`)**: Added `swankit assets strings` (`swankit.strings/1` JSON) and `.strings.json` input support in `assets replace` with `in_place`, `sequential`, and `repack` modes, support for text-typed `DataTable` and `Other` entries, and custom 1–2 byte `--terminator <HEX>` delimiters.
+- **First-Class BPS Patching (`ws-patch`, `swankit`, `swankit-cli`, `swankit-py`)**: Added BPS to the patch catalog and capabilities contract, auto-detected IPS/BPS in `swankit patch apply`, added `--format ips|bps` (or `.bps` extension) to `swankit patch create`, and exposed `bps_apply` / `bps_create` in `swankit-py`.
+- **`formatkit 0.2.4` Upstream Adoption (`ws-assets`, `ws-saves`, `ws-text`, `ws-gfx`, `ws-patch`, `ws-compress`)**: Upgraded all `formatkit-*` dependencies to `0.2.4` and adopted `formatkit-asset-map`, `formatkit-layout::text::string_bank`, `Charmap::encode_without_terminator`, `formatkit-pixel::{atlas::rotate_rgba, tilemap::analyze_tile_usage}`, `formatkit-schema::{GuardSpec::AnyOf/NonBlank, Value::diff_json_edits}`, and `formatkit-patch::bps::BpsPatch::splice_against_base_with`.
+
+### Fixed
+- **Compressed Replace & Asset Extraction (`ws-assets`, `swankit-cli`)**: Synced compressed `stored_length` and `reserved_capacity` on shorter in-place replacements, auto-created parent directories for `--output`, preserved `Reference::bank` / `format_id` round-trips, and aligned catalog/capability reporting.
+
 ## [0.2.7] - 2026-12-11
 
 ### Added
