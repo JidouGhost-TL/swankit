@@ -23,6 +23,10 @@ use crate::script_sjis::{
 use crate::text::{Charmaps, MAX_TEXT_BYTES};
 use crate::{check_identity, malformed};
 use formatkit_core::Result;
+use formatkit_layout::{
+    splice_terminated_records, split_terminated_records, LayoutError, StringRecordPad,
+    StringRecordPatch, StringSpliceMode,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ws_text::TextLimits;
@@ -152,16 +156,6 @@ pub struct StringsDocument {
     pub records: Vec<StringRecord>,
 }
 
-/// Internal parsed slice of one original record in a decoded payload.
-#[derive(Debug, Clone)]
-struct RawRecord {
-    start: usize,
-    content_end: usize,
-    slot_end: usize,
-    term_count: usize,
-    max_bytes: usize,
-}
-
 /// Parse a 1- or 2-byte hexadecimal record terminator (optional `0x` prefix).
 pub fn parse_terminator_hex(s: &str) -> Result<Vec<u8>> {
     let trimmed = s.trim();
@@ -219,7 +213,14 @@ fn format_terminator_hex(terminator: &[u8]) -> String {
     s
 }
 
-fn fill_repeating(buf: &mut Vec<u8>, target_len: usize, pattern: &[u8]) {
+fn to_layout_pad(pad: StringsPad) -> StringRecordPad {
+    match pad {
+        StringsPad::Nul => StringRecordPad::Terminator,
+        StringsPad::Space => StringRecordPad::Byte(StringsPad::Space.byte()),
+    }
+}
+
+fn extend_repeating_slack(buf: &mut Vec<u8>, target_len: usize, pattern: &[u8]) {
     if buf.len() >= target_len || pattern.is_empty() {
         return;
     }
@@ -256,39 +257,6 @@ pub fn parse_strings_document(value: &serde_json::Value) -> Result<StringsDocume
         parse_terminator_hex(term)?;
     }
     Ok(doc)
-}
-
-fn split_records(decoded: &[u8], terminator: &[u8]) -> Vec<RawRecord> {
-    let tlen = terminator.len();
-    debug_assert!((1..=2).contains(&tlen));
-    let mut records = Vec::new();
-    let mut pos = 0usize;
-    while pos < decoded.len() {
-        let start = pos;
-        while pos < decoded.len() && !decoded[pos..].starts_with(terminator) {
-            pos += 1;
-        }
-        let content_end = pos;
-        let mut term_count = 0usize;
-        while decoded[pos..].starts_with(terminator) {
-            pos += tlen;
-            term_count += 1;
-        }
-        let content_len = content_end - start;
-        let max_bytes = if term_count > 0 {
-            content_len + (term_count - 1) * tlen
-        } else {
-            content_len
-        };
-        records.push(RawRecord {
-            start,
-            content_end,
-            slot_end: pos,
-            term_count,
-            max_bytes,
-        });
-    }
-    records
 }
 
 fn text_limits() -> TextLimits {
@@ -428,7 +396,6 @@ fn encode_record(
     codec: StringsCodec,
     orig_content: &[u8],
     text: &str,
-    terminator: &[u8],
 ) -> Result<Vec<u8>> {
     match codec {
         StringsCodec::ScriptSjis => encode_script_sjis(text, &params_for_asset(asset))
@@ -437,30 +404,15 @@ fn encode_record(
         StringsCodec::Charmap => {
             let charmap = charmaps.for_asset(asset)?;
             let limits = text_limits();
-            let mut encoded =
-                if !orig_content.is_empty() && charmap.decode(orig_content, limits).is_ok() {
-                    charmap
-                        .encode_edit(orig_content, text, limits)
-                        .map_err(|e| malformed(format!("{}: {e}", asset.id)))?
-                } else {
-                    charmap
-                        .encode(text, MAX_TEXT_BYTES)
-                        .map_err(|e| malformed(format!("{}: {e}", asset.id)))?
-                };
-            // `CharacterMap::encode` appends an invisible end control when the
-            // charmap defines one. Strip that trailing terminator because
-            // record boundaries manage their own terminators.
-            if encoded.ends_with(terminator) {
-                let without_term = &encoded[..encoded.len() - terminator.len()];
-                if without_term.is_empty() && text.is_empty() {
-                    encoded.truncate(without_term.len());
-                } else if let Ok(check) = charmap.decode(without_term, limits) {
-                    if check.text == text && check.consumed == without_term.len() {
-                        encoded.truncate(without_term.len());
-                    }
-                }
+            if !orig_content.is_empty() && charmap.decode(orig_content, limits).is_ok() {
+                charmap
+                    .encode_edit(orig_content, text, limits)
+                    .map_err(|e| malformed(format!("{}: {e}", asset.id)))
+            } else {
+                charmap
+                    .encode_without_terminator(text, MAX_TEXT_BYTES)
+                    .map_err(|e| malformed(format!("{}: {e}", asset.id)))
             }
-            Ok(encoded)
         }
     }
 }
@@ -507,24 +459,23 @@ pub fn export_strings_with_terminator(
     })?;
     let (stored, framing) = decode_asset_with_framing(map, charmaps, rom, id)?;
     let payload_prefix = framing.codec_header.len() + framing.format_header.len();
-    let raw_records = split_records(&stored.decoded, terminator);
+    let raw_records = split_terminated_records(&stored.decoded, terminator)?;
     let mut records = Vec::with_capacity(raw_records.len());
     for (index, raw) in raw_records.iter().enumerate() {
-        let content = &stored.decoded[raw.start..raw.content_end];
-        let text = decode_record(asset, charmaps, codec, content).map_err(|e| {
+        let text = decode_record(asset, charmaps, codec, raw.raw_bytes).map_err(|e| {
             malformed(format!(
                 "{id}: record {index} at payload offset {:#x}: {e}",
-                raw.start
+                raw.offset
             ))
         })?;
         let rom_offset = (asset.codec == Codec::Raw)
-            .then(|| format!("0x{:x}", stored.offset + payload_prefix + raw.start));
+            .then(|| format!("0x{:x}", stored.offset + payload_prefix + raw.offset));
         records.push(StringRecord {
             index,
-            offset: Some(raw.start),
+            offset: Some(raw.offset),
             rom_offset,
             max_bytes: Some(raw.max_bytes),
-            nul_count: Some(raw.term_count),
+            nul_count: Some(raw.terminator_count),
             pad: None,
             orig: Some(text.clone()),
             text,
@@ -593,8 +544,8 @@ pub(crate) fn patch_strings_payload(
         Some(hex) => parse_terminator_hex(hex)?,
         None => vec![0x00],
     };
-    let orig_records = split_records(original_decoded, &terminator);
-    let mut patches: BTreeMap<usize, &StringRecord> = BTreeMap::new();
+    let orig_records = split_terminated_records(original_decoded, &terminator)?;
+    let mut seen_indices: BTreeMap<usize, &StringRecord> = BTreeMap::new();
     for rec in &doc.records {
         if rec.index >= orig_records.len() {
             return Err(malformed(format!(
@@ -604,7 +555,7 @@ pub(crate) fn patch_strings_payload(
                 orig_records.len()
             )));
         }
-        if patches.insert(rec.index, rec).is_some() {
+        if seen_indices.insert(rec.index, rec).is_some() {
             return Err(malformed(format!(
                 "{}: duplicate string record index {}",
                 asset.id, rec.index
@@ -612,134 +563,68 @@ pub(crate) fn patch_strings_payload(
         }
     }
 
-    let mut payload = Vec::with_capacity(original_decoded.len());
-    let mut record_offsets = Vec::with_capacity(orig_records.len());
-
-    match doc.mode {
-        StringsMode::InPlace => {
-            for (i, raw) in orig_records.iter().enumerate() {
-                record_offsets.push(payload.len());
-                let orig_slot = &original_decoded[raw.start..raw.slot_end];
-                let orig_content = &original_decoded[raw.start..raw.content_end];
-                let Some(patch) = patches.get(&i) else {
-                    payload.extend_from_slice(orig_slot);
-                    continue;
-                };
-                let orig_text = decode_record(asset, charmaps, codec, orig_content)?;
-                if patch.text == orig_text && patch.pad.is_none() {
-                    payload.extend_from_slice(orig_slot);
-                    continue;
-                }
-                let encoded = encode_record(
-                    asset,
-                    charmaps,
-                    codec,
-                    orig_content,
-                    &patch.text,
-                    &terminator,
-                )?;
-                if encoded.len() > raw.max_bytes {
-                    return Err(malformed(format!(
-                        "{}: string record index {} overflow: encoded_bytes={} exceeds max_bytes={}",
-                        asset.id,
-                        i,
-                        encoded.len(),
-                        raw.max_bytes
-                    )));
-                }
-                let pad_kind = patch.pad.unwrap_or(doc.pad);
-                let pad_len = raw.max_bytes - encoded.len();
-                payload.extend_from_slice(&encoded);
-                match pad_kind {
-                    StringsPad::Space => {
-                        payload.resize(payload.len() + pad_len, pad_kind.byte());
-                        if raw.term_count > 0 {
-                            payload.extend_from_slice(&terminator);
-                        }
-                    }
-                    StringsPad::Nul => {
-                        if raw.term_count > 0 {
-                            payload.extend_from_slice(&terminator);
-                        }
-                        let target_len = payload.len() + pad_len;
-                        fill_repeating(&mut payload, target_len, &terminator);
-                    }
-                }
-            }
+    let mut encoded_records: Vec<(usize, Option<StringRecordPad>, Vec<u8>)> = Vec::new();
+    for (i, rec) in seen_indices {
+        let orig_content = orig_records[i].raw_bytes;
+        let orig_text = decode_record(asset, charmaps, codec, orig_content)?;
+        let keep_verbatim = match doc.mode {
+            StringsMode::InPlace => rec.text == orig_text && rec.pad.is_none(),
+            StringsMode::Sequential | StringsMode::Repack => rec.text == orig_text,
+        };
+        if keep_verbatim {
+            continue;
         }
-        StringsMode::Sequential => {
-            for (i, raw) in orig_records.iter().enumerate() {
-                record_offsets.push(payload.len());
-                let orig_content = &original_decoded[raw.start..raw.content_end];
-                match patches.get(&i) {
-                    None => {
-                        payload.extend_from_slice(orig_content);
-                    }
-                    Some(patch) => {
-                        let orig_text = decode_record(asset, charmaps, codec, orig_content)?;
-                        if patch.text == orig_text {
-                            payload.extend_from_slice(orig_content);
-                        } else {
-                            let encoded = encode_record(
-                                asset,
-                                charmaps,
-                                codec,
-                                orig_content,
-                                &patch.text,
-                                &terminator,
-                            )?;
-                            payload.extend_from_slice(&encoded);
-                        }
-                    }
-                }
-                for _ in 0..raw.term_count {
-                    payload.extend_from_slice(&terminator);
-                }
-            }
-            // Fill any reclaimed tail in a raw bank with the terminator sequence
-            // so stale bytes from the previous layout do not linger inside the
-            // asset's stored range.
-            if asset.codec == Codec::Raw && payload.len() < original_decoded.len() {
-                fill_repeating(&mut payload, original_decoded.len(), &terminator);
-            }
-        }
-        StringsMode::Repack => {
-            for (i, raw) in orig_records.iter().enumerate() {
-                record_offsets.push(payload.len());
-                let orig_content = &original_decoded[raw.start..raw.content_end];
-                match patches.get(&i) {
-                    None => {
-                        payload.extend_from_slice(orig_content);
-                    }
-                    Some(patch) => {
-                        let orig_text = decode_record(asset, charmaps, codec, orig_content)?;
-                        if patch.text == orig_text {
-                            payload.extend_from_slice(orig_content);
-                        } else {
-                            let encoded = encode_record(
-                                asset,
-                                charmaps,
-                                codec,
-                                orig_content,
-                                &patch.text,
-                                &terminator,
-                            )?;
-                            payload.extend_from_slice(&encoded);
-                        }
-                    }
-                }
-                if raw.term_count > 0 {
-                    payload.extend_from_slice(&terminator);
-                }
-            }
-            if asset.codec == Codec::Raw && payload.len() < original_decoded.len() {
-                fill_repeating(&mut payload, original_decoded.len(), &terminator);
-            }
-        }
+        let encoded = encode_record(asset, charmaps, codec, orig_content, &rec.text)?;
+        encoded_records.push((i, rec.pad.map(to_layout_pad), encoded));
     }
 
+    let patches: Vec<StringRecordPatch<'_>> = encoded_records
+        .iter()
+        .map(|(index, pad, bytes)| StringRecordPatch {
+            index: *index,
+            bytes: bytes.as_slice(),
+            pad: *pad,
+        })
+        .collect();
+
+    let splice_mode = match doc.mode {
+        StringsMode::InPlace => StringSpliceMode::InPlace,
+        StringsMode::Sequential => StringSpliceMode::Sequential {
+            preserve_len: asset.codec == Codec::Raw && terminator.len() == 1,
+        },
+        StringsMode::Repack => StringSpliceMode::Repack,
+    };
+
+    let mut spliced = splice_terminated_records(
+        original_decoded,
+        &terminator,
+        splice_mode,
+        to_layout_pad(doc.pad),
+        &patches,
+    )
+    .map_err(|err| match err {
+        LayoutError::SizeMismatch {
+            index,
+            expected,
+            actual,
+        } => malformed(format!(
+            "{}: string record index {index} overflow: encoded_bytes={actual} exceeds max_bytes={expected}",
+            asset.id
+        )),
+        other => malformed(format!("{}: {other}", asset.id)),
+    })?;
+
+    if (doc.mode == StringsMode::Repack
+        || (doc.mode == StringsMode::Sequential && terminator.len() > 1))
+        && asset.codec == Codec::Raw
+        && spliced.bytes.len() < original_decoded.len()
+    {
+        extend_repeating_slack(&mut spliced.bytes, original_decoded.len(), &terminator);
+    }
+
+    let record_offsets = spliced.spans.iter().map(|s| s.offset).collect();
     Ok(PatchedStrings {
-        payload,
+        payload: spliced.bytes,
         record_offsets,
         pointer_table: doc.pointer_table.clone(),
     })

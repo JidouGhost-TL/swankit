@@ -1825,8 +1825,58 @@ fn guard_fits_len(guard: &GuardSpec, len: usize) -> bool {
         GuardSpec::Version { offset, width, .. } => offset
             .checked_add(width.byte_len())
             .is_some_and(|e| e <= len),
+        GuardSpec::AnyOf { groups } => groups
+            .iter()
+            .any(|group| group.iter().all(|g| guard_fits_len(g, len))),
+        GuardSpec::AllOf { guards } => guards.iter().all(|g| guard_fits_len(g, len)),
+        GuardSpec::NonBlank { range, .. } => range.start < range.end && range.end <= len,
         _ => true,
     }
+}
+
+fn guard_rejects_byte(guard: &GuardSpec, target: u8) -> bool {
+    match guard {
+        GuardSpec::Magic { bytes, .. } => bytes.iter().any(|&b| b != target),
+        GuardSpec::NonBlank { range, blank_bytes } => {
+            range.start < range.end && blank_bytes.contains(&target)
+        }
+        GuardSpec::AllOf { guards } => guards.iter().any(|g| guard_rejects_byte(g, target)),
+        GuardSpec::AnyOf { groups } => {
+            !groups.is_empty()
+                && groups
+                    .iter()
+                    .all(|group| group.iter().any(|g| guard_rejects_byte(g, target)))
+        }
+        _ => false,
+    }
+}
+
+fn combine_guard(existing: Option<GuardSpec>, extra: Vec<GuardSpec>) -> Option<GuardSpec> {
+    let mut all = Vec::new();
+    if let Some(prev) = existing {
+        all.push(prev);
+    }
+    all.extend(extra);
+    match all.len() {
+        0 => None,
+        1 => all.pop(),
+        _ => Some(GuardSpec::all_of(all)),
+    }
+}
+
+fn attach_slot_conditions(
+    cs: &mut ChecksumSpec,
+    slot_non_blank: &BTreeMap<String, ByteRange>,
+    slot_guards: &BTreeMap<String, Vec<GuardSpec>>,
+) {
+    let mut extra = Vec::new();
+    if let Some(&range) = slot_non_blank.get(&cs.name) {
+        extra.push(GuardSpec::non_blank(range, [0x00, 0xFF]));
+    }
+    if let Some(guards) = slot_guards.get(&cs.name) {
+        extra.extend(guards.iter().cloned());
+    }
+    cs.condition = combine_guard(cs.condition.take(), extra);
 }
 
 fn checksum_fits_len(spec: &ChecksumSpec, len: usize) -> bool {
@@ -2474,9 +2524,15 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
         let selected = filter_len.and_then(|len| rules.by_size.get(&len));
         if let Some(sized) = selected {
             outer_guards.extend(sized.outer_guards.iter().cloned());
+            if !sized.any_outer_guards.is_empty() {
+                outer_guards.push(GuardSpec::any_of(sized.any_outer_guards.clone()));
+            }
             inner_guards.extend(sized.inner_guards.iter().cloned());
             transforms.extend(sized.transforms.iter().cloned());
-            checksums.extend(sized.checksums.iter().cloned());
+            for mut cs in sized.checksums.iter().cloned() {
+                attach_slot_conditions(&mut cs, &sized.slot_non_blank, &sized.slot_guards);
+                checksums.push(cs);
+            }
             if validator_hook.is_none() {
                 validator_hook.clone_from(&sized.validator_hook);
             }
@@ -2486,13 +2542,24 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
                     outer_guards.push(g);
                 }
             }
+            if !rules.any_outer_guards.is_empty() {
+                let groups: Vec<Vec<GuardSpec>> = rules
+                    .any_outer_guards
+                    .into_iter()
+                    .filter(|group| {
+                        filter_len.is_none_or(|len| group.iter().all(|g| guard_fits_len(g, len)))
+                    })
+                    .collect();
+                outer_guards.push(GuardSpec::any_of(groups));
+            }
             for g in rules.inner_guards {
                 if filter_len.is_none_or(|len| guard_fits_len(&g, len)) {
                     inner_guards.push(g);
                 }
             }
             transforms.extend(rules.transforms);
-            for cs in rules.checksums {
+            for mut cs in rules.checksums {
+                attach_slot_conditions(&mut cs, &rules.slot_non_blank, &rules.slot_guards);
                 if filter_len.is_none_or(|len| checksum_fits_len(&cs, len)) {
                     checksums.push(cs);
                 }
@@ -2528,12 +2595,8 @@ fn translate_definition(format: &Format, filter_len: Option<usize>) -> Result<Sc
     }
 
     if validator_hook.is_none() {
-        let rejects_zero = outer_guards
-            .iter()
-            .any(|g| matches!(g, GuardSpec::Magic { bytes, .. } if bytes.iter().any(|&b| b != 0)));
-        let rejects_ff = outer_guards.iter().any(
-            |g| matches!(g, GuardSpec::Magic { bytes, .. } if bytes.iter().any(|&b| b != 0xFF)),
-        );
+        let rejects_zero = outer_guards.iter().any(|g| guard_rejects_byte(g, 0x00));
+        let rejects_ff = outer_guards.iter().any(|g| guard_rejects_byte(g, 0xFF));
         if !(rejects_zero && rejects_ff) {
             validator_hook = Some("ws_non_blank".to_owned());
         }
@@ -2691,212 +2754,19 @@ pub fn record_to_schema_doc(
     })
 }
 
-fn slice_is_non_blank(bytes: &[u8], range: ByteRange) -> bool {
-    let Some(slice) = bytes.get(range.start..range.end) else {
-        return false;
-    };
-    !slice.is_empty() && slice.iter().any(|&b| b != 0) && slice.iter().any(|&b| b != 0xFF)
-}
-
-fn guard_matches_bytes(guard: &GuardSpec, bytes: &[u8], default_endian: Endian) -> bool {
-    match guard {
-        GuardSpec::Magic {
-            offset,
-            bytes: expected,
-        } => offset
-            .checked_add(expected.len())
-            .and_then(|end| bytes.get(*offset..end))
-            .is_some_and(|slice| slice == expected.as_slice()),
-        GuardSpec::ExactSize { bytes: expected } => bytes.len() == *expected,
-        GuardSpec::MinSize { bytes: expected } => bytes.len() >= *expected,
-        GuardSpec::Version {
-            offset,
-            width,
-            endian,
-            allowed,
-        } => {
-            let len = width.byte_len();
-            let Some(slice) = offset
-                .checked_add(len)
-                .and_then(|end| bytes.get(*offset..end))
-            else {
-                return false;
-            };
-            let is_be = matches!(endian.unwrap_or(default_endian), Endian::Big);
-            let val = match len {
-                1 => u64::from(slice[0]),
-                2 => u64::from(if is_be {
-                    u16::from_be_bytes([slice[0], slice[1]])
-                } else {
-                    u16::from_le_bytes([slice[0], slice[1]])
-                }),
-                3 => u64::from(if is_be {
-                    u32::from_be_bytes([0, slice[0], slice[1], slice[2]])
-                } else {
-                    u32::from_le_bytes([slice[0], slice[1], slice[2], 0])
-                }),
-                4 => u64::from(if is_be {
-                    u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]])
-                } else {
-                    u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]])
-                }),
-                8 => {
-                    let arr: [u8; 8] = slice.try_into().unwrap_or([0; 8]);
-                    if is_be {
-                        u64::from_be_bytes(arr)
-                    } else {
-                        u64::from_le_bytes(arr)
-                    }
-                }
-                _ => return false,
-            };
-            allowed.contains(&val)
-        }
-        _ => false,
+fn apply_active_checksum_guard(schema: &mut SchemaDoc, require_active: bool) {
+    if schema.metadata.validator_hook.as_deref() != Some("ws_any_checksum_active") {
+        return;
     }
-}
-
-fn transform_slice_bounds(
-    buf_len: usize,
-    offset: usize,
-    length: Option<usize>,
-) -> Option<(usize, usize)> {
-    if offset > buf_len {
-        return None;
+    if require_active {
+        let groups: Vec<Vec<GuardSpec>> = schema
+            .checksums
+            .iter()
+            .map(|cs| cs.condition.clone().into_iter().collect())
+            .collect();
+        schema.inner_guards.push(GuardSpec::any_of(groups));
     }
-    let end = match length {
-        Some(len) => offset.checked_add(len)?,
-        None => buf_len,
-    };
-    if end > buf_len {
-        return None;
-    }
-    Some((offset, end))
-}
-
-fn apply_schema_transforms_forward(
-    transforms: &[TransformSpec],
-    bytes: &[u8],
-    hooks: &dyn SchemaHooks,
-) -> Option<Vec<u8>> {
-    let mut buf = bytes.to_vec();
-    for transform in transforms {
-        match transform {
-            TransformSpec::XorKeyMask {
-                offset,
-                length,
-                key,
-            } => {
-                if key.is_empty() {
-                    return None;
-                }
-                let (start, end) = transform_slice_bounds(buf.len(), *offset, *length)?;
-                for (i, b) in buf[start..end].iter_mut().enumerate() {
-                    *b ^= key[i % key.len()];
-                }
-            }
-            TransformSpec::DynamicRotate {
-                offset,
-                length,
-                seed,
-                step,
-            } => {
-                let (start, end) = transform_slice_bounds(buf.len(), *offset, *length)?;
-                for (i, b) in buf[start..end].iter_mut().enumerate() {
-                    let rot = u32::from(seed.wrapping_add((i as u8).wrapping_mul(*step)) & 7);
-                    *b = b.rotate_left(rot);
-                }
-            }
-            TransformSpec::EepromRev8 { offset, length } => {
-                let (start, end) = transform_slice_bounds(buf.len(), *offset, *length)?;
-                if !(end - start).is_multiple_of(8) {
-                    return None;
-                }
-                for chunk in buf[start..end].chunks_exact_mut(8) {
-                    chunk.reverse();
-                }
-            }
-            TransformSpec::Hook { name, params } => {
-                buf = hooks.transform_forward(name, &buf, params).ok()?;
-            }
-            _ => return None,
-        }
-    }
-    Some(buf)
-}
-
-fn filter_schema_for_bytes(
-    format: &Format,
-    schema: &mut SchemaDoc,
-    bytes: &[u8],
-    hooks: &dyn SchemaHooks,
-    require_active_checksum: bool,
-) -> Result<()> {
-    let Some(rules) = parse_declarative_schema_rules(format)? else {
-        return Ok(());
-    };
-    let sized = rules.by_size.get(&bytes.len());
-    let non_blank_map = sized
-        .map(|s| &s.slot_non_blank)
-        .unwrap_or(&rules.slot_non_blank);
-    let slot_guards_map = sized.map(|s| &s.slot_guards).unwrap_or(&rules.slot_guards);
-    let any_outer = sized
-        .map(|s| &s.any_outer_guards)
-        .unwrap_or(&rules.any_outer_guards);
-
-    if !any_outer.is_empty() {
-        if let Some(matched) = any_outer.iter().find(|group| {
-            group
-                .iter()
-                .all(|g| guard_matches_bytes(g, bytes, schema.endian))
-        }) {
-            schema.outer_guards.extend(matched.iter().cloned());
-        } else if let Some(first) = any_outer.first() {
-            schema.outer_guards.extend(first.iter().cloned());
-        }
-    }
-
-    let needs_logical = !non_blank_map.is_empty()
-        || !slot_guards_map.is_empty()
-        || schema.metadata.validator_hook.as_deref() == Some("ws_any_checksum_active");
-    let logical_buf = if needs_logical && !schema.transforms.is_empty() {
-        apply_schema_transforms_forward(&schema.transforms, bytes, hooks)
-    } else {
-        None
-    };
-    let logical = logical_buf.as_deref().unwrap_or(bytes);
-
-    if !non_blank_map.is_empty() || !slot_guards_map.is_empty() {
-        schema.checksums.retain(|cs| {
-            let nb_ok = non_blank_map
-                .get(&cs.name)
-                .is_none_or(|&range| slice_is_non_blank(logical, range));
-            let guards_ok = slot_guards_map.get(&cs.name).is_none_or(|guards| {
-                guards
-                    .iter()
-                    .all(|g| guard_matches_bytes(g, logical, schema.endian))
-            });
-            nb_ok && guards_ok
-        });
-    }
-
-    if schema.metadata.validator_hook.as_deref() == Some("ws_any_checksum_active") {
-        let any_active = schema.checksums.iter().any(|cs| {
-            cs.condition
-                .as_ref()
-                .is_none_or(|g| guard_matches_bytes(g, logical, schema.endian))
-        });
-        if !any_active {
-            if require_active_checksum {
-                schema
-                    .outer_guards
-                    .push(GuardSpec::ExactSize { bytes: usize::MAX });
-            }
-        } else {
-            schema.metadata.validator_hook = Some("ws_non_blank".to_owned());
-        }
-    }
-    Ok(())
+    schema.metadata.validator_hook = Some("ws_non_blank".to_owned());
 }
 
 /// Verify `bytes` against the schema translated from `format` (filtered to `bytes.len()`).
@@ -2920,7 +2790,7 @@ pub fn verify_via_schema(
     }
     let hooks = WsSaveHooks::with_context(context).with_raw_bytes(bytes);
     let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
-    filter_schema_for_bytes(format, &mut schema, bytes, &hooks, true)?;
+    apply_active_checksum_guard(&mut schema, true);
     Ok(formatkit_schema::verify(&schema, bytes, &hooks))
 }
 
@@ -2945,7 +2815,7 @@ pub fn decode_via_schema(
     }
     let hooks = WsSaveHooks::with_context(context).with_raw_bytes(bytes);
     let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
-    filter_schema_for_bytes(format, &mut schema, bytes, &hooks, true)?;
+    apply_active_checksum_guard(&mut schema, true);
     formatkit_schema::decode(&schema, bytes, &hooks).map_err(CoreError::from)
 }
 
@@ -2977,25 +2847,18 @@ pub fn patch_via_schema(
         return formatkit_schema::patch(&schema, bytes, edits, &hooks).map_err(CoreError::from);
     }
     let hooks = WsSaveHooks::with_context(context).with_raw_bytes(bytes);
-    let base_schema = def_to_schema_doc_for_len(format, bytes.len())?;
-    let mut pre_schema = base_schema.clone();
-    filter_schema_for_bytes(format, &mut pre_schema, bytes, &hooks, edits.is_empty())?;
+    let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
+    let deferred_active_check = !edits.is_empty()
+        && schema.metadata.validator_hook.as_deref() == Some("ws_any_checksum_active");
+    apply_active_checksum_guard(&mut schema, edits.is_empty());
     let patched =
-        formatkit_schema::patch(&pre_schema, bytes, edits, &hooks).map_err(CoreError::from)?;
-    if !edits.is_empty() {
+        formatkit_schema::patch(&schema, bytes, edits, &hooks).map_err(CoreError::from)?;
+    if deferred_active_check {
         let post_hooks = WsSaveHooks::with_context(context).with_raw_bytes(&patched);
-        let mut post_schema = base_schema;
-        filter_schema_for_bytes(format, &mut post_schema, &patched, &post_hooks, true)?;
-        let newly_activated = post_schema
-            .checksums
-            .iter()
-            .any(|cs| !pre_schema.checksums.iter().any(|p| p.name == cs.name));
-        let deferred_active_check =
-            pre_schema.metadata.validator_hook.as_deref() == Some("ws_any_checksum_active");
-        if newly_activated || deferred_active_check {
-            return formatkit_schema::patch(&post_schema, &patched, &[], &post_hooks)
-                .map_err(CoreError::from);
-        }
+        let mut post_schema = def_to_schema_doc_for_len(format, patched.len())?;
+        apply_active_checksum_guard(&mut post_schema, true);
+        return formatkit_schema::patch(&post_schema, &patched, &[], &post_hooks)
+            .map_err(CoreError::from);
     }
     Ok(patched)
 }
@@ -3023,7 +2886,7 @@ pub fn repair_via_schema_strict(
     }
     let hooks = WsSaveHooks::with_context(context).with_raw_bytes(bytes);
     let mut schema = def_to_schema_doc_for_len(format, bytes.len())?;
-    filter_schema_for_bytes(format, &mut schema, bytes, &hooks, true)?;
+    apply_active_checksum_guard(&mut schema, true);
     if schema.checksums.is_empty() {
         return Err(bad("schema declares no active checksums for strict repair"));
     }
@@ -3341,6 +3204,16 @@ mod tests {
     fn p1_3_guard_matches_bytes_supports_u24_and_schema_endian() {
         let le_bytes = [0x34, 0x12, 0xAB, 0x00];
         let be_bytes = [0xAB, 0x12, 0x34, 0x00];
+        let hooks = WsSaveHooks::new();
+        let verify_guard = |guard: GuardSpec, endian: Endian, raw: &[u8]| {
+            let mut schema = SchemaDoc::new(
+                "synthetic.guard_test",
+                endian,
+                BodySpec::SparseFields { fields: Vec::new() },
+            );
+            schema.outer_guards.push(guard);
+            formatkit_schema::verify(&schema, raw, &hooks).outer_guards_ok
+        };
 
         let guard_default_endian = GuardSpec::Version {
             offset: 0,
@@ -3348,26 +3221,22 @@ mod tests {
             endian: None,
             allowed: vec![0x00AB_1234],
         };
-        assert!(guard_matches_bytes(
-            &guard_default_endian,
-            &le_bytes,
-            Endian::Little
+        assert!(verify_guard(
+            guard_default_endian.clone(),
+            Endian::Little,
+            &le_bytes
         ));
-        assert!(!guard_matches_bytes(
-            &guard_default_endian,
-            &be_bytes,
-            Endian::Little
+        assert!(!verify_guard(
+            guard_default_endian.clone(),
+            Endian::Little,
+            &be_bytes
         ));
-        assert!(guard_matches_bytes(
-            &guard_default_endian,
-            &be_bytes,
-            Endian::Big
+        assert!(verify_guard(
+            guard_default_endian.clone(),
+            Endian::Big,
+            &be_bytes
         ));
-        assert!(!guard_matches_bytes(
-            &guard_default_endian,
-            &le_bytes,
-            Endian::Big
-        ));
+        assert!(!verify_guard(guard_default_endian, Endian::Big, &le_bytes));
 
         let guard_explicit_be = GuardSpec::Version {
             offset: 0,
@@ -3375,11 +3244,7 @@ mod tests {
             endian: Some(Endian::Big),
             allowed: vec![0x00AB_1234],
         };
-        assert!(guard_matches_bytes(
-            &guard_explicit_be,
-            &be_bytes,
-            Endian::Little
-        ));
+        assert!(verify_guard(guard_explicit_be, Endian::Little, &be_bytes));
     }
 
     #[test]

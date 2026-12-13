@@ -5,454 +5,111 @@ use crate::data::decode_asset;
 use crate::map::{
     Address, Anchor, Asset, AssetMap, CharmapSource, Codec, CodecParams, Confidence, Endian,
     Evidence, Form, Format, FreeRange, InlinePalette, Kind, Num, Reference, Relations, RomIdentity,
-    Screen, Signed, TileRef, MAX_ASSETS, MAX_MAP_BYTES, SCHEMA,
+    Screen, Signed, TileRef, MAX_MAP_BYTES, SCHEMA,
 };
 use crate::text::Charmaps;
 use crate::verify::{verify, Finding, VerifyReport};
 use crate::{check_identity, malformed, sha256_hex};
+pub use formatkit_asset_map::{
+    AssetMapValue, FormatkitAssetMapV1, FormatkitEndian, FormatkitEntry, FormatkitFingerprint,
+    FormatkitFreeSpace, FormatkitMapping, FormatkitMedia, FormatkitMediaKind, FormatkitOpaqueClass,
+    FormatkitReference, FormatkitStatus, MappingKind, MappingKind as FormatkitMappingKind,
+    StringOrVec, FORMATKIT_ASSET_MAP_SCHEMA as FORMATKIT_SCHEMA,
+    FORMATKIT_ASSET_MAP_VERSION as FORMATKIT_SCHEMA_VERSION,
+};
+pub use formatkit_core::shannon_entropy;
 use formatkit_core::Result;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use serde::{de::DeserializeOwned, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-pub const FORMATKIT_SCHEMA: &str = "formatkit.asset-map.v1";
-pub const FORMATKIT_SCHEMA_VERSION: u32 = 1;
 pub const KIT_NAME: &str = "swankit";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FormatkitMediaKind {
-    FlatRom,
-    FilesystemDisc,
-    FilesystemRom,
+type SharedMap = BTreeMap<String, AssetMapValue>;
+
+fn shared_section<T: DeserializeOwned>(shared: Option<&SharedMap>, key: &str) -> Result<Option<T>> {
+    let Some(val) = shared.and_then(|s| s.get(key)) else {
+        return Ok(None);
+    };
+    serde_json::from_value(val.to_json())
+        .map(Some)
+        .map_err(|e| malformed(format!("invalid shared.{key}: {e}")))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FormatkitFingerprint {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rom_sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pvd_sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub main_exe_sha256: Option<String>,
-}
+/// Convert all `mapped` entries of a [`FormatkitAssetMapV1`] document into an
+/// [`AssetMap`] for verification, extraction, and replacement.
+pub fn formatkit_v1_to_asset_map(doc: &FormatkitAssetMapV1) -> Result<AssetMap> {
+    doc.check_structure()?;
+    let sha256 = doc
+        .media
+        .fingerprint
+        .rom_sha256
+        .clone()
+        .ok_or_else(|| malformed("media.fingerprint.rom_sha256 is required for flat-rom"))?;
+    let total_bytes = doc
+        .media
+        .total_bytes
+        .ok_or_else(|| malformed("media.total_bytes is required for flat-rom"))?;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FormatkitMedia {
-    pub kind: FormatkitMediaKind,
-    pub fingerprint: FormatkitFingerprint,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub total_bytes: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_count: Option<u64>,
-}
+    let shared = doc.shared.as_ref();
+    let mut charmaps: BTreeMap<String, CharmapSource> =
+        shared_section(shared, "charmaps")?.unwrap_or_default();
+    let mut palettes: BTreeMap<String, InlinePalette> =
+        shared_section(shared, "palettes")?.unwrap_or_default();
+    let screens: Vec<Screen> = shared_section(shared, "screens")?.unwrap_or_default();
+    let schemas: BTreeMap<String, Value> = shared_section(shared, "schemas")?.unwrap_or_default();
+    let free_space_fills: Vec<Option<u64>> =
+        shared_section(shared, "free_space_fills")?.unwrap_or_default();
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FormatkitStatus {
-    Identified,
-    Mapped,
-    Opaque,
-    Unknown,
-}
+    let free_space: Vec<FreeRange> = doc
+        .free_space
+        .iter()
+        .enumerate()
+        .map(|(i, f)| FreeRange {
+            offset: Num(f.offset),
+            length: Num(f.size),
+            fill: free_space_fills.get(i).copied().flatten().map(Num),
+            note: f.note.clone(),
+        })
+        .collect();
 
-impl FormatkitStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Identified => "identified",
-            Self::Mapped => "mapped",
-            Self::Opaque => "opaque",
-            Self::Unknown => "unknown",
+    let mut assets = Vec::with_capacity(doc.entries.len());
+    for entry in &doc.entries {
+        if entry.status != FormatkitStatus::Mapped {
+            continue;
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FormatkitMappingKind {
-    RawImage,
-    RawAudio,
-    Compressed,
-    ExeIndexed,
-    Companion,
-    Opaque,
-}
-
-impl FormatkitMappingKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::RawImage => "raw-image",
-            Self::RawAudio => "raw-audio",
-            Self::Compressed => "compressed",
-            Self::ExeIndexed => "exe-indexed",
-            Self::Companion => "companion",
-            Self::Opaque => "opaque",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FormatkitOpaqueClass {
-    Script,
-    Collision,
-    Table,
-    Padding,
-    Bytecode,
-    Other,
-}
-
-/// A single non-empty string or a non-empty list of non-empty strings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum StringOrVec {
-    One(String),
-    Many(Vec<String>),
-}
-
-impl StringOrVec {
-    pub fn from_vec(mut items: Vec<String>) -> Option<Self> {
-        match items.len() {
-            0 => None,
-            1 => Some(Self::One(items.pop().unwrap())),
-            _ => Some(Self::Many(items)),
-        }
+        let offset = entry.offset.ok_or_else(|| {
+            malformed(format!(
+                "mapped entry {:?} is missing required offset",
+                entry.id
+            ))
+        })?;
+        assets.push(entry_to_asset(
+            entry,
+            offset,
+            &mut charmaps,
+            &mut palettes,
+            &schemas,
+        )?);
     }
 
-    pub fn first(&self) -> Option<&str> {
-        match self {
-            Self::One(s) => Some(s.as_str()),
-            Self::Many(v) => v.first().map(String::as_str),
-        }
-    }
-
-    pub fn as_vec(&self) -> Vec<&str> {
-        match self {
-            Self::One(s) => vec![s.as_str()],
-            Self::Many(v) => v.iter().map(String::as_str).collect(),
-        }
-    }
-
-    fn check(&self, field: &str) -> Result<()> {
-        match self {
-            Self::One(s) => {
-                if s.is_empty() {
-                    return Err(malformed(format!("{field} must not be empty")));
-                }
-            }
-            Self::Many(v) => {
-                if v.is_empty() {
-                    return Err(malformed(format!("{field} must not be an empty array")));
-                }
-                if v.iter().any(String::is_empty) {
-                    return Err(malformed(format!("{field} must not contain empty strings")));
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FormatkitFreeSpace {
-    pub offset: u64,
-    pub size: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bank: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct FormatkitShared {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub charmaps: Option<BTreeMap<String, CharmapSource>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub palettes: Option<BTreeMap<String, InlinePalette>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub screens: Option<Vec<Screen>>,
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-impl FormatkitShared {
-    pub fn is_empty(&self) -> bool {
-        self.charmaps.as_ref().is_none_or(BTreeMap::is_empty)
-            && self.palettes.as_ref().is_none_or(BTreeMap::is_empty)
-            && self.screens.as_ref().is_none_or(Vec::is_empty)
-            && self.extra.is_empty()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FormatkitEndian {
-    Le,
-    Be,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FormatkitReference {
-    pub at: u64,
-    pub width: u8,
-    pub endian: FormatkitEndian,
-    pub form: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shift: Option<i32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub add: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bank: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FormatkitMapping {
-    pub kind: FormatkitMappingKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub params: Option<Map<String, Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paired_with: Option<StringOrVec>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub relations: BTreeMap<String, StringOrVec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inner_format: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opaque_class: Option<FormatkitOpaqueClass>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evidence: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FormatkitEntry {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offset: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lba: Option<u64>,
-    pub size: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reserved_capacity: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sha256: Option<String>,
-    pub status: FormatkitStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub format_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entropy: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code_refs: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub references: Vec<FormatkitReference>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mapping: Option<FormatkitMapping>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verified: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FormatkitAssetMapV1 {
-    pub schema: String,
-    pub schema_version: u32,
-    pub kit: String,
-    pub media: FormatkitMedia,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub free_space: Vec<FormatkitFreeSpace>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shared: Option<FormatkitShared>,
-    pub entries: Vec<FormatkitEntry>,
-}
-
-impl FormatkitAssetMapV1 {
-    /// Parse and validate a `formatkit.asset-map.v1` JSON document.
-    pub fn from_json(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() > MAX_MAP_BYTES {
-            return Err(malformed("asset map exceeds 64 MiB"));
-        }
-        let doc: Self = serde_json::from_slice(bytes).map_err(|e| malformed(e.to_string()))?;
-        doc.check_structure()?;
-        Ok(doc)
-    }
-
-    pub fn to_json(&self) -> Result<Vec<u8>> {
-        let mut out = serde_json::to_vec_pretty(self).map_err(|e| malformed(e.to_string()))?;
-        out.push(b'\n');
-        Ok(out)
-    }
-
-    pub fn check_structure(&self) -> Result<()> {
-        if self.schema != FORMATKIT_SCHEMA {
-            return Err(malformed(format!("unsupported schema {:?}", self.schema)));
-        }
-        if self.schema_version != FORMATKIT_SCHEMA_VERSION {
-            return Err(malformed(format!(
-                "unsupported schema_version {}",
-                self.schema_version
-            )));
-        }
-        if self.kit.is_empty() {
-            return Err(malformed("kit must not be empty"));
-        }
-        if let Some(sha) = &self.media.fingerprint.rom_sha256 {
-            check_sha256("media.fingerprint.rom_sha256", sha)?;
-        }
-        if let Some(sha) = &self.media.fingerprint.pvd_sha256 {
-            check_sha256("media.fingerprint.pvd_sha256", sha)?;
-        }
-        if let Some(sha) = &self.media.fingerprint.main_exe_sha256 {
-            check_sha256("media.fingerprint.main_exe_sha256", sha)?;
-        }
-        if self.entries.len() > MAX_ASSETS {
-            return Err(malformed("too many entries"));
-        }
-        let mut ids = BTreeSet::new();
-        for entry in &self.entries {
-            if entry.id.is_empty() {
-                return Err(malformed("entry id must not be empty"));
-            }
-            if !ids.insert(entry.id.as_str()) {
-                return Err(malformed(format!("duplicate entry id {:?}", entry.id)));
-            }
-            if let Some(sha) = &entry.sha256 {
-                check_sha256(&format!("entry {} sha256", entry.id), sha)?;
-            }
-            if let Some(h) = entry.entropy {
-                if !h.is_finite() || !(0.0..=8.0).contains(&h) {
-                    return Err(malformed(format!(
-                        "entry {} entropy {} must be in 0.0..=8.0",
-                        entry.id, h
-                    )));
-                }
-            }
-            for (idx, r) in entry.references.iter().enumerate() {
-                if r.width < 1 {
-                    return Err(malformed(format!(
-                        "entry {} references[{idx}] width must be >= 1",
-                        entry.id
-                    )));
-                }
-                if r.form.is_empty() {
-                    return Err(malformed(format!(
-                        "entry {} references[{idx}] form must not be empty",
-                        entry.id
-                    )));
-                }
-            }
-            if let Some(mapping) = &entry.mapping {
-                if let Some(paired) = &mapping.paired_with {
-                    paired.check(&format!("entry {} mapping.paired_with", entry.id))?;
-                }
-                for (rel_key, rel_val) in &mapping.relations {
-                    rel_val.check(&format!("entry {} mapping.relations.{rel_key}", entry.id))?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Convert all `mapped` entries into an [`AssetMap`] for verification,
-    /// extraction, and replacement.
-    pub fn to_asset_map(&self) -> Result<AssetMap> {
-        self.check_structure()?;
-        let sha256 =
-            self.media.fingerprint.rom_sha256.clone().ok_or_else(|| {
-                malformed("media.fingerprint.rom_sha256 is required for flat-rom")
-            })?;
-        let total_bytes = self
-            .media
-            .total_bytes
-            .ok_or_else(|| malformed("media.total_bytes is required for flat-rom"))?;
-
-        let mut charmaps: BTreeMap<String, CharmapSource> = self
-            .shared
-            .as_ref()
-            .and_then(|s| s.charmaps.clone())
-            .unwrap_or_default();
-        let mut palettes: BTreeMap<String, InlinePalette> = self
-            .shared
-            .as_ref()
-            .and_then(|s| s.palettes.clone())
-            .unwrap_or_default();
-        let screens: Vec<Screen> = self
-            .shared
-            .as_ref()
-            .and_then(|s| s.screens.clone())
-            .unwrap_or_default();
-
-        let free_space_fills: Vec<Option<u64>> = self
-            .shared
-            .as_ref()
-            .and_then(|s| s.extra.get("free_space_fills"))
-            .map(|v| {
-                serde_json::from_value::<Vec<Option<u64>>>(v.clone())
-                    .map_err(|e| malformed(format!("invalid shared.free_space_fills: {e}")))
-            })
-            .transpose()?
-            .unwrap_or_default();
-
-        let free_space: Vec<FreeRange> = self
-            .free_space
-            .iter()
-            .enumerate()
-            .map(|(i, f)| FreeRange {
-                offset: Num(f.offset),
-                length: Num(f.size),
-                fill: free_space_fills.get(i).copied().flatten().map(Num),
-                note: f.note.clone(),
-            })
-            .collect();
-
-        let mut assets = Vec::new();
-
-        for entry in &self.entries {
-            if entry.status != FormatkitStatus::Mapped {
-                continue;
-            }
-            let offset = entry.offset.ok_or_else(|| {
-                malformed(format!(
-                    "mapped entry {:?} is missing required offset",
-                    entry.id
-                ))
-            })?;
-            let asset = entry_to_asset(entry, offset, &mut charmaps, &mut palettes)?;
-            assets.push(asset);
-        }
-
-        let map = AssetMap {
-            schema: SCHEMA.into(),
-            rom: RomIdentity {
-                sha256,
-                size: Num(total_bytes),
-                label: None,
-            },
-            charmaps,
-            palettes,
-            free_space,
-            coverage: None,
-            assets,
-            screens,
-        };
-        map.check_structure()?;
-        Ok(map)
-    }
-}
-
-impl std::str::FromStr for FormatkitAssetMapV1 {
-    type Err = formatkit_core::Error;
-
-    fn from_str(s: &str) -> Result<Self> {
-        Self::from_json(s.as_bytes())
-    }
+    let map = AssetMap {
+        schema: SCHEMA.into(),
+        rom: RomIdentity {
+            sha256,
+            size: Num(total_bytes),
+            label: None,
+        },
+        charmaps,
+        palettes,
+        free_space,
+        coverage: None,
+        assets,
+        screens,
+    };
+    map.check_structure()?;
+    Ok(map)
 }
 
 /// Either a legacy `swankit-asset-map/1` document or a universal
@@ -490,7 +147,7 @@ impl LoadedAssetMap {
     pub fn to_asset_map(&self) -> Result<AssetMap> {
         match self {
             Self::SwankitV1(map) => Ok(map.clone()),
-            Self::FormatkitV1(doc) => doc.to_asset_map(),
+            Self::FormatkitV1(doc) => formatkit_v1_to_asset_map(doc),
         }
     }
 
@@ -501,7 +158,7 @@ impl LoadedAssetMap {
             Self::SwankitV1(map) => verify(map, charmaps, rom),
             Self::FormatkitV1(doc) => {
                 doc.check_structure()?;
-                let asset_map = doc.to_asset_map()?;
+                let asset_map = formatkit_v1_to_asset_map(doc)?;
                 let mut report = verify(&asset_map, charmaps, rom)?;
                 let entry_by_id: BTreeMap<&str, &FormatkitEntry> =
                     doc.entries.iter().map(|e| (e.id.as_str(), e)).collect();
@@ -511,8 +168,14 @@ impl LoadedAssetMap {
                             .params
                             .as_ref()
                             .and_then(|p| p.get("relations"))
-                            .and_then(|r| r.get("palette"))
-                            .and_then(Value::as_str);
+                            .and_then(|r| match r {
+                                AssetMapValue::Object(obj) => obj.get("palette"),
+                                _ => None,
+                            })
+                            .and_then(|v| match v {
+                                AssetMapValue::String(s) => Some(s.as_str()),
+                                _ => None,
+                            });
                         let top_pal = mapping
                             .relations
                             .get("palette")
@@ -687,32 +350,6 @@ impl LoadedAssetMap {
     }
 }
 
-/// Compute Shannon entropy in bits per byte (`0.0..=8.0`).
-pub fn shannon_entropy(bytes: &[u8]) -> f64 {
-    if bytes.is_empty() {
-        return 0.0;
-    }
-    let mut counts = [0u64; 256];
-    for &b in bytes {
-        counts[usize::from(b)] += 1;
-    }
-    let len = bytes.len() as f64;
-    let mut entropy = 0.0f64;
-    for &c in &counts {
-        if c > 0 {
-            let p = c as f64 / len;
-            entropy -= p * p.log2();
-        }
-    }
-    let clamped = entropy.clamp(0.0, 8.0);
-    let rounded = (clamped * 1_000_000.0).round() / 1_000_000.0;
-    if rounded == 0.0 {
-        0.0
-    } else {
-        rounded
-    }
-}
-
 /// Neutral `format_id` for a WonderSwan asset.
 pub fn format_id_for(asset: &Asset) -> String {
     match asset.codec {
@@ -878,6 +515,16 @@ pub fn to_formatkit_v1(map: &AssetMap, rom: &[u8]) -> Result<FormatkitAssetMapV1
     to_formatkit_v1_with_charmaps(map, &charmaps, rom)
 }
 
+fn insert_param<T: Serialize>(
+    params: &mut BTreeMap<String, AssetMapValue>,
+    key: &str,
+    value: &T,
+) -> Result<()> {
+    let json = serde_json::to_value(value).map_err(|e| malformed(e.to_string()))?;
+    params.insert(key.into(), AssetMapValue::from_json(&json));
+    Ok(())
+}
+
 fn build_formatkit_entry(
     asset: &Asset,
     offset: u64,
@@ -895,79 +542,46 @@ fn build_formatkit_entry(
         .map(reference_to_formatkit)
         .collect();
 
-    let mut params = Map::new();
+    let mut params = BTreeMap::new();
     if asset.codec != Codec::Raw {
-        params.insert(
-            "codec".into(),
-            serde_json::to_value(asset.codec).map_err(|e| malformed(e.to_string()))?,
-        );
+        insert_param(&mut params, "codec", &asset.codec)?;
     }
     if asset.codec_params != CodecParams::default() {
-        params.insert(
-            "codec_params".into(),
-            serde_json::to_value(&asset.codec_params).map_err(|e| malformed(e.to_string()))?,
-        );
+        insert_param(&mut params, "codec_params", &asset.codec_params)?;
     }
     if let Some(schema) = &asset.format.schema {
-        params.insert("schema".into(), schema.clone());
+        params.insert("schema".into(), AssetMapValue::from_json(schema));
         let mut rest = asset.format.clone();
         rest.schema = None;
         if rest != Format::default() {
-            params.insert(
-                "format".into(),
-                serde_json::to_value(&rest).map_err(|e| malformed(e.to_string()))?,
-            );
+            insert_param(&mut params, "format", &rest)?;
         }
     } else if asset.format != Format::default() {
-        params.insert(
-            "format".into(),
-            serde_json::to_value(&asset.format).map_err(|e| malformed(e.to_string()))?,
-        );
+        insert_param(&mut params, "format", &asset.format)?;
     }
     if relations_need_params(&asset.relations) {
-        params.insert(
-            "relations".into(),
-            serde_json::to_value(&asset.relations).map_err(|e| malformed(e.to_string()))?,
-        );
+        insert_param(&mut params, "relations", &asset.relations)?;
     }
     if asset.references.iter().any(reference_needs_params) {
-        params.insert(
-            "references".into(),
-            serde_json::to_value(&asset.references).map_err(|e| malformed(e.to_string()))?,
-        );
+        insert_param(&mut params, "references", &asset.references)?;
     }
     if asset.references_complete {
-        params.insert("references_complete".into(), Value::Bool(true));
+        params.insert("references_complete".into(), AssetMapValue::Bool(true));
     }
     if !asset.overlaps.is_empty() {
-        params.insert(
-            "overlaps".into(),
-            serde_json::to_value(&asset.overlaps).map_err(|e| malformed(e.to_string()))?,
-        );
+        insert_param(&mut params, "overlaps", &asset.overlaps)?;
     }
     if let Some(addr) = &asset.address {
-        params.insert(
-            "address".into(),
-            serde_json::to_value(addr).map_err(|e| malformed(e.to_string()))?,
-        );
+        insert_param(&mut params, "address", addr)?;
     }
     if asset.confidence != Confidence::default() {
-        params.insert(
-            "confidence".into(),
-            serde_json::to_value(asset.confidence).map_err(|e| malformed(e.to_string()))?,
-        );
+        insert_param(&mut params, "confidence", &asset.confidence)?;
     }
     if asset.evidence != Evidence::default() {
-        params.insert(
-            "evidence".into(),
-            serde_json::to_value(&asset.evidence).map_err(|e| malformed(e.to_string()))?,
-        );
+        insert_param(&mut params, "evidence", &asset.evidence)?;
     }
     if !asset.inline_palettes.is_empty() {
-        params.insert(
-            "inline_palettes".into(),
-            serde_json::to_value(&asset.inline_palettes).map_err(|e| malformed(e.to_string()))?,
-        );
+        insert_param(&mut params, "inline_palettes", &asset.inline_palettes)?;
     }
 
     let evidence_str = summarize_evidence(&asset.evidence);
@@ -988,6 +602,7 @@ fn build_formatkit_entry(
         references: fk_references,
         mapping: Some(FormatkitMapping {
             kind: mkind,
+            schema_ref: None,
             params: if params.is_empty() {
                 None
             } else {
@@ -996,17 +611,34 @@ fn build_formatkit_entry(
             paired_with,
             relations: mapping_relations,
             inner_format: Some(asset.kind.name().into()),
+            codec: None,
             opaque_class,
             evidence: evidence_str,
+            notes: None,
         }),
         verified,
     })
 }
 
+fn set_shared_json<T: Serialize + ?Sized>(
+    shared: &mut BTreeMap<String, AssetMapValue>,
+    key: &str,
+    present: bool,
+    value: &T,
+) -> Result<()> {
+    if present {
+        let json = serde_json::to_value(value).map_err(|e| malformed(e.to_string()))?;
+        shared.insert(key.into(), AssetMapValue::from_json(&json));
+    } else {
+        shared.remove(key);
+    }
+    Ok(())
+}
+
 fn build_free_space_and_shared(
     map: &AssetMap,
-    existing_extra: Option<&Map<String, Value>>,
-) -> Result<(Vec<FormatkitFreeSpace>, Option<FormatkitShared>)> {
+    existing_shared: Option<&SharedMap>,
+) -> Result<(Vec<FormatkitFreeSpace>, Option<SharedMap>)> {
     let free_space: Vec<FormatkitFreeSpace> = map
         .free_space
         .iter()
@@ -1018,23 +650,32 @@ fn build_free_space_and_shared(
         })
         .collect();
 
-    let mut extra = existing_extra.cloned().unwrap_or_default();
+    let mut shared = existing_shared.cloned().unwrap_or_default();
     if map.free_space.iter().any(|f| f.fill.is_some()) {
         let fills: Vec<Option<u64>> = map.free_space.iter().map(|f| f.fill.map(|n| n.0)).collect();
-        extra.insert(
-            "free_space_fills".into(),
-            serde_json::to_value(fills).map_err(|e| malformed(e.to_string()))?,
-        );
+        set_shared_json(&mut shared, "free_space_fills", true, &fills)?;
     } else {
-        extra.remove("free_space_fills");
+        shared.remove("free_space_fills");
     }
+    set_shared_json(
+        &mut shared,
+        "charmaps",
+        !map.charmaps.is_empty(),
+        &map.charmaps,
+    )?;
+    set_shared_json(
+        &mut shared,
+        "palettes",
+        !map.palettes.is_empty(),
+        &map.palettes,
+    )?;
+    set_shared_json(
+        &mut shared,
+        "screens",
+        !map.screens.is_empty(),
+        &map.screens,
+    )?;
 
-    let shared = FormatkitShared {
-        charmaps: (!map.charmaps.is_empty()).then(|| map.charmaps.clone()),
-        palettes: (!map.palettes.is_empty()).then(|| map.palettes.clone()),
-        screens: (!map.screens.is_empty()).then(|| map.screens.clone()),
-        extra,
-    };
     Ok((free_space, (!shared.is_empty()).then_some(shared)))
 }
 
@@ -1145,8 +786,7 @@ pub fn update_formatkit_v1_after_replace(
         }
     }
 
-    let existing_extra = original.shared.as_ref().map(|s| &s.extra);
-    let (free_space, shared) = build_free_space_and_shared(updated_map, existing_extra)?;
+    let (free_space, shared) = build_free_space_and_shared(updated_map, original.shared.as_ref())?;
 
     let mut media = original.media.clone();
     media.fingerprint.rom_sha256 = Some(updated_map.rom.sha256.clone());
@@ -1287,7 +927,7 @@ fn relations_need_params(rel: &Relations) -> bool {
 fn reference_to_formatkit(r: &Reference) -> FormatkitReference {
     FormatkitReference {
         at: r.at.0,
-        width: r.width,
+        width: u32::from(r.width),
         endian: match r.endian {
             Endian::Little => FormatkitEndian::Le,
             Endian::Big => FormatkitEndian::Be,
@@ -1296,7 +936,7 @@ fn reference_to_formatkit(r: &Reference) -> FormatkitReference {
             Form::Linear => "linear".into(),
             Form::Far => "far".into(),
         },
-        shift: (r.shift != 0).then_some(i32::from(r.shift)),
+        shift: (r.shift != 0).then_some(i64::from(r.shift)),
         add: (r.add.0 != 0).then_some(r.add.0),
         bank: r.bank.map(|n| n.0),
         note: r.note.clone(),
@@ -1316,6 +956,12 @@ fn reference_needs_params(r: &Reference) -> bool {
 }
 
 fn formatkit_to_reference(r: &FormatkitReference, entry_id: &str) -> Result<Reference> {
+    let width = u8::try_from(r.width).map_err(|_| {
+        malformed(format!(
+            "{entry_id}: reference width {} must be in 1..=255",
+            r.width
+        ))
+    })?;
     let shift = match r.shift {
         Some(s) => u8::try_from(s).map_err(|_| {
             malformed(format!(
@@ -1335,7 +981,7 @@ fn formatkit_to_reference(r: &FormatkitReference, entry_id: &str) -> Result<Refe
     };
     Ok(Reference {
         at: Num(r.at),
-        width: r.width,
+        width,
         endian: match r.endian {
             FormatkitEndian::Le => Endian::Little,
             FormatkitEndian::Be => Endian::Big,
@@ -1372,13 +1018,6 @@ fn summarize_evidence(e: &Evidence) -> Option<String> {
     } else {
         Some(parts.join("; "))
     }
-}
-
-fn check_sha256(field: &str, s: &str) -> Result<()> {
-    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(malformed(format!("{field} must be 64 hexadecimal digits")));
-    }
-    Ok(())
 }
 
 fn kind_from_name(name: &str) -> Option<Kind> {
@@ -1456,15 +1095,13 @@ fn infer_kind(entry: &FormatkitEntry) -> Kind {
         Some(FormatkitMappingKind::RawImage) => Kind::Tiles,
         Some(FormatkitMappingKind::RawAudio) => Kind::Pcm,
         Some(FormatkitMappingKind::ExeIndexed) => Kind::PointerTable,
+        Some(FormatkitMappingKind::Schema) => Kind::DataTable,
         _ => Kind::Other,
     }
 }
 
-fn infer_codec(entry: &FormatkitEntry) -> Codec {
-    let Some(fid) = entry.format_id.as_deref() else {
-        return Codec::Raw;
-    };
-    match fid {
+fn codec_from_format_id(fid: &str) -> Option<Codec> {
+    Some(match fid {
         "ws.codec.lz-rle-7f" => Codec::LzRle7f,
         "ws.codec.lz-bits-16" => Codec::LzBits16,
         "ws.codec.lz-u8-zero" => Codec::LzU8Zero,
@@ -1530,8 +1167,28 @@ fn infer_codec(entry: &FormatkitEntry) -> Codec {
         "ws.codec.rle-bit7-ff" => Codec::RleBit7Ff,
         "ws.codec.lzss-token-be-msb11" => Codec::LzssTokenBeMsb11,
         "ws.codec.planar-rle-len16" => Codec::PlanarRleLen16,
-        _ => Codec::Raw,
+        _ => return None,
+    })
+}
+
+fn infer_codec(entry: &FormatkitEntry) -> Codec {
+    entry
+        .format_id
+        .as_deref()
+        .and_then(codec_from_format_id)
+        .unwrap_or(Codec::Raw)
+}
+
+fn parse_mapping_codec(codec: &str, entry_id: &str) -> Result<Codec> {
+    if let Ok(parsed) = serde_json::from_value::<Codec>(Value::String(codec.to_owned())) {
+        return Ok(parsed);
     }
+    if let Some(parsed) = codec_from_format_id(codec) {
+        return Ok(parsed);
+    }
+    Err(malformed(format!(
+        "{entry_id}: unsupported mapping.codec {codec:?}"
+    )))
 }
 
 fn infer_format(entry: &FormatkitEntry) -> Format {
@@ -1567,35 +1224,37 @@ fn infer_format(entry: &FormatkitEntry) -> Format {
     format
 }
 
-fn parse_param<T: serde::de::DeserializeOwned>(
-    params: Option<&Map<String, Value>>,
+fn parse_param<T: DeserializeOwned>(
+    params: Option<&BTreeMap<String, AssetMapValue>>,
     key: &str,
     entry_id: &str,
 ) -> Result<Option<T>> {
     let Some(val) = params.and_then(|p| p.get(key)) else {
         return Ok(None);
     };
-    serde_json::from_value(val.clone())
+    serde_json::from_value(val.to_json())
         .map(Some)
         .map_err(|e| malformed(format!("{entry_id}: invalid mapping.params.{key}: {e}")))
 }
 
-fn parse_byte_seq_value(val: &Value, label: &str) -> Result<Vec<u8>> {
+fn parse_byte_seq_value(val: &AssetMapValue, label: &str) -> Result<Vec<u8>> {
     match val {
-        Value::Array(items) => {
+        AssetMapValue::Array(items) => {
             let mut out = Vec::with_capacity(items.len());
             for item in items {
-                let n = item
-                    .as_u64()
-                    .and_then(|v| u8::try_from(v).ok())
-                    .ok_or_else(|| {
-                        malformed(format!("{label}: byte array elements must be 0..=255"))
-                    })?;
+                let n = match item {
+                    AssetMapValue::UInt(v) => u8::try_from(*v).ok(),
+                    AssetMapValue::Int(v) => u8::try_from(*v).ok(),
+                    _ => None,
+                }
+                .ok_or_else(|| {
+                    malformed(format!("{label}: byte array elements must be 0..=255"))
+                })?;
                 out.push(n);
             }
             Ok(out)
         }
-        Value::String(s) => {
+        AssetMapValue::String(s) => {
             let trimmed = s.trim();
             if trimmed.is_empty() {
                 return Ok(Vec::new());
@@ -1639,7 +1298,7 @@ fn parse_byte_seq_value(val: &Value, label: &str) -> Result<Vec<u8>> {
 }
 
 fn parse_byte_seq_param(
-    params: Option<&Map<String, Value>>,
+    params: Option<&BTreeMap<String, AssetMapValue>>,
     key: &str,
     entry_id: &str,
 ) -> Result<Option<Vec<u8>>> {
@@ -1650,18 +1309,18 @@ fn parse_byte_seq_param(
 }
 
 fn parse_byte_seq_list_param(
-    params: Option<&Map<String, Value>>,
+    params: Option<&BTreeMap<String, AssetMapValue>>,
     key: &str,
     entry_id: &str,
 ) -> Result<Option<Vec<Vec<u8>>>> {
     let Some(val) = params.and_then(|p| p.get(key)) else {
         return Ok(None);
     };
-    let items = val.as_array().ok_or_else(|| {
-        malformed(format!(
+    let AssetMapValue::Array(items) = val else {
+        return Err(malformed(format!(
             "{entry_id}: mapping.params.{key} must be an array of byte sequences"
-        ))
-    })?;
+        )));
+    };
     let mut out = Vec::with_capacity(items.len());
     for (idx, item) in items.iter().enumerate() {
         out.push(parse_byte_seq_value(
@@ -1672,16 +1331,40 @@ fn parse_byte_seq_list_param(
     Ok(Some(out))
 }
 
+fn resolve_schema_ref(
+    schema_ref: &str,
+    schemas: &BTreeMap<String, Value>,
+    entry_id: &str,
+) -> Result<Value> {
+    let Some(name) = schema_ref.strip_prefix("shared.schemas.") else {
+        return Err(malformed(format!(
+            "{entry_id}: unsupported mapping.schema_ref {schema_ref:?} (expected \"shared.schemas.<name>\")"
+        )));
+    };
+    schemas.get(name).cloned().ok_or_else(|| {
+        malformed(format!(
+            "{entry_id}: mapping.schema_ref {schema_ref:?} not found in shared.schemas"
+        ))
+    })
+}
+
 fn entry_to_asset(
     entry: &FormatkitEntry,
     offset: u64,
     charmaps: &mut BTreeMap<String, CharmapSource>,
     palettes: &mut BTreeMap<String, InlinePalette>,
+    schemas: &BTreeMap<String, Value>,
 ) -> Result<Asset> {
-    let params = entry.mapping.as_ref().and_then(|m| m.params.as_ref());
+    let mapping = entry.mapping.as_ref();
+    let params = mapping.and_then(|m| m.params.as_ref());
     let kind = infer_kind(entry);
-    let codec =
-        parse_param::<Codec>(params, "codec", &entry.id)?.unwrap_or_else(|| infer_codec(entry));
+    let codec = match parse_param::<Codec>(params, "codec", &entry.id)? {
+        Some(c) => c,
+        None => match mapping.and_then(|m| m.codec.as_deref()) {
+            Some(c) => parse_mapping_codec(c, &entry.id)?,
+            None => infer_codec(entry),
+        },
+    };
     let mut codec_params =
         parse_param::<CodecParams>(params, "codec_params", &entry.id)?.unwrap_or_default();
     if codec_params.header_bytes.is_none() {
@@ -1735,9 +1418,20 @@ fn entry_to_asset(
     if format.schema.is_none() {
         format.schema = parse_param::<Value>(params, "schema", &entry.id)?;
     }
+    if format.schema.is_none() {
+        if let Some(schema_ref) = mapping.and_then(|m| m.schema_ref.as_deref()) {
+            format.schema = Some(resolve_schema_ref(schema_ref, schemas, &entry.id)?);
+        }
+    }
     if entry.format_id.as_deref() == Some("ws.data.schema") && format.schema.is_none() {
         return Err(malformed(format!(
             "{}: ws.data.schema requires mapping.params.schema",
+            entry.id
+        )));
+    }
+    if mapping.is_some_and(|m| m.kind == MappingKind::Schema) && format.schema.is_none() {
+        return Err(malformed(format!(
+            "{}: mapping.kind = \"schema\" requires mapping.params.schema or mapping.schema_ref",
             entry.id
         )));
     }
@@ -1851,9 +1545,11 @@ fn entry_to_asset(
         parse_param::<Confidence>(params, "confidence", &entry.id)?.unwrap_or_default();
     let mut evidence = parse_param::<Evidence>(params, "evidence", &entry.id)?.unwrap_or_default();
     if evidence == Evidence::default() {
-        if let Some(ev) = entry.mapping.as_ref().and_then(|m| m.evidence.as_ref()) {
+        if let Some(ev) = mapping.and_then(|m| m.evidence.as_ref().or(m.notes.as_ref())) {
             evidence.notes = Some(ev.clone());
         }
+    } else if evidence.notes.is_none() {
+        evidence.notes = mapping.and_then(|m| m.notes.clone());
     }
     if evidence.loader.is_none() {
         if let Some(loader) = entry.code_refs.as_ref().and_then(|r| r.first()) {
@@ -1908,4 +1604,111 @@ fn entry_to_asset(
         inline_palettes,
         format_id,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fix_checksum;
+    use crate::verify::verify;
+    use serde_json::json;
+
+    #[test]
+    fn formatkit_v1_supports_schema_mapping_schema_ref_codec_notes_and_wide_refs() {
+        let mut rom = vec![0x00u8; 65536];
+        // Compressed raw-ish payload via ws-lz-rle-7f at 0x0100, referenced via shift=4 pointer at 0x10.
+        rom[0x10..0x12].copy_from_slice(&0x0010u16.to_le_bytes());
+        let lz_payload = ws_compress::lz_rle_7f::encode(&[0xABu8; 16]).unwrap();
+        rom[0x0100..0x0100 + lz_payload.len()].copy_from_slice(&lz_payload);
+        // 4-byte record table at 0x0200.
+        rom[0x0200..0x0204].copy_from_slice(&[1, 0, 42, 0]);
+        fix_checksum(&mut rom).unwrap();
+        let sha = sha256_hex(&rom);
+
+        let schema_json = json!({
+            "schema_version": "formatkit.schema/1",
+            "id": "synthetic.pair",
+            "endian": "little",
+            "coverage": "exact",
+            "body": {
+                "kind": "sparse_fields",
+                "fields": [
+                    { "name": "a", "offset": 0, "field_type": { "kind": "u16" } },
+                    { "name": "b", "offset": 2, "field_type": { "kind": "u16" } }
+                ]
+            }
+        });
+
+        let doc_json = json!({
+            "schema": FORMATKIT_SCHEMA,
+            "schema_version": FORMATKIT_SCHEMA_VERSION,
+            "kit": "synthetic-kit",
+            "media": {
+                "kind": "flat-rom",
+                "fingerprint": { "rom_sha256": sha },
+                "total_bytes": rom.len()
+            },
+            "shared": {
+                "schemas": {
+                    "pair": schema_json
+                }
+            },
+            "entries": [
+                {
+                    "id": "schema_entry",
+                    "offset": 0x0200,
+                    "size": 4,
+                    "status": "mapped",
+                    "mapping": {
+                        "kind": "schema",
+                        "schema_ref": "shared.schemas.pair",
+                        "notes": "schema ref test"
+                    }
+                },
+                {
+                    "id": "codec_entry",
+                    "offset": 0x0100,
+                    "size": lz_payload.len(),
+                    "status": "mapped",
+                    "mapping": {
+                        "kind": "compressed",
+                        "inner_format": "tiles",
+                        "codec": "ws-lz-rle-7f",
+                        "notes": "codec field test"
+                    },
+                    "references": [
+                        { "at": 0x10, "width": 2, "endian": "le", "form": "linear", "shift": 4 }
+                    ]
+                }
+            ]
+        });
+
+        let doc = FormatkitAssetMapV1::from_json(doc_json.to_string().as_bytes()).unwrap();
+        let map = formatkit_v1_to_asset_map(&doc).unwrap();
+        let schema_asset = map.asset("schema_entry").unwrap();
+        assert_eq!(schema_asset.kind, Kind::DataTable);
+        assert!(schema_asset.format.schema.is_some());
+        assert_eq!(
+            schema_asset.evidence.notes.as_deref(),
+            Some("schema ref test")
+        );
+
+        let codec_asset = map.asset("codec_entry").unwrap();
+        assert_eq!(codec_asset.codec, Codec::LzRle7f);
+        assert_eq!(codec_asset.references[0].width, 2);
+        assert_eq!(codec_asset.references[0].shift, 4);
+        assert_eq!(
+            codec_asset.evidence.notes.as_deref(),
+            Some("codec field test")
+        );
+
+        let rep = verify(&map, &Charmaps::default(), &rom).unwrap();
+        assert!(rep.ok(), "verify failed: {:?}", rep.errors);
+
+        // Width > u8::MAX on FormatkitReference is cleanly rejected on AssetMap conversion.
+        let mut bad = doc.clone();
+        bad.entries[1].references[0].width = 300;
+        let err = formatkit_v1_to_asset_map(&bad).unwrap_err();
+        assert!(err.to_string().contains("reference width"));
+    }
 }

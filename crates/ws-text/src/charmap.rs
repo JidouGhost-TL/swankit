@@ -728,7 +728,11 @@ impl CharacterMap {
             .flat_map(|t| t.bytes.iter().copied())
             .collect();
         if !middle.is_empty() {
-            let encoded = self.encode(middle, limits.input_bytes)?;
+            let encoded = if !old.terminated || tail < tokens.len() {
+                self.encode_without_terminator(middle, limits.input_bytes)?
+            } else {
+                self.encode(middle, limits.input_bytes)?
+            };
             let mut fresh = self.decode(&encoded, limits)?.tokens;
             if tail < tokens.len() && fresh.last().is_some_and(|t| t.text.is_empty()) {
                 // Drop the canonical end appended to the fragment; the source suffix ends it.
@@ -788,16 +792,33 @@ impl CharacterMap {
     /// order; token encoding retains the original bytes. Append a canonical end
     /// when the definition has one. Validation catches context/alias changes.
     pub fn encode(&self, text: &str, maximum_bytes: usize) -> Result<Vec<u8>> {
+        self.encode_with_end_control(text, maximum_bytes, true)
+    }
+
+    /// Encode readable cell text canonically without auto-appending a silent
+    /// trailing end control. Explicit terminating controls in `text` are kept.
+    pub fn encode_without_terminator(&self, text: &str, maximum_bytes: usize) -> Result<Vec<u8>> {
+        self.encode_with_end_control(text, maximum_bytes, false)
+    }
+
+    fn encode_with_end_control(
+        &self,
+        text: &str,
+        maximum_bytes: usize,
+        append_silent_end: bool,
+    ) -> Result<Vec<u8>> {
         limit("text to encode", text.len(), 262144)?;
         if let Some(shared) = &self.shared {
-            let bytes = shared.encode_with_limits(
-                text,
-                CharmapLimits {
-                    max_input_bytes: 262144,
-                    max_output_bytes: maximum_bytes,
-                    ..CharmapLimits::default()
-                },
-            )?;
+            let charmap_limits = CharmapLimits {
+                max_input_bytes: 262144,
+                max_output_bytes: maximum_bytes,
+                ..CharmapLimits::default()
+            };
+            let bytes = if append_silent_end {
+                shared.encode_with_limits(text, charmap_limits)?
+            } else {
+                shared.encode_without_terminator_with_limits(text, charmap_limits)?
+            };
             let got = self.decode(
                 &bytes,
                 TextLimits {
@@ -903,7 +924,7 @@ impl CharacterMap {
                 },
             )?
             .terminated;
-        if !already_ended {
+        if append_silent_end && !already_ended {
             if let Some(c) = d
                 .controls
                 .iter()

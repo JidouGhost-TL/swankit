@@ -976,7 +976,7 @@ impl AssetMap {
             }
             crate::formatkit::FORMATKIT_SCHEMA => {
                 let doc = crate::formatkit::FormatkitAssetMapV1::from_json(bytes)?;
-                doc.to_asset_map()
+                crate::formatkit::formatkit_v1_to_asset_map(&doc)
             }
             other => Err(malformed(format!("unsupported schema {other:?}"))),
         }

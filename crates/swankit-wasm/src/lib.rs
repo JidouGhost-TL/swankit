@@ -3470,10 +3470,11 @@ mod tests {
 
     #[test]
     fn replace_asset_with_kind_preserves_non_mapped_entries_and_english_script_sjis() {
+        use std::collections::BTreeMap;
         use ws_assets::formatkit::{
-            FormatkitAssetMapV1, FormatkitEntry, FormatkitFingerprint, FormatkitMapping,
-            FormatkitMappingKind, FormatkitMedia, FormatkitMediaKind, FormatkitOpaqueClass,
-            FormatkitStatus, FORMATKIT_SCHEMA, FORMATKIT_SCHEMA_VERSION,
+            AssetMapValue, FormatkitAssetMapV1, FormatkitEntry, FormatkitFingerprint,
+            FormatkitMapping, FormatkitMappingKind, FormatkitMedia, FormatkitMediaKind,
+            FormatkitOpaqueClass, FormatkitStatus, FORMATKIT_SCHEMA, FORMATKIT_SCHEMA_VERSION,
         };
 
         let mut rom = vec![0xFFu8; 64 * 1024];
@@ -3485,13 +3486,13 @@ mod tests {
         rom[offset..offset + payload.len()].copy_from_slice(&payload);
         ws_assets::fix_checksum(&mut rom).unwrap();
 
-        let mut params = serde_json::Map::new();
+        let mut params = BTreeMap::new();
         params.insert(
             "format".into(),
-            json!({
+            AssetMapValue::from_json(&json!({
                 "text_format": "script-sjis",
                 "terminators": [[0]]
-            }),
+            })),
         );
 
         let doc = FormatkitAssetMapV1 {
@@ -3526,12 +3527,15 @@ mod tests {
                     references: Vec::new(),
                     mapping: Some(FormatkitMapping {
                         kind: FormatkitMappingKind::Opaque,
+                        schema_ref: None,
                         params: Some(params),
                         paired_with: None,
                         relations: Default::default(),
                         inner_format: Some("text".into()),
+                        codec: None,
                         opaque_class: Some(FormatkitOpaqueClass::Script),
                         evidence: None,
+                        notes: None,
                     }),
                     verified: Some(true),
                 },

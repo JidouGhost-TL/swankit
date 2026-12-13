@@ -32,11 +32,12 @@ pub use extract::{
     render_font_with_options, ExtractOptions, ExtractedFile, Extraction,
 };
 pub use formatkit::{
-    shannon_entropy, to_formatkit_v1, to_formatkit_v1_unverified, to_formatkit_v1_with_charmaps,
-    update_formatkit_v1_after_replace, FormatkitAssetMapV1, FormatkitEndian, FormatkitEntry,
-    FormatkitFingerprint, FormatkitFreeSpace, FormatkitMapping, FormatkitMappingKind,
-    FormatkitMedia, FormatkitMediaKind, FormatkitOpaqueClass, FormatkitReference, FormatkitShared,
-    FormatkitStatus, LoadedAssetMap, StringOrVec, FORMATKIT_SCHEMA, FORMATKIT_SCHEMA_VERSION,
+    formatkit_v1_to_asset_map, shannon_entropy, to_formatkit_v1, to_formatkit_v1_unverified,
+    to_formatkit_v1_with_charmaps, update_formatkit_v1_after_replace, AssetMapValue,
+    FormatkitAssetMapV1, FormatkitEndian, FormatkitEntry, FormatkitFingerprint, FormatkitFreeSpace,
+    FormatkitMapping, FormatkitMappingKind, FormatkitMedia, FormatkitMediaKind,
+    FormatkitOpaqueClass, FormatkitReference, FormatkitStatus, LoadedAssetMap, MappingKind,
+    StringOrVec, FORMATKIT_SCHEMA, FORMATKIT_SCHEMA_VERSION,
 };
 pub use gfx::{
     grayscale_rgba, is_vertical_rom, palette_colors, parse_palette_override, parse_tile_order,

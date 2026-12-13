@@ -10,18 +10,19 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-formatkit-core = "=0.2.3"
-formatkit-layout = "=0.2.3"
-formatkit-catalog = "=0.2.3"
-formatkit-runtime = "=0.2.3"
-formatkit-pixel = "=0.2.3"
-formatkit-codec = { version = "=0.2.3", default-features = false, features = ["std"] }
-formatkit-image = { version = "=0.2.3", default-features = false, features = ["std", "png"] }
-formatkit-audio = { version = "=0.2.3", default-features = false, features = ["std", "wav"] }
-formatkit-corpus = "=0.2.3"
-formatkit-corpus-test = "=0.2.3"
-formatkit-patch = "=0.2.3"
-formatkit-schema = { version = "=0.2.3", default-features = false, features = ["std", "serde", "json", "csv"] }
+formatkit-core = "=0.2.4"
+formatkit-layout = "=0.2.4"
+formatkit-catalog = "=0.2.4"
+formatkit-runtime = "=0.2.4"
+formatkit-pixel = "=0.2.4"
+formatkit-codec = { version = "=0.2.4", default-features = false, features = ["std"] }
+formatkit-image = { version = "=0.2.4", default-features = false, features = ["std", "png"] }
+formatkit-audio = { version = "=0.2.4", default-features = false, features = ["std", "wav"] }
+formatkit-corpus = "=0.2.4"
+formatkit-corpus-test = "=0.2.4"
+formatkit-patch = "=0.2.4"
+formatkit-schema = { version = "=0.2.4", default-features = false, features = ["std", "serde", "json", "csv"] }
+formatkit-asset-map = { version = "=0.2.4", default-features = false, features = ["serde", "json"] }
 
 [profile.release]
 opt-level = "z"

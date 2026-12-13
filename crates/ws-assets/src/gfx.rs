@@ -7,10 +7,11 @@ use crate::map::{parse_rgb, Asset, AssetMap, Kind, Layer, SpriteLayer, Window};
 use crate::text::Charmaps;
 use formatkit_core::{Endian, Error, Image, Result};
 use formatkit_pixel::{
-    blit_indexed_tile_8x8, compose_grid_atlas, grayscale_palette, nearest_palette_index,
-    render_palette_swatch_into as fk_render_palette_swatch_into, unpack_planar_tile_8x8_into,
-    BitOrder, GridAtlasLayout, IndexedTileBlit, PackError, PaletteDistanceMetric,
-    PaletteSwatchLayout, Pixel16Format, PlanarPlanes,
+    analyze_tile_usage, blit_indexed_tile_8x8, compose_grid_atlas, grayscale_palette,
+    nearest_palette_index, render_palette_swatch_into as fk_render_palette_swatch_into,
+    rotate_rgba, unpack_planar_tile_8x8_into, BitOrder, GridAtlasLayout, IndexedTileBlit,
+    PackError, PaletteDistanceMetric, PaletteSwatchLayout, Pixel16Format, PlanarPlanes, RgbaView,
+    Rotation,
 };
 use std::collections::BTreeMap;
 use ws_gfx::{
@@ -1647,7 +1648,9 @@ pub fn tile_usage_with(
     } else {
         (c.width, c.height)
     };
-    let mut by_tile: BTreeMap<u16, Vec<TileCellPos>> = BTreeMap::new();
+    let indices: Vec<u32> = c.entries.iter().map(|e| u32::from(e.tile)).collect();
+    let usage = analyze_tile_usage(&indices);
+    let mut cells_by_tile: BTreeMap<u16, Vec<TileCellPos>> = BTreeMap::new();
     for (idx, entry) in c.entries.iter().enumerate() {
         let col = idx % c.width;
         let row = idx / c.width;
@@ -1659,40 +1662,38 @@ pub fn tile_usage_with(
         } else {
             TileCellPos { col, row }
         };
-        by_tile.entry(entry.tile).or_default().push(pos);
+        cells_by_tile.entry(entry.tile).or_default().push(pos);
     }
-    let mut shared_tiles = Vec::new();
-    let mut unique_tiles = Vec::new();
-    for (tile, mut positions) in by_tile {
-        if rotate {
+    if rotate {
+        for positions in cells_by_tile.values_mut() {
             positions.sort_by_key(|p| (p.row, p.col));
         }
-        let count = positions.len();
-        let entry = TileUsageEntry {
-            tile,
-            count,
-            cells: positions,
-        };
-        if count > 1 {
-            shared_tiles.push(entry);
-        } else {
-            unique_tiles.push(entry);
-        }
     }
+    let mut build_entry = |tile_u32: u32, count: usize| {
+        let tile = tile_u32 as u16;
+        let cells = cells_by_tile.remove(&tile).unwrap_or_default();
+        TileUsageEntry { tile, count, cells }
+    };
+    let mut shared_tiles: Vec<TileUsageEntry> = usage
+        .shared_tiles
+        .iter()
+        .map(|&t| build_entry(t, usage.counts[&t]))
+        .collect();
     shared_tiles.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tile.cmp(&b.tile)));
-    unique_tiles.sort_by_key(|e| e.tile);
-    let distinct_tiles = shared_tiles.len() + unique_tiles.len();
-    let shared_count = shared_tiles.len();
-    let unique_count = unique_tiles.len();
+    let unique_tiles: Vec<TileUsageEntry> = usage
+        .unique_tiles
+        .iter()
+        .map(|&t| build_entry(t, 1))
+        .collect();
     Ok(TileUsageReport {
         id: asset.id.clone(),
         width: out_width,
         height: out_height,
         upright_rotated: rotate,
-        total_cells: c.entries.len(),
-        distinct_tiles,
-        shared_count,
-        unique_count,
+        total_cells: usage.total_cells,
+        distinct_tiles: usage.counts.len(),
+        shared_count: shared_tiles.len(),
+        unique_count: unique_tiles.len(),
         shared_tiles,
         unique_tiles,
     })
@@ -1705,42 +1706,19 @@ pub fn is_vertical_rom(rom: &[u8]) -> bool {
         .is_some_and(|h| h.orientation() == ws_rom::Orientation::Vertical)
 }
 
+fn rotate_image(image: &Image, rot: Rotation) -> Result<Image> {
+    let (new_w, new_h) = rot.rotated_dimensions(image.width, image.height);
+    let _ = Image::try_rgba_buffer(new_w, new_h, MAX_IMAGE_BYTES, "rotated image")?;
+    let view = RgbaView::from_image(image).map_err(|e| malformed(e.to_string()))?;
+    rotate_rgba(view, rot).map_err(|e| malformed(e.to_string()))
+}
+
 /// Rotate an RGBA8 image 90 degrees counter-clockwise (native vertical WonderSwan -> upright).
 pub fn rotate_ccw_90(image: &Image) -> Result<Image> {
-    let w = image.width as usize;
-    let h = image.height as usize;
-    let new_w = image.height;
-    let new_h = image.width;
-    let mut rgba = Image::try_rgba_buffer(new_w, new_h, MAX_IMAGE_BYTES, "rotated image")?;
-    rgba.resize(Image::rgba_len(new_w, new_h)?, 0);
-    for y in 0..h {
-        for x in 0..w {
-            let src = (y * w + x) * 4;
-            let dst_x = y;
-            let dst_y = w - 1 - x;
-            let dst = (dst_y * h + dst_x) * 4;
-            rgba[dst..dst + 4].copy_from_slice(&image.rgba[src..src + 4]);
-        }
-    }
-    Image::try_new(new_w, new_h, rgba)
+    rotate_image(image, Rotation::Ccw90)
 }
 
 /// Rotate an RGBA8 image 90 degrees clockwise (upright -> native vertical WonderSwan).
 pub fn rotate_cw_90(image: &Image) -> Result<Image> {
-    let w = image.width as usize;
-    let h = image.height as usize;
-    let new_w = image.height;
-    let new_h = image.width;
-    let mut rgba = Image::try_rgba_buffer(new_w, new_h, MAX_IMAGE_BYTES, "rotated image")?;
-    rgba.resize(Image::rgba_len(new_w, new_h)?, 0);
-    for y in 0..h {
-        for x in 0..w {
-            let src = (y * w + x) * 4;
-            let dst_x = h - 1 - y;
-            let dst_y = x;
-            let dst = (dst_y * h + dst_x) * 4;
-            rgba[dst..dst + 4].copy_from_slice(&image.rgba[src..src + 4]);
-        }
-    }
-    Image::try_new(new_w, new_h, rgba)
+    rotate_image(image, Rotation::Cw90)
 }

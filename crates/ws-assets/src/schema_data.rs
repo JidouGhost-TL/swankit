@@ -216,193 +216,6 @@ fn json_to_bytes(items: &[JsonValue]) -> Vec<u8> {
         .collect()
 }
 
-fn is_indexed_collection_key(prefix: &str) -> bool {
-    let tail = prefix.rsplit('.').next().unwrap_or(prefix);
-    matches!(tail, "rows" | "lut" | "entries" | "records")
-}
-
-/// Diff `edited` (a full or partial decoded value JSON) directly against `orig`
-/// (the decoded [`SchemaValue`] of the original bytes) to synthesize minimal
-/// [`FieldEdit`]s while conserving all untouched bytes and preserving exact
-/// schema value types (`Bytes` vs `Array`, `TextEntry`, `Flags`, etc.).
-fn collect_value_edits(
-    prefix: &str,
-    orig: &SchemaValue,
-    edited: &JsonValue,
-    asset_id: &str,
-    out: &mut Vec<FieldEdit>,
-) -> Result<()> {
-    match orig {
-        SchemaValue::TextEntry { raw, text } => {
-            if let Some(s) = edited.as_str() {
-                if text.as_deref() != Some(s) {
-                    out.push(FieldEdit::new(prefix, SchemaValue::String(s.to_owned())));
-                }
-                return Ok(());
-            }
-            if let Some(m) = edited.as_object() {
-                let mut recognized = false;
-                if let Some(text_val) = m.get("text") {
-                    recognized = true;
-                    if let Some(s) = text_val.as_str() {
-                        if text.as_deref() != Some(s) {
-                            out.push(FieldEdit::new(prefix, SchemaValue::String(s.to_owned())));
-                            return Ok(());
-                        }
-                    } else if text_val.is_null() && text.is_none() {
-                        // unchanged null text
-                    } else {
-                        return Err(malformed(format!(
-                            "{asset_id}: unsupported replacement for text entry `{prefix}`"
-                        )));
-                    }
-                }
-                if let Some(JsonValue::Array(arr)) = m.get("raw") {
-                    if is_byte_array(arr) {
-                        recognized = true;
-                        let new_raw = json_to_bytes(arr);
-                        if new_raw != *raw {
-                            out.push(FieldEdit::new(prefix, SchemaValue::Bytes(new_raw)));
-                            return Ok(());
-                        }
-                    }
-                }
-                if recognized {
-                    return Ok(());
-                }
-            }
-            Err(malformed(format!(
-                "{asset_id}: unsupported replacement for text entry `{prefix}`"
-            )))
-        }
-        SchemaValue::Flags { raw, .. } => {
-            if let Some(u) = edited.as_u64() {
-                if u != *raw {
-                    out.push(FieldEdit::new(prefix, SchemaValue::UInt(u)));
-                }
-                return Ok(());
-            }
-            if let Some(m) = edited.as_object() {
-                if let Some(u) = m.get("raw").and_then(JsonValue::as_u64) {
-                    if u != *raw {
-                        out.push(FieldEdit::new(prefix, SchemaValue::UInt(u)));
-                    }
-                    return Ok(());
-                }
-            }
-            Err(malformed(format!(
-                "{asset_id}: unsupported replacement for bitflags `{prefix}`"
-            )))
-        }
-        SchemaValue::Bytes(orig_bytes) => {
-            let new_bytes = if let Some(arr) = edited.as_array() {
-                if !is_byte_array(arr) {
-                    return Err(malformed(format!(
-                        "{asset_id}: byte array `{prefix}` contains values outside 0..=255"
-                    )));
-                }
-                json_to_bytes(arr)
-            } else if let Some(arr) = edited
-                .as_object()
-                .filter(|m| m.len() == 1)
-                .and_then(|m| m.get("bytes"))
-                .and_then(JsonValue::as_array)
-            {
-                if !is_byte_array(arr) {
-                    return Err(malformed(format!(
-                        "{asset_id}: byte array `{prefix}` contains values outside 0..=255"
-                    )));
-                }
-                json_to_bytes(arr)
-            } else {
-                return Err(malformed(format!(
-                    "{asset_id}: expected byte array for `{prefix}`"
-                )));
-            };
-            if new_bytes != *orig_bytes {
-                out.push(FieldEdit::new(prefix, SchemaValue::Bytes(new_bytes)));
-            }
-            Ok(())
-        }
-        SchemaValue::Object(orig_map) => {
-            let Some(edit_map) = edited.as_object() else {
-                return Err(malformed(format!(
-                    "{asset_id}: replacement JSON at `{prefix}` does not match decoded object"
-                )));
-            };
-            for (k, new_v) in edit_map {
-                if k == "_variant" {
-                    continue;
-                }
-                let Some(orig_v) = orig_map.get(k) else {
-                    return Err(malformed(format!(
-                        "{asset_id}: unknown field `{}` in schema replacement JSON",
-                        if prefix.is_empty() {
-                            k.clone()
-                        } else {
-                            format!("{prefix}.{k}")
-                        }
-                    )));
-                };
-                let child = if prefix.is_empty() {
-                    k.clone()
-                } else {
-                    format!("{prefix}.{k}")
-                };
-                collect_value_edits(&child, orig_v, new_v, asset_id, out)?;
-            }
-            Ok(())
-        }
-        SchemaValue::Array(orig_arr) => {
-            let Some(edit_arr) = edited.as_array() else {
-                return Err(malformed(format!(
-                    "{asset_id}: expected array for `{prefix}`"
-                )));
-            };
-            let has_composite_elems = orig_arr.iter().any(|v| {
-                matches!(
-                    v,
-                    SchemaValue::Object(_)
-                        | SchemaValue::TextEntry { .. }
-                        | SchemaValue::Flags { .. }
-                        | SchemaValue::Bytes(_)
-                        | SchemaValue::Array(_)
-                )
-            });
-            if has_composite_elems || is_indexed_collection_key(prefix) {
-                if edit_arr.len() != orig_arr.len() {
-                    return Err(malformed(format!(
-                        "{asset_id}: `{prefix}` length mismatch ({} vs original {})",
-                        edit_arr.len(),
-                        orig_arr.len()
-                    )));
-                }
-                for (i, (ov, nv)) in orig_arr.iter().zip(edit_arr.iter()).enumerate() {
-                    let elem_path = format!("{prefix}[{i}]");
-                    collect_value_edits(&elem_path, ov, nv, asset_id, out)?;
-                }
-                Ok(())
-            } else {
-                if orig.to_json() != *edited {
-                    out.push(FieldEdit::new(prefix, SchemaValue::from_json(edited)));
-                }
-                Ok(())
-            }
-        }
-        _ => {
-            if prefix.is_empty() {
-                return Err(malformed(format!(
-                    "{asset_id}: replacement JSON root does not match decoded schema structure"
-                )));
-            }
-            if orig.to_json() != *edited {
-                out.push(FieldEdit::new(prefix, json_to_schema_edit_value(edited)));
-            }
-            Ok(())
-        }
-    }
-}
-
 /// Patch `old` bytes via `formatkit_schema::patch` using JSON input.
 ///
 /// Accepts either:
@@ -439,9 +252,15 @@ pub fn patch_schema_json_with_charmaps(
                     asset.id, doc.id
                 ))
             })?;
-            let mut diff_edits = Vec::new();
-            collect_value_edits("", &decoded_doc.value, input, &asset.id, &mut diff_edits)?;
-            diff_edits
+            decoded_doc
+                .value
+                .diff_json_edits(&doc, input)
+                .map_err(|e| {
+                    malformed(format!(
+                        "{}: schema `{}` replacement diff failed: {e}",
+                        asset.id, doc.id
+                    ))
+                })?
         }
     } else {
         return Err(malformed(format!(

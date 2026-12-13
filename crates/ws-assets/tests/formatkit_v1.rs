@@ -340,6 +340,7 @@ fn assert_matches_asset_map_schema(val: &Value) {
                         | "compressed"
                         | "exe-indexed"
                         | "companion"
+                        | "schema"
                         | "opaque"
                 )
             ));
@@ -650,13 +651,15 @@ fn editable_map_with_free_space_shared_references_and_relations_round_trips_and_
     assert_eq!(fk.free_space[0].size, 0x1000);
     assert_eq!(fk.free_space[0].note.as_deref(), Some("unused tail"));
     let shared = fk.shared.as_ref().expect("shared must be present");
-    assert!(shared.charmaps.as_ref().unwrap().contains_key("ascii"));
-    assert!(shared
-        .palettes
-        .as_ref()
+    let shared_charmaps = shared["charmaps"].to_json();
+    let shared_palettes = shared["palettes"].to_json();
+    let shared_screens = shared["screens"].to_json();
+    assert!(shared_charmaps.as_object().unwrap().contains_key("ascii"));
+    assert!(shared_palettes
+        .as_object()
         .unwrap()
         .contains_key("mono_inline"));
-    assert_eq!(shared.screens.as_ref().unwrap().len(), 1);
+    assert_eq!(shared_screens.as_array().unwrap().len(), 1);
 
     // Verify per-entry reserved_capacity, references, multi-paired_with, and relations
     let msg0 = fk.entries.iter().find(|e| e.id == "msg0").unwrap();

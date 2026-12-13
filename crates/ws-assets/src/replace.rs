@@ -993,55 +993,68 @@ fn apply_code_mods_with_base(
                                 if direct_err.to_string().contains("source CRC-32 mismatch")
                                     && before.as_slice() != base_rom =>
                             {
-                                let base_applied = patch.apply(base_rom, max_out).map_err(|e| {
-                                    malformed(format!("{tag}: BPS apply failed: {e}"))
-                                })?;
-                                if base_applied.len() < ws_rom::MIN_ROM_SIZE {
+                                if patch.target_size < ws_rom::MIN_ROM_SIZE {
                                     return Err(malformed(format!(
                                         "{tag}: patched ROM size {} is smaller than minimum WonderSwan ROM size {}",
-                                        base_applied.len(),
+                                        patch.target_size,
                                         ws_rom::MIN_ROM_SIZE
                                     )));
                                 }
-                                if base_applied.len() < rom.len() {
+                                if patch.target_size < before.len() {
                                     return Err(malformed(format!(
                                         "{tag}: BPS base-ROM splice cannot shrink ROM from {} to {} bytes",
-                                        rom.len(),
-                                        base_applied.len()
+                                        before.len(),
+                                        patch.target_size
                                     )));
                                 }
-                                let spans = diff_spans_excluding_checksum(base_rom, &base_applied);
+                                let checksum_start = patch.target_size.saturating_sub(2);
+                                let checksum_range = checksum_start..patch.target_size;
+                                let ignored = std::slice::from_ref(&checksum_range);
+                                let mut excluded = Vec::new();
                                 if !allow_overlap {
-                                    for &(cs, ce) in &spans {
-                                        if cs >= ce {
-                                            continue;
+                                    for &(_, as_, ae) in prior_asset_spans {
+                                        if as_ < ae {
+                                            excluded.push(as_..ae);
                                         }
-                                        for (asset_id, as_, ae) in prior_asset_spans {
-                                            if as_ < ae && ranges_overlap((cs, ce), (*as_, *ae)) {
-                                                return Err(malformed(format!(
-                                                    "byte-range collision between code mod {tag:?} ({cs:#x}..{ce:#x}) and asset {asset_id:?} ({as_:#x}..{ae:#x}); pass --allow-overlap to permit overlapping writes"
-                                                )));
-                                            }
-                                        }
-                                        for prev in &reports {
-                                            for &(ps, pe) in &prev.spans {
-                                                if ps < pe && ranges_overlap((cs, ce), (ps, pe)) {
-                                                    return Err(malformed(format!(
-                                                        "byte-range collision between code mod {tag:?} ({cs:#x}..{ce:#x}) and prior code mod {:?} ({ps:#x}..{pe:#x}); pass --allow-overlap to permit overlapping writes",
-                                                        prev.label
-                                                    )));
-                                                }
+                                    }
+                                    for prev in &reports {
+                                        for &(ps, pe) in &prev.spans {
+                                            if ps < pe {
+                                                excluded.push(ps..pe);
                                             }
                                         }
                                     }
                                 }
-                                if base_applied.len() > rom.len() {
-                                    rom.resize(base_applied.len(), 0);
-                                }
-                                for &(s, e) in &spans {
-                                    rom[s..e].copy_from_slice(&base_applied[s..e]);
-                                }
+                                let spliced = patch
+                                    .splice_against_base_with(
+                                        base_rom,
+                                        &before,
+                                        ws_patch::bps::BpsSpliceOptions {
+                                            excluded: &excluded,
+                                            ignored,
+                                            reject_target_conflicts: !allow_overlap,
+                                        },
+                                        max_out,
+                                    )
+                                    .map_err(|e| {
+                                        let msg = e.to_string();
+                                        if !allow_overlap
+                                            && (msg.contains("overlaps excluded range")
+                                                || msg.contains("BPS splice conflict")
+                                                || msg.contains("BPS splice appended tail conflict")
+                                                || msg.contains("BPS splice truncated tail"))
+                                        {
+                                            malformed(format!(
+                                                "{tag}: byte-range collision: {msg}; pass --allow-overlap to permit overlapping writes"
+                                            ))
+                                        } else {
+                                            malformed(format!("{tag}: BPS apply failed: {msg}"))
+                                        }
+                                    })?;
+                                let spans: Vec<(usize, usize)> =
+                                    spliced.spans.iter().map(|s| (s.start, s.end)).collect();
                                 let bytes_written: usize = spans.iter().map(|(s, e)| e - s).sum();
+                                *rom = spliced.bytes;
                                 reports.push(CodeModReport {
                                     label: tag,
                                     kind: "bps",
