@@ -298,6 +298,21 @@ def test_ips_overlap_and_rust_error_text():
     assert str(caught.value) == "IPS header is not PATCH"
 
 
+@pytest.mark.parametrize("target", [b"abc", b"ab", b"abcdef", b"aaaaaa", b""])
+def test_bps_roundtrip_and_errors(target):
+    base = b"abc"
+    patch = ws.bps_create(base, target)
+    assert ws.detect(patch, "bps").selected == "ws-patch-bps"
+    assert ws.bps_apply(base, patch) == target
+    with pytest.raises(ws.SwankitError):
+        ws.bps_apply(b"wrong", patch)
+    if target:
+        with pytest.raises(ws.ResourceLimitError, match="BPS output bytes"):
+            ws.bps_apply(base, patch, max_output=0)
+    with pytest.raises(ws.SwankitError):
+        ws.bps_apply(b"", b"PATCH\0\0\0")
+
+
 def test_stubs_and_public_surface_are_packaged():
     package = importlib.resources.files("swankit")
     assert package.joinpath("py.typed").is_file()

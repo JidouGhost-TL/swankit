@@ -573,47 +573,9 @@ impl Format {
                 let input = value
                     .as_array()
                     .ok_or_else(|| bad("packed BCD field requires byte array"))?;
-                if input.len() != f.size {
-                    return Err(bad("field edit extent"));
-                }
-                let mut bytes = input
-                    .iter()
-                    .map(|v| {
-                        v.as_u64()
-                            .and_then(|n| u8::try_from(n).ok())
-                            .ok_or_else(|| bad("byte edit range"))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                if byte_order == "little" {
-                    bytes.reverse();
-                }
-                let padding = bytes
-                    .len()
-                    .checked_mul(2)
-                    .and_then(|n| n.checked_sub(usize::from(*digits)))
-                    .ok_or_else(|| bad("packed BCD digit extent"))?;
-                let mut numeric = 0u64;
-                for (index, byte) in bytes.into_iter().enumerate() {
-                    for (within_byte, digit) in [byte >> 4, byte & 0x0f].into_iter().enumerate() {
-                        let nibble = index * 2 + within_byte;
-                        if nibble < padding {
-                            if digit != 0 {
-                                return Err(bad("nonzero packed BCD padding digit"));
-                            }
-                        } else {
-                            if digit > 9 {
-                                return Err(bad("invalid packed BCD digit"));
-                            }
-                            numeric = numeric
-                                .checked_mul(10)
-                                .and_then(|v| v.checked_add(u64::from(digit)))
-                                .ok_or_else(|| bad("packed BCD value overflow"))?;
-                        }
-                    }
-                }
-                if numeric < *minimum || numeric > *maximum {
-                    return Err(bad(format!("packed BCD value {numeric} is outside field constraint {minimum}..={maximum}")));
-                }
+                schema_bridge::parse_packed_bcd_array_json(
+                    input, f.size, *digits, byte_order, *minimum, *maximum,
+                )?;
             }
         }
         Ok(())
@@ -697,7 +659,7 @@ impl Format {
         }
         let report = schema_bridge::verify_via_schema(self, bytes, context)?;
         let fields_map = match schema_bridge::decode_via_schema(self, bytes, context) {
-            Ok(doc) => match schema_bridge::schema_value_to_json(&doc.value) {
+            Ok(doc) => match doc.value.to_json() {
                 Json::Object(map) => map,
                 other => {
                     let mut m = serde_json::Map::new();

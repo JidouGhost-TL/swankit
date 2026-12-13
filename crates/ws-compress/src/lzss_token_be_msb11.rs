@@ -16,6 +16,7 @@
 //!       - `dist = ((ah & 0x70) << 4) | b2` (`1..=2047`)
 //!     - Copy `len` bytes from `out[out.len() - dist]` (overlap-safe).
 use crate::{copy_match, grow, input_size, DecodeOutcome, MAX_DECODED};
+use formatkit_codec::sliding_window::HashMatcher;
 use formatkit_core::{Error, Reader, Result, Writer};
 
 const MAX_DISTANCE: usize = 2047;
@@ -79,45 +80,12 @@ pub fn decode_with_history(src: &[u8], history: &[u8], max_output: usize) -> Res
     })
 }
 
-fn find_best_match(src: &[u8], pos: usize) -> Option<(usize, usize)> {
-    if pos == 0 || src.len() - pos < MIN_MATCH {
-        return None;
-    }
-    let max_len = (src.len() - pos).min(MAX_EXT_MATCH);
-    let max_dist = pos.min(MAX_DISTANCE);
-    let mut best_len = MIN_MATCH - 1;
-    let mut best_dist = 0usize;
-
-    for dist in 1..=max_dist {
-        let base = pos - dist;
-        if src[base] != src[pos] || src[base + 1] != src[pos + 1] || src[base + 2] != src[pos + 2] {
-            continue;
-        }
-        let mut len = 3usize;
-        while len < max_len && src[base + len] == src[pos + len] {
-            len += 1;
-        }
-        if len > best_len {
-            best_len = len;
-            best_dist = dist;
-            if best_len == max_len {
-                break;
-            }
-        }
-    }
-
-    if best_len >= MIN_MATCH {
-        Some((best_dist, best_len))
-    } else {
-        None
-    }
-}
-
 /// Deterministic encoder for token-counted big-endian MSB-flag 11-bit LZSS.
 pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
     input_size(src)?;
 
     let mut body = Writer::new();
+    let mut matcher = HashMatcher::new(MAX_DISTANCE);
     let mut token_count = 0usize;
     let mut pos = 0usize;
 
@@ -128,7 +96,9 @@ pub fn encode(src: &[u8]) -> Result<Vec<u8>> {
             if pos >= src.len() {
                 break;
             }
-            if let Some((dist, len)) = find_best_match(src, pos) {
+            if let Some((dist, len)) =
+                matcher.find_longest_match(src, pos, 1, MIN_MATCH, MAX_EXT_MATCH)
+            {
                 flags |= 0x80 >> bit;
                 let dist_hi = ((dist >> 4) & 0x70) as u8;
                 let dist_lo = (dist & 0xff) as u8;
@@ -249,5 +219,76 @@ mod tests {
             decode(&[0x00, 0x00, 0x00, 0x02, 0x40, 0xaa, 0x0f, 0x01], 8),
             Err(Error::ResourceLimit { .. })
         ));
+    }
+
+    #[test]
+    fn hash_matcher_matches_linear_scan_bit_identically() {
+        fn linear_find_best(src: &[u8], pos: usize) -> Option<(usize, usize)> {
+            if pos == 0 || src.len() - pos < MIN_MATCH {
+                return None;
+            }
+            let max_len = (src.len() - pos).min(MAX_EXT_MATCH);
+            let max_dist = pos.min(MAX_DISTANCE);
+            let mut best_len = MIN_MATCH - 1;
+            let mut best_dist = 0usize;
+            for dist in 1..=max_dist {
+                let base = pos - dist;
+                let mut len = 0usize;
+                while len < max_len && src[base + len] == src[pos + len] {
+                    len += 1;
+                }
+                if len > best_len {
+                    best_len = len;
+                    best_dist = dist;
+                    if best_len == max_len {
+                        break;
+                    }
+                }
+            }
+            (best_len >= MIN_MATCH).then_some((best_dist, best_len))
+        }
+
+        let mut corpus = vec![0xAAu8; 320];
+        corpus.extend_from_slice(b"ABCDEABCDE_REPEAT_12345_ABCDEABCDE");
+        for i in 0..2048usize {
+            corpus.push(((i.wrapping_mul(29) ^ (i >> 3)) & 0x0f) as u8);
+        }
+
+        let mut oracle_out = Vec::new();
+        let mut pos = 0usize;
+        let mut token_count = 0u16;
+        while pos < corpus.len() {
+            let mut flags = 0u8;
+            let mut group = Vec::new();
+            for bit in 0..8 {
+                if pos >= corpus.len() {
+                    break;
+                }
+                if let Some((dist, len)) = linear_find_best(&corpus, pos) {
+                    flags |= 0x80 >> bit;
+                    let dist_hi = ((dist >> 4) & 0x70) as u8;
+                    let dist_lo = (dist & 0xff) as u8;
+                    if len <= MAX_SHORT_MATCH {
+                        group.push(dist_hi | ((len - MIN_MATCH) as u8));
+                        group.push(dist_lo);
+                    } else {
+                        group.push(0x80 | dist_hi);
+                        group.push((len - MIN_MATCH) as u8);
+                        group.push(dist_lo);
+                    }
+                    pos += len;
+                } else {
+                    group.push(corpus[pos]);
+                    pos += 1;
+                }
+                token_count += 1;
+            }
+            oracle_out.push(flags);
+            oracle_out.extend_from_slice(&group);
+        }
+        let mut expected = vec![0, 0, (token_count >> 8) as u8, token_count as u8];
+        expected.extend_from_slice(&oracle_out);
+
+        assert_eq!(encode(&corpus).unwrap(), expected);
     }
 }

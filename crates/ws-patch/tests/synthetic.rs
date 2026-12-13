@@ -297,3 +297,21 @@ fn diff_escapes_reserved_eof_offset_including_record_splits() {
         target
     );
 }
+
+#[test]
+fn bps_catalog_and_round_trip() {
+    let base = b"hello world! hello world!".to_vec();
+    let target = b"hello rust!! hello world! extra".to_vec();
+    let patch_bytes = ws_patch::bps::BpsPatch::create(&base, &target, None);
+    assert!(ws_patch::catalog::probe_bps(&patch_bytes));
+    assert!(!ws_patch::catalog::probe(&patch_bytes));
+    assert_eq!(
+        ws_patch::PatchFormat::detect(&patch_bytes),
+        Some(ws_patch::PatchFormat::Bps)
+    );
+    let parsed = ws_patch::bps::BpsPatch::parse(&patch_bytes).unwrap();
+    assert_eq!(
+        parsed.apply(&base, DEFAULT_MAX_OUTPUT_SIZE).unwrap(),
+        target
+    );
+}

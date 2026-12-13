@@ -4689,3 +4689,118 @@ fn tile_usage_with_upright_rotates_vertical_rom_coordinates_ccw() {
     let t40 = upright.unique_tiles.iter().find(|e| e.tile == 40).unwrap();
     assert_eq!(t40.cells, vec![ws_assets::TileCellPos { col: 1, row: 2 }]);
 }
+
+#[test]
+fn reference_bank_and_datatable_or_other_format_ids_round_trip() {
+    let mut rom = vec![0u8; 4096];
+    rom[0x100..0x110].copy_from_slice(&[0x41; 16]);
+    rom[0x200..0x208].copy_from_slice(&[0x42; 8]);
+    rom[0x300..0x308].copy_from_slice(&[0x43; 8]);
+    rom[0x0020..0x0022].copy_from_slice(&0x0100u16.to_le_bytes());
+
+    let fk_doc = json!({
+        "schema": FORMATKIT_SCHEMA,
+        "schema_version": 1,
+        "kit": "swankit",
+        "media": {
+            "kind": "flat-rom",
+            "fingerprint": { "rom_sha256": sha256_hex(&rom) },
+            "total_bytes": rom.len()
+        },
+        "entries": [
+            {
+                "id": "custom.table",
+                "offset": 0x100,
+                "size": 16,
+                "status": "mapped",
+                "format_id": "ws.custom.table",
+                "mapping": {
+                    "kind": "opaque",
+                    "opaque_class": "table"
+                },
+                "references": [{
+                    "at": 0x20,
+                    "width": 2,
+                    "endian": "le",
+                    "form": "linear",
+                    "bank": 5
+                }]
+            },
+            {
+                "id": "table.with.text_id",
+                "offset": 0x200,
+                "size": 8,
+                "status": "mapped",
+                "format_id": "ws.text.custom",
+                "mapping": {
+                    "kind": "opaque",
+                    "opaque_class": "table"
+                }
+            },
+            {
+                "id": "other.custom",
+                "offset": 0x300,
+                "size": 8,
+                "status": "mapped",
+                "format_id": "ws.custom.blob",
+                "mapping": {
+                    "kind": "opaque",
+                    "opaque_class": "other"
+                }
+            }
+        ]
+    });
+
+    let loaded = LoadedAssetMap::from_json(&serde_json::to_vec(&fk_doc).unwrap()).unwrap();
+    let v1_map = loaded.to_asset_map().unwrap();
+
+    let table = v1_map.asset("custom.table").unwrap();
+    assert_eq!(table.kind, ws_assets::Kind::DataTable);
+    assert_eq!(table.format_id.as_deref(), Some("ws.custom.table"));
+    assert_eq!(table.references.len(), 1);
+    assert_eq!(table.references[0].bank, Some(ws_assets::map::Num(5)));
+
+    let text_table = v1_map.asset("table.with.text_id").unwrap();
+    assert_eq!(text_table.kind, ws_assets::Kind::DataTable);
+    assert_eq!(text_table.format_id.as_deref(), Some("ws.text.custom"));
+
+    let other = v1_map.asset("other.custom").unwrap();
+    assert_eq!(other.kind, ws_assets::Kind::Other);
+    assert_eq!(other.format_id.as_deref(), Some("ws.custom.blob"));
+
+    // Round-trip back to formatkit.asset-map.v1 preserves bank, kind, opaque_class, and format_id.
+    let re_fk = to_formatkit_v1(&v1_map, &rom).unwrap();
+    let e0 = re_fk
+        .entries
+        .iter()
+        .find(|e| e.id == "custom.table")
+        .unwrap();
+    assert_eq!(e0.format_id.as_deref(), Some("ws.custom.table"));
+    assert_eq!(
+        e0.mapping.as_ref().unwrap().opaque_class,
+        Some(FormatkitOpaqueClass::Table)
+    );
+    assert_eq!(e0.references[0].bank, Some(5));
+
+    let e1 = re_fk
+        .entries
+        .iter()
+        .find(|e| e.id == "table.with.text_id")
+        .unwrap();
+    assert_eq!(e1.format_id.as_deref(), Some("ws.text.custom"));
+    assert_eq!(
+        e1.mapping.as_ref().unwrap().opaque_class,
+        Some(FormatkitOpaqueClass::Table)
+    );
+
+    let e2 = re_fk
+        .entries
+        .iter()
+        .find(|e| e.id == "other.custom")
+        .unwrap();
+    assert_eq!(e2.format_id.as_deref(), Some("ws.custom.blob"));
+    assert_eq!(
+        e2.mapping.as_ref().unwrap().opaque_class,
+        Some(FormatkitOpaqueClass::Other)
+    );
+}

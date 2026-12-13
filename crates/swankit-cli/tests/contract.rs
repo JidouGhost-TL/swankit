@@ -92,7 +92,7 @@ fn capabilities_json_matches_schema_and_committed_manifest() {
         parsed["save_engines"],
         serde_json::json!(["swankit-save-def/1", "swankit-save-def/2"])
     );
-    assert_eq!(parsed["patch_formats"], serde_json::json!(["ips"]));
+    assert_eq!(parsed["patch_formats"], serde_json::json!(["ips", "bps"]));
 
     // Plain output succeeds and is non-empty.
     let plain = run_swankit(&["capabilities"]);
@@ -101,6 +101,7 @@ fn capabilities_json_matches_schema_and_committed_manifest() {
     let plain_text = String::from_utf8(plain.stdout).unwrap();
     assert!(plain_text.contains("ws-rom"));
     assert!(plain_text.contains("ws-patch-ips"));
+    assert!(plain_text.contains("ws-patch-bps"));
 
     // Verify zero drift against committed capabilities.json and CAPABILITIES.md.
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

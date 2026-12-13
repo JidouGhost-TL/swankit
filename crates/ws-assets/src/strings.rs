@@ -1104,6 +1104,7 @@ mod tests {
                 window: None,
                 normalize: None,
                 kind: "pointer-table-entry".into(),
+                bank: None,
                 note: None,
             }],
             vec![FreeRange {
@@ -1207,6 +1208,7 @@ mod tests {
                 window: None,
                 normalize: None,
                 kind: "code-immediate".into(),
+                bank: None,
                 note: None,
             }],
             vec![FreeRange {

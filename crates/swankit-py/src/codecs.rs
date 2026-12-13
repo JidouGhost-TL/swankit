@@ -118,7 +118,7 @@ fn ips_apply<'py>(
         },
     };
     let result = crate::toolkit()?
-        .apply_patch_with_limit(patch, base, options, max_output)
+        .apply_ips_patch_with_limit(patch, base, options, max_output)
         .map_err(error)?;
     Ok(PyBytes::new(py, &result))
 }
@@ -129,11 +129,33 @@ fn ips_create<'py>(py: Python<'py>, base: &[u8], target: &[u8]) -> PyResult<Boun
         .map_err(error)?;
     Ok(PyBytes::new(py, &result))
 }
+#[pyfunction]
+#[pyo3(signature = (base, patch, *, max_output=67108864))]
+fn bps_apply<'py>(
+    py: Python<'py>,
+    base: &[u8],
+    patch: &[u8],
+    max_output: usize,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let result = crate::toolkit()?
+        .apply_bps_patch_with_limit(patch, base, max_output)
+        .map_err(error)?;
+    Ok(PyBytes::new(py, &result))
+}
+#[pyfunction]
+fn bps_create<'py>(py: Python<'py>, base: &[u8], target: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    let result = crate::toolkit()?
+        .create_bps_patch(base, target)
+        .map_err(error)?;
+    Ok(PyBytes::new(py, &result))
+}
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<DecodeResult>()?;
     m.add_function(wrap_pyfunction!(decode, m)?)?;
     m.add_function(wrap_pyfunction!(encode, m)?)?;
     m.add_function(wrap_pyfunction!(ips_apply, m)?)?;
     m.add_function(wrap_pyfunction!(ips_create, m)?)?;
+    m.add_function(wrap_pyfunction!(bps_apply, m)?)?;
+    m.add_function(wrap_pyfunction!(bps_create, m)?)?;
     Ok(())
 }

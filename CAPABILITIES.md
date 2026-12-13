@@ -5,7 +5,7 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 - **Tool:** `swankit` `0.2.7`
 - **FormatKit:** `0.2.3`
 - **Save engines:** `swankit-save-def/1`, `swankit-save-def/2`
-- **Patch formats:** `ips`
+- **Patch formats:** `ips`, `bps`
 
 ## Supported Formats
 
@@ -20,16 +20,16 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 | `ws-lz-u8-zero` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Zero-terminated 8-bit flag LZ stream decoder and deterministic encoder |
 | `ws-lz-word16-msb` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | MSB 16-bit word-flag LZ stream decoder and deterministic encoder |
 | `ws-lz-word-counted` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Word-counted LZ stream decoder and deterministic encoder |
-| `ws-lzss-12-ext` | `compression` | 2 | `parse`, `decode` | External-length 12-bit LZSS stream decoder |
-| `ws-flag16-distance11` | `compression` | 2 | `parse`, `decode` | 16-bit flag, 11-bit distance LZ stream decoder |
-| `ws-mask16-fill` | `compression` | 2 | `parse`, `decode` | 16-bit mask fill stream decoder |
-| `ws-lz-command16-lsb` | `compression` | 2 | `parse`, `decode` | LSB 16-bit command LZ stream decoder |
-| `ws-lzss-msb-distance12` | `compression` | 2 | `parse`, `decode` | MSB 12-bit distance LZSS stream decoder |
-| `ws-lzss-be-units` | `compression` | 2 | `parse`, `decode` | Big-endian unit-framed LZSS stream decoder with provenance |
+| `ws-lzss-12-ext` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | External-length 12-bit LZSS stream decoder and deterministic encoder |
+| `ws-flag16-distance11` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-bit flag, 11-bit distance LZ stream decoder and deterministic encoder |
+| `ws-mask16-fill` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-bit mask fill stream decoder and deterministic encoder |
+| `ws-lz-command16-lsb` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | LSB 16-bit command LZ stream decoder and deterministic encoder |
+| `ws-lzss-msb-distance12` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | MSB 12-bit distance LZSS stream decoder and deterministic encoder |
+| `ws-lzss-be-units` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Big-endian unit-framed LZSS stream decoder and deterministic encoder with provenance |
 | `ws-rle-77ee` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Escape-byte word and byte RLE stream decoder and deterministic encoder |
 | `ws-rle-pcm-00` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Zero-escaped byte RLE stream decoder and deterministic encoder for 8-bit PCM |
 | `ws-counted-word-lz` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Word-aligned counted-command LZ stream decoder and deterministic encoder |
-| `ws-dpcm-6bit` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 6-bit packed signed DPCM audio stream decoder and deterministic encoder |
+| `ws-dpcm-6bit` | `compression` | 2 | `parse`, `decode`, `author` | 6-bit packed signed DPCM audio stream decoder and deterministic encoder (lossy quantization) |
 | `ws-lzss-11-5` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 2 KiB ring-buffer 11-bit position and 5-bit length LZSS stream decoder and encoder |
 | `ws-planar-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Bitplane-split 0xFFFF-terminated tile RLE stream decoder and deterministic encoder |
 | `ws-lzss-token-be` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Big-endian token-counted bit-flag LZSS stream decoder and deterministic encoder |
@@ -37,7 +37,7 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 | `ws-byte-lzss-ring8` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 8-bit byte MSB-bitstream 256-entry ring-buffer LZSS stream decoder and deterministic encoder |
 | `ws-zero-rle16` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-bit little-endian zero-run RLE stream decoder and deterministic encoder |
 | `ws-lz-tile-7b` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 7-bit literal and back-reference 4bpp tile LZ stream decoder and deterministic encoder |
-| `ws-dpcm-4bit-nibble` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 4-bit nibble-delta DPCM audio stream decoder with hold RLE and deterministic encoder |
+| `ws-dpcm-4bit-nibble` | `compression` | 2 | `parse`, `decode`, `author` | 4-bit nibble-delta DPCM audio stream decoder with hold RLE and deterministic encoder (lossy quantization) |
 | `ws-lz-rle-pat` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Byte-tagged literal, pattern-repeat, 10-bit LZ77, and RLE fill stream decoder and encoder |
 | `ws-lzss-bandai-g` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Length-prefixed LSB-flag 11-bit distance single-plane and 2-plane LZSS stream decoder and encoder |
 | `ws-rle16-bit15` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-bit little-endian word RLE (bit 15 repeat) stream decoder and deterministic encoder |
@@ -46,8 +46,8 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 | `ws-huffman-static` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Static binary Huffman stream decoder and deterministic encoder with external tree table |
 | `ws-rle-lz4-cmd` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 4-mode byte-command literal, RLE, and 8/16-bit LZ stream decoder and deterministic encoder |
 | `ws-word-rle-00` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 16-bit little-endian word RLE (bit 15 literal) stream decoder and deterministic encoder |
-| `ws-dpcm-4bit-sm` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 4-bit sign-magnitude scaled DPCM audio stream decoder and deterministic encoder |
-| `ws-wave-4bit-packed` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 4-bit packed unsigned wavetable-streamed PCM audio decoder and deterministic encoder |
+| `ws-dpcm-4bit-sm` | `compression` | 2 | `parse`, `decode`, `author` | 4-bit sign-magnitude scaled DPCM audio stream decoder and deterministic encoder (lossy quantization) |
+| `ws-wave-4bit-packed` | `compression` | 2 | `parse`, `decode`, `author` | 4-bit packed unsigned wavetable-streamed PCM audio decoder and deterministic encoder (lossy quantization) |
 | `ws-tilemap-2bit` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | 2-bit MSB-first delta/repeat/literal 16-bit tilemap stream decoder and deterministic encoder |
 | `ws-lzss-12-4-msb` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | MSB-first bitstream 12-bit ring position and 4-bit length LZSS decoder and deterministic encoder |
 | `ws-strided-rle` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Plane-strided RLE stream decoder and deterministic encoder with per-plane zero terminators |
@@ -56,7 +56,7 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 | `ws-rle2-double-byte` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Double-byte trigger RLE (single-plane and 2-plane split-word) stream decoder and deterministic encoder |
 | `ws-rle-word-7b` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Byte-tagged 16-bit little-endian word RLE stream decoder and deterministic encoder with zero terminator |
 | `ws-word-rle-flag` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Flag-prefixed 16-bit word RLE (literal, repeat, increment, decrement) stream decoder and deterministic encoder |
-| `ws-lzs2` | `compression` | 2 | `parse`, `decode` | LZS2 16-byte framed MSB 12-bit distance LZSS container decoder |
+| `ws-lzs2` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | LZS2 16-byte framed MSB 12-bit distance LZSS container decoder and deterministic encoder |
 | `ws-lzss-u8-neg12-zero` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | LSB-first 8-bit flag LZSS with negated 12-bit distance and 0x0000 EOF token |
 | `ws-lz77-var8-msb` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | Variable bit-split 8-bit token LZ77 with MSB-first flag groups and 16-bit header |
 | `ws-lz-bit8-msb` | `compression` | 2 | `parse`, `decode`, `reproduce`, `author` | MSB-first bitstream 8-bit distance and 8-bit length LZ77 with 0-distance EOF |
@@ -95,6 +95,7 @@ Generated from `swankit capabilities --json` (`formatkit.capabilities.v1`).
 | `ws-sound.cell-sequence` | `audio` | 2 | `parse`, `decode` | Cell-oriented sound driver sequence decoding and WAV/event rendering |
 | `ws-sound.sdk-sequence` | `audio` | 3 | `parse`, `decode` | SDK sound driver bank discovery, sequence decoding, and hardware-matched WAV/event rendering |
 | `ws-patch-ips` | `patch` | 2 | `parse`, `decode`, `reproduce`, `edit`, `author` | IPS binary patch creation, validation, and policy-checked application with RLE and EOF truncation |
+| `ws-patch-bps` | `patch` | 2 | `parse`, `decode`, `reproduce`, `edit`, `author` | BPS1 binary patch creation, CRC-32 validation, and SourceRead/TargetRead/SourceCopy/TargetCopy application |
 | `ws-save-image` | `save` | 2 | `parse`, `decode`, `edit` | Cartridge SRAM/EEPROM and internal EEPROM media geometry and checksum verification |
 | `ws-defined-save` | `save` | 2 | `parse`, `decode`, `reproduce`, `edit` | Declarative save definitions (swankit-save-def/1, swankit-save-def/2) for field decode, checked edits, and transactional repair |
 | `ws-asset-map` | `assets` | 2 | `parse`, `decode`, `reproduce`, `edit` | Per-ROM declarative asset maps for verification, extraction, checked replacement, relocation, and discovery |

@@ -54,7 +54,7 @@ const HELP: &str = "swankit: WonderSwan format tools
   save set DEF_OR_AUTO SAVE --field INDEX --value JSON --output SAVE [--all-copies] [--skip-validation] [--no-repair] [--context JSON] [--json]
   save fix DEF_OR_AUTO SAVE --output SAVE [--context JSON] [--json]
   patch apply PATCH BASE --output FILE [--overlap reject|last-write-wins] [--growth reject|zero-fill] [--json]
-  patch create BASE TARGET --output IPS [--json]
+  patch create BASE TARGET --output PATCH [--format ips|bps] [--json]
   map verify ROM MAP [--json]
   map markdown MAP
   assets search|search-corpus|discover|resolve-table|export|extract|replace|verify|replace-batch|tile-usage|strings ... (see swankit assets --help)
@@ -651,20 +651,47 @@ fn run(words: Vec<String>) -> Result<()> {
                         _ => return Err("invalid growth policy".into()),
                     };
                     a.finish(4)?;
-                    let ips = io::read(&a.positional[2], MAX_FILE)?;
+                    let patches = io::read(&a.positional[2], MAX_FILE)?;
                     let base = io::read(&a.positional[3], MAX_FILE)?;
                     Toolkit::new()?.apply_patch(
-                        &ips,
+                        &patches,
                         &base,
                         patch::ApplyOptions { overlaps, growth },
                     )?
                 }
                 "create" => {
+                    let format_flag = a.value("--format");
                     a.finish(4)?;
-                    Toolkit::new()?.create_patch(
-                        &io::read(&a.positional[2], MAX_FILE)?,
-                        &io::read(&a.positional[3], MAX_FILE)?,
-                    )?
+                    let base = io::read(&a.positional[2], MAX_FILE)?;
+                    let target = io::read(&a.positional[3], MAX_FILE)?;
+                    let selected_format = match format_flag.as_deref() {
+                        Some("ips") => patch::PatchFormat::Ips,
+                        Some("bps") => patch::PatchFormat::Bps,
+                        Some(other) => {
+                            return Err(format!(
+                                "unsupported patch format {other:?}; expected ips or bps"
+                            )
+                            .into())
+                        }
+                        None => {
+                            if Path::new(&output)
+                                .extension()
+                                .and_then(|s| s.to_str())
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("bps"))
+                            {
+                                patch::PatchFormat::Bps
+                            } else {
+                                patch::PatchFormat::Ips
+                            }
+                        }
+                    };
+                    match selected_format {
+                        patch::PatchFormat::Ips => Toolkit::new()?.create_patch(&base, &target)?,
+                        patch::PatchFormat::Bps => {
+                            Toolkit::new()?.create_bps_patch(&base, &target)?
+                        }
+                        patch::PatchFormat::Ups => unreachable!(),
+                    }
                 }
                 _ => return Err("unknown patch action".into()),
             };

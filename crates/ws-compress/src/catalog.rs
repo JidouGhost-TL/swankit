@@ -110,6 +110,10 @@ pub const LZSS_U16_ZERO_ID: FormatId = FormatId::new("ws-lzss-u16-zero");
 
 pub const OKUMURA_ID: FormatId = FormatId::new("ws-okumura-lzss");
 
+// `formatkit-catalog` enforces `round_trip => write && edit`. Compression streams here
+// implement standalone deterministic encoders (`write: true`) without in-place container
+// editors (`edit: false`), so `round_trip` stays `false` in the support catalog even for
+// lossless codecs; lossless vs lossy round-trip semantics live in `swankit-cli`'s contract.
 const fn descriptor(
     id: FormatId,
     decoder: &'static str,

@@ -1,7 +1,9 @@
 //! Tile formats: <https://ws.nesdev.org/wiki/Display/Tile_Data>.
 use crate::{image, invalid};
 use formatkit_core::{bytes_at, Error, Image, Reader, Result};
-use formatkit_pixel::{BitOrder, IndexPolicy, NibbleOrder};
+use formatkit_pixel::{
+    blit_indexed_tile_8x8, BitOrder, IndexPolicy, IndexedTileBlit, NibbleOrder, PackError,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TileFormat {
@@ -96,6 +98,26 @@ pub fn encode_tile(indices: &[u8; 64], format: TileFormat) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Blit one 8x8 tile into a tightly packed 256-byte RGBA slice through `palette`.
+pub fn blit_tile_into(indices: &[u8; 64], palette: &[[u8; 4]], dst: &mut [u8]) -> Result<()> {
+    blit_indexed_tile_8x8(
+        dst,
+        8,
+        8,
+        0,
+        0,
+        indices,
+        palette,
+        &IndexedTileBlit::default(),
+    )
+    .map_err(|e| match e {
+        PackError::IndexOutOfRange { value, .. } => {
+            invalid("tile palette index", usize::from(value))
+        }
+        _ => invalid("tile RGBA bytes", dst.len()),
+    })
 }
 
 /// Render an individual tile through an owner-selected RGBA palette.
@@ -220,32 +242,59 @@ fn render_indexed_atlas(
         .and_then(|n| n.checked_mul(ch))
         .ok_or_else(overflow)?;
     let mut out = image(width, height, layout.max_bytes, [0, 0, 0, 255])?;
-    for tile in 0..count {
-        let indices = decode(tile)?;
-        let cell = tile / tpc;
-        let i = tile % tpc;
-        let (cx, cy) = match a.order {
-            Order::RowMajor => (i % a.tiles_wide as usize, i / a.tiles_wide as usize),
-            Order::ColumnMajor => (i / a.tiles_high as usize, i % a.tiles_high as usize),
-        };
-        let tx = cell % layout.columns as usize * cw as usize + cx * 8 * layout.scale as usize;
-        let ty = cell / layout.columns as usize * ch as usize + cy * 8 * layout.scale as usize;
-        let rendered = render_tile(&indices, palette)?;
+    if layout.scale == 1 {
+        let blit = IndexedTileBlit::default();
+        for tile in 0..count {
+            let indices = decode(tile)?;
+            let cell = tile / tpc;
+            let i = tile % tpc;
+            let (cx, cy) = match a.order {
+                Order::RowMajor => (i % a.tiles_wide as usize, i / a.tiles_wide as usize),
+                Order::ColumnMajor => (i / a.tiles_high as usize, i % a.tiles_high as usize),
+            };
+            let tx = cell % layout.columns as usize * cw as usize + cx * 8;
+            let ty = cell / layout.columns as usize * ch as usize + cy * 8;
+            blit_indexed_tile_8x8(
+                &mut out.rgba,
+                width,
+                height,
+                tx as i64,
+                ty as i64,
+                &indices,
+                palette,
+                &blit,
+            )
+            .map_err(|e| match e {
+                PackError::IndexOutOfRange { value, .. } => {
+                    invalid("tile palette index", usize::from(value))
+                }
+                _ => invalid("atlas blit", tile),
+            })?;
+        }
+    } else {
         let mut dst = formatkit_pixel::RgbaViewMut::new(&mut out.rgba, width, height)
-            .map_err(|_| invalid("atlas blit", tile))?;
-        let src = formatkit_pixel::RgbaView::new(&rendered.rgba, 8, 8)
-            .map_err(|_| invalid("atlas blit", tile))?;
-        formatkit_pixel::blit_rgba(
-            &mut dst,
-            tx as u32,
-            ty as u32,
-            src,
-            formatkit_pixel::BlitOptions {
-                scale: layout.scale,
-                ..formatkit_pixel::BlitOptions::default()
-            },
-        )
-        .map_err(|_| invalid("atlas blit", tile))?;
+            .map_err(|_| invalid("atlas blit", 0))?;
+        let mut tile_rgba = [0u8; 256];
+        let options = formatkit_pixel::BlitOptions {
+            scale: layout.scale,
+            ..formatkit_pixel::BlitOptions::default()
+        };
+        for tile in 0..count {
+            let indices = decode(tile)?;
+            let cell = tile / tpc;
+            let i = tile % tpc;
+            let (cx, cy) = match a.order {
+                Order::RowMajor => (i % a.tiles_wide as usize, i / a.tiles_wide as usize),
+                Order::ColumnMajor => (i / a.tiles_high as usize, i % a.tiles_high as usize),
+            };
+            let tx = cell % layout.columns as usize * cw as usize + cx * 8 * layout.scale as usize;
+            let ty = cell / layout.columns as usize * ch as usize + cy * 8 * layout.scale as usize;
+            blit_tile_into(&indices, palette, &mut tile_rgba)?;
+            let src = formatkit_pixel::RgbaView::new(&tile_rgba, 8, 8)
+                .map_err(|_| invalid("atlas blit", tile))?;
+            formatkit_pixel::blit_rgba(&mut dst, tx as u32, ty as u32, src, options)
+                .map_err(|_| invalid("atlas blit", tile))?;
+        }
     }
     Ok(out)
 }

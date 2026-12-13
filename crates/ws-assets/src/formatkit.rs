@@ -1298,7 +1298,7 @@ fn reference_to_formatkit(r: &Reference) -> FormatkitReference {
         },
         shift: (r.shift != 0).then_some(i32::from(r.shift)),
         add: (r.add.0 != 0).then_some(r.add.0),
-        bank: None,
+        bank: r.bank.map(|n| n.0),
         note: r.note.clone(),
     }
 }
@@ -1351,6 +1351,7 @@ fn formatkit_to_reference(r: &FormatkitReference, entry_id: &str) -> Result<Refe
         window: None,
         normalize: None,
         kind: "other".into(),
+        bank: r.bank.map(Num),
         note: r.note.clone(),
     })
 }
@@ -1406,6 +1407,14 @@ fn infer_kind(entry: &FormatkitEntry) -> Kind {
     {
         if let Some(k) = kind_from_name(inner) {
             return k;
+        }
+    }
+    if let Some(oc) = entry.mapping.as_ref().and_then(|m| m.opaque_class) {
+        match oc {
+            FormatkitOpaqueClass::Table => return Kind::DataTable,
+            FormatkitOpaqueClass::Other => return Kind::Other,
+            FormatkitOpaqueClass::Script => return Kind::Text,
+            _ => {}
         }
     }
     if let Some(fid) = entry.format_id.as_deref() {
@@ -1867,10 +1876,16 @@ fn entry_to_asset(
     let format_id = entry
         .format_id
         .as_deref()
-        .filter(|fid| {
-            fid.starts_with("ws.text.")
-                && (kind != Kind::Text
-                    || !matches!(*fid, "ws.text.charmap" | "ws.text.script-sjis"))
+        .filter(|fid| match kind {
+            Kind::Text => {
+                fid.starts_with("ws.text.")
+                    && !matches!(*fid, "ws.text.charmap" | "ws.text.script-sjis")
+            }
+            Kind::DataTable => {
+                !matches!(*fid, "ws.data.table" | "ws.data.schema") && !fid.starts_with("ws.codec.")
+            }
+            Kind::Other => *fid != "ws.data.raw" && !fid.starts_with("ws.codec."),
+            _ => fid.starts_with("ws.text."),
         })
         .map(str::to_owned);
 

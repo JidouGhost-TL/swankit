@@ -112,6 +112,11 @@ impl Charmaps {
             .ok_or_else(|| malformed(format!("{}: charmap {name:?} not loaded", asset.id)))
     }
 
+    /// Shared `formatkit_layout::Charmap` for `name` when supported.
+    pub fn shared(&self, name: &str) -> Option<&formatkit_layout::Charmap> {
+        self.maps.get(name).and_then(CharacterMap::shared_charmap)
+    }
+
     fn limits() -> TextLimits {
         TextLimits {
             input_bytes: MAX_TEXT_BYTES,

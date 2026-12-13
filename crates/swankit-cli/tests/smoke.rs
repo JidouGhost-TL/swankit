@@ -285,6 +285,46 @@ fn extract_every_kind_and_patch_roundtrip() {
     );
     ok(&["patch", "apply", &patch, &base, "--output", &applied]);
     assert_eq!(fs::read(&applied).unwrap(), b"abXYef");
+    // BPS patch auto-detection by `.bps` extension, explicit `--format bps`, `detect`, and auto-apply.
+    let bps_ext = f.path("change.bps");
+    let bps_explicit = f.path("change_explicit.pat");
+    let bps_applied = f.path("bps_applied");
+    ok(&[
+        "patch", "create", &base, &target, "--output", &bps_ext, "--json",
+    ]);
+    ok(&[
+        "patch",
+        "create",
+        &base,
+        &target,
+        "--output",
+        &bps_explicit,
+        "--format",
+        "bps",
+        "--json",
+    ]);
+    assert_eq!(
+        fs::read(&bps_ext).unwrap(),
+        fs::read(&bps_explicit).unwrap()
+    );
+    assert_eq!(
+        value(&["detect", &bps_ext, "--json"])[0]["detection"]["selected"],
+        "ws-patch-bps"
+    );
+    ok(&["patch", "apply", &bps_ext, &base, "--output", &bps_applied]);
+    assert_eq!(fs::read(&bps_applied).unwrap(), b"abXYef");
+    assert!(!command(&[
+        "patch",
+        "create",
+        &base,
+        &target,
+        "--output",
+        &f.path("bad.bps"),
+        "--format",
+        "unknown",
+    ])
+    .status
+    .success());
     let truncated = f.put("truncated", b"PATCH");
     assert!(!command(&[
         "patch",

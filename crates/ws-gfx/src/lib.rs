@@ -13,8 +13,8 @@ pub use render::{
     COLOR_RAM_SIZE, HEIGHT, MONO_RAM_SIZE, PORTS_SIZE, WIDTH,
 };
 pub use tile::{
-    decode_tile, encode_tile, render_atlas, render_mono_atlas, render_tile, Arrangement,
-    AtlasLayout, Order, TileFormat,
+    blit_tile_into, decode_tile, encode_tile, render_atlas, render_mono_atlas, render_tile,
+    Arrangement, AtlasLayout, Order, TileFormat,
 };
 
 use formatkit_core::{Error, Image, Result};

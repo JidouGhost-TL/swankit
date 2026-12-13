@@ -19,7 +19,7 @@
 //!   (appending a trailing `0x00` byte when `total_bits % 8 == 0`).
 
 use crate::{grow, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Error, Result};
+use formatkit_core::{Error, LsbBitCursor, LsbBitWriter, Result};
 
 /// Exact byte length of the external 256-symbol code table (`256 * 3`).
 pub const TABLE_BYTES: usize = 256 * 3;
@@ -116,22 +116,13 @@ fn is_two_byte_escape(sym: u8) -> bool {
     (0xd0..=0xef).contains(&sym) || sym == 0xf6
 }
 
-fn decode_next_sym(src: &[u8], trie: &[TrieNode], bit_pos: &mut usize) -> Result<u8> {
-    let total_bits = src.len().saturating_mul(8);
+fn decode_next_sym(cursor: &mut LsbBitCursor<'_>, trie: &[TrieNode]) -> Result<u8> {
     let mut node_idx = 0usize;
     loop {
         if let Some(sym) = trie[node_idx].sym {
             return Ok(sym);
         }
-        if *bit_pos >= total_bits {
-            return Err(Error::Truncated {
-                offset: src.len(),
-                needed: 1,
-                available: 0,
-            });
-        }
-        let bit = usize::from((src[*bit_pos >> 3] >> (*bit_pos & 7)) & 1);
-        *bit_pos += 1;
+        let bit = cursor.read_checked(1)? as usize;
         node_idx = match trie[node_idx].child[bit] {
             Some(idx) => usize::from(idx),
             None => {
@@ -149,22 +140,23 @@ pub fn decode(src: &[u8], dict: &[u8], max_output: usize) -> Result<DecodeOutcom
     let table = parse_table(dict)?;
     let limit = max_output.min(MAX_DECODED);
     let mut out = Vec::new();
-    let mut bit_pos = 0usize;
+    let mut cursor = LsbBitCursor::new(src);
 
     loop {
-        let sym = decode_next_sym(src, &table.trie, &mut bit_pos)?;
+        let sym = decode_next_sym(&mut cursor, &table.trie)?;
         grow(&out, 1, limit)?;
         out.push(sym);
         if sym == 0xff {
             break;
         }
         if is_two_byte_escape(sym) {
-            let arg = decode_next_sym(src, &table.trie, &mut bit_pos)?;
+            let arg = decode_next_sym(&mut cursor, &table.trie)?;
             grow(&out, 1, limit)?;
             out.push(arg);
         }
     }
 
+    let bit_pos = cursor.position_bits() as usize;
     let consumed = if bit_pos.is_multiple_of(8) {
         let exact = bit_pos / 8;
         if src.get(exact) == Some(&0) {
@@ -226,25 +218,16 @@ pub fn encode(decoded: &[u8], dict: &[u8]) -> Result<Vec<u8>> {
         }
     }
 
-    let mut bit_pos = 0usize;
-    let mut out = Vec::with_capacity(decoded.len() + 1);
+    let mut writer = LsbBitWriter::with_capacity(decoded.len() + 1);
     for &sym in decoded {
         let (code, bit_len) = table.entries[usize::from(sym)];
-        for b in 0..bit_len {
-            let byte_idx = bit_pos >> 3;
-            if byte_idx >= out.len() {
-                out.push(0);
-            }
-            if ((code >> b) & 1) != 0 {
-                out[byte_idx] |= 1u8 << (bit_pos & 7);
-            }
-            bit_pos += 1;
-        }
+        writer.write_bits(u32::from(code), u32::from(bit_len))?;
     }
 
-    let target_len = (bit_pos / 8) + 1;
-    if out.len() < target_len {
-        out.resize(target_len, 0);
+    let needs_trailing_zero = writer.bit_len().is_multiple_of(8);
+    let mut out = writer.finish();
+    if needs_trailing_zero {
+        out.push(0);
     }
     Ok(out)
 }

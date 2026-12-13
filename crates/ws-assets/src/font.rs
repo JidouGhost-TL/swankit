@@ -4,6 +4,9 @@ use crate::extract::{font_definition, font_palette, font_sheet};
 use crate::gfx::nearest;
 use crate::{malformed, AssetMap, Charmaps};
 use formatkit_core::{bytes_at, Image, Result};
+use formatkit_pixel::{
+    pack_planar_tile_8x8_into, unpack_planar_tile_8x8_into, BitOrder, IndexPolicy, PlanarPlanes,
+};
 use std::collections::BTreeMap;
 use ws_gfx::{decode_tile, encode_tile, TileFormat};
 use ws_text::{FontFormat, GlyphOrder};
@@ -26,10 +29,10 @@ pub(crate) fn unrender_font(
     let palette = font_palette(map, charmaps, rom, asset)?;
     let mut data = decode_asset(map, charmaps, rom, id)?.decoded;
     let (tile_bytes, format, colors) = match definition.format {
-        FontFormat::Bpp1 => (8, TileFormat::Bpp2, 2),
-        FontFormat::Bpp2 => (16, TileFormat::Bpp2, 4),
-        FontFormat::Bpp4Planar => (32, TileFormat::Bpp4Planar, 16),
-        FontFormat::Bpp4Packed => (32, TileFormat::Bpp4Packed, 16),
+        FontFormat::Bpp1 => (8, None, 2),
+        FontFormat::Bpp2 => (16, Some(TileFormat::Bpp2), 4),
+        FontFormat::Bpp4Planar => (32, Some(TileFormat::Bpp4Planar), 16),
+        FontFormat::Bpp4Packed => (32, Some(TileFormat::Bpp4Packed), 16),
     };
     let wide = definition.tiles_wide as usize;
     let high = definition.tiles_high as usize;
@@ -45,12 +48,20 @@ pub(crate) fn unrender_font(
                     .copied()
                     .unwrap_or(tile * tile_bytes);
             let raw = bytes_at(&data, offset, tile_bytes)?;
-            let expanded = if matches!(definition.format, FontFormat::Bpp1) {
-                raw.iter().flat_map(|b| [*b, 0]).collect::<Vec<_>>()
-            } else {
-                raw.to_vec()
+            let original = match format {
+                None => {
+                    let mut px = [0u8; 64];
+                    unpack_planar_tile_8x8_into(
+                        raw,
+                        PlanarPlanes::One,
+                        BitOrder::MsbFirst,
+                        &mut px,
+                    )
+                    .map_err(|e| malformed(e.to_string()))?;
+                    px
+                }
+                Some(fmt) => decode_tile(raw, 0, fmt)?,
             };
-            let original = decode_tile(&expanded, 0, format)?;
             let (tx, ty) = match definition.order {
                 GlyphOrder::Row => (tile % wide, tile / wide),
                 GlyphOrder::Column => (tile / high, tile % high),
@@ -67,11 +78,20 @@ pub(crate) fn unrender_font(
                     approximated += usize::from(!exact);
                 }
             }
-            let encoded = encode_tile(&indices, format);
-            let stored = if matches!(definition.format, FontFormat::Bpp1) {
-                encoded.iter().step_by(2).copied().collect::<Vec<_>>()
-            } else {
-                encoded
+            let stored = match format {
+                None => {
+                    let mut buf = vec![0u8; 8];
+                    pack_planar_tile_8x8_into(
+                        &indices,
+                        PlanarPlanes::One,
+                        BitOrder::MsbFirst,
+                        IndexPolicy::Mask,
+                        &mut buf,
+                    )
+                    .map_err(|e| malformed(e.to_string()))?;
+                    buf
+                }
+                Some(fmt) => encode_tile(&indices, fmt),
             };
             for (i, b) in stored.into_iter().enumerate() {
                 if changed

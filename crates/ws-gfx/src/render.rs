@@ -439,17 +439,29 @@ impl<'a> Snapshot<'a> {
         let colors = ColorPalettes::parse(&self.ram[0xfe00..])?;
         let c = Context::new(self.ram, self.ports, self.color_hardware, profile, &colors)?;
         let mut out = image(width, rows * 8, max_bytes, clear)?;
+        let out_h = rows * 8;
         for (i, e) in entries.iter().enumerate() {
-            for y in 0..8 {
-                for x in 0..8 {
-                    let pixel = c.entry_pixel(*e, x, y)?.unwrap_or(clear);
-                    let o = ((i / columns as usize * 8 + y) * width as usize
-                        + i % columns as usize * 8
-                        + x)
-                        * 4;
-                    out.rgba[o..o + 4].copy_from_slice(&pixel);
-                }
-            }
+            let indices = c.tile_indices(e.tile)?;
+            let palette = c.palette_slice(e.palette)?;
+            let tx = (i % columns as usize) * 8;
+            let ty = (i / columns as usize) * 8;
+            let opts = formatkit_pixel::IndexedTileBlit {
+                h_flip: e.h_flip,
+                v_flip: e.v_flip,
+                palette_base: 0,
+                transparent_zero: transparent(e.palette, 0, c.format),
+            };
+            formatkit_pixel::blit_indexed_tile_8x8(
+                &mut out.rgba,
+                width,
+                out_h,
+                tx as i64,
+                ty as i64,
+                &indices,
+                palette,
+                &opts,
+            )
+            .map_err(|_| invalid("map tile palette index", e.tile as usize))?;
         }
         Ok(out)
     }
@@ -460,21 +472,17 @@ impl<'a> Snapshot<'a> {
         }
         let colors = ColorPalettes::parse(&self.ram[0xfe00..])?;
         let c = Context::new(self.ram, self.ports, self.color_hardware, profile, &colors)?;
-        let e = MapEntry {
-            tile: sprite.tile,
-            palette: sprite.palette,
-            bank: false,
+        let indices = c.tile_indices(sprite.tile)?;
+        let palette = c.palette_slice(sprite.palette)?;
+        let mut out = image(8, 8, 256, [0; 4])?;
+        let opts = formatkit_pixel::IndexedTileBlit {
             h_flip: sprite.h_flip,
             v_flip: sprite.v_flip,
+            palette_base: 0,
+            transparent_zero: transparent(sprite.palette, 0, c.format),
         };
-        let mut out = image(8, 8, 256, [0; 4])?;
-        for y in 0..8 {
-            for x in 0..8 {
-                let pixel = c.entry_pixel(e, x, y)?.unwrap_or([0; 4]);
-                let o = (y * 8 + x) * 4;
-                out.rgba[o..o + 4].copy_from_slice(&pixel);
-            }
-        }
+        formatkit_pixel::blit_indexed_tile_8x8(&mut out.rgba, 8, 8, 0, 0, &indices, palette, &opts)
+            .map_err(|_| invalid("sprite tile palette index", sprite.tile as usize))?;
         Ok(out)
     }
 
@@ -539,6 +547,32 @@ impl<'a> Context<'a> {
             mono: MonoPalettes::from_ports(p)?,
             colors,
         })
+    }
+    fn palette_slice(&self, palette: u8) -> Result<&[[u8; 4]]> {
+        if self.color {
+            Ok(self.colors.palette(palette)?)
+        } else {
+            Ok(self.mono.palette(palette)?)
+        }
+    }
+    fn tile_indices(&self, tile: u16) -> Result<[u8; 64]> {
+        let tile = if self.format == TileFormat::Bpp2
+            && (!self.color || self.profile == RenderProfile::JavaDiagnostic)
+        {
+            tile & 511
+        } else {
+            tile
+        } as usize;
+        let base = if self.format == TileFormat::Bpp2 {
+            0x2000
+        } else {
+            0x4000
+        };
+        crate::decode_tile(
+            self.ram,
+            base + tile * self.format.bytes_per_tile(),
+            self.format,
+        )
     }
     fn colour(&self, palette: u8, index: u8) -> Result<[u8; 4]> {
         if self.color {

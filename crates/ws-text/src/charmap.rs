@@ -460,6 +460,12 @@ impl CharacterMap {
         &self.definition
     }
 
+    /// Underlying `formatkit_layout::Charmap` when entries and controls satisfy its byte-trie subset.
+    #[must_use]
+    pub fn shared_charmap(&self) -> Option<&Charmap> {
+        self.shared.as_ref()
+    }
+
     pub fn decode(&self, bytes: &[u8], limits: TextLimits) -> Result<DecodedText> {
         let d = &self.definition;
         if let Some(shared) = &self.shared {
@@ -981,9 +987,10 @@ fn build_shared_charmap(
     {
         return Ok(None);
     }
-    // The local operand parser supports up to 256 bytes and expands an empty
-    // {args} placeholder. Delegate only controls with literal displays.
-    let simple_controls = definition.controls.iter().all(|c| {
+    // The local operand parser supports up to 256 bytes, non-byte operand units,
+    // separators, conditional overrides, word code units, and glyph attribute masks.
+    // Delegate byte-unit maps whose controls are either literal or `{args}` with <= 16 bytes.
+    let delegatable_controls = definition.controls.iter().all(|c| {
         (c.mask & 0xff) == 0xff
             && c.argument_lengths.is_empty()
             && c.display_overrides.is_empty()
@@ -991,23 +998,32 @@ fn build_shared_charmap(
             && c.argument_separator.is_empty()
             && !c.display.contains("{lo:02x}")
             && !c.display.contains("{lo:d}")
-            && c.argument_bytes == 0
-            && !c.display.contains("{args}")
+            && c.argument_bytes <= 16
+            && (c.argument_bytes == 0 || c.display.contains("{args}"))
     });
-    if !simple_controls {
+    if !delegatable_controls {
         return Ok(None);
     }
+    let resolved_display = |c: &ControlCode| -> String {
+        if c.argument_bytes == 0 {
+            c.display.replace("{args}", "")
+        } else {
+            c.display.clone()
+        }
+    };
     // Preserve ws-text's entry-over-control tie-breaking if a literal control
     // display collides with an entry spelling.
     let entry_spellings: BTreeSet<&str> = entries
         .iter()
         .flat_map(|e| std::iter::once(e.text.as_str()).chain(e.aliases.iter().map(String::as_str)))
         .collect();
-    if definition
-        .controls
-        .iter()
-        .any(|c| !c.display.is_empty() && entry_spellings.contains(c.display.as_str()))
-    {
+    if definition.controls.iter().any(|c| {
+        if c.argument_bytes != 0 {
+            return false;
+        }
+        let disp = resolved_display(c);
+        !disp.is_empty() && entry_spellings.contains(disp.as_str())
+    }) {
         return Ok(None);
     }
     let shared_entries = entries
@@ -1024,7 +1040,7 @@ fn build_shared_charmap(
         .iter()
         .map(|c| CharmapControl {
             bytes: vec![c.code as u8],
-            text: c.display.clone(),
+            text: resolved_display(c),
             arg_bytes: c.argument_bytes,
             ends: c.ends,
             set_page: c.set_page,

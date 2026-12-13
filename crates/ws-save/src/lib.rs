@@ -6,6 +6,6 @@ mod media;
 mod owner;
 
 pub use media::{EepromSize, Media, SaveImage};
-pub use owner::{Birthday, OwnerProfile};
+pub use owner::{owner_charmap, Birthday, OwnerProfile};
 
 pub mod catalog;

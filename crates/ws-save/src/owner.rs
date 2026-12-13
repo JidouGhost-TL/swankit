@@ -1,6 +1,32 @@
 use crate::{Media, SaveImage};
 use formatkit_core::{bcd_to_u8, Endian, Error, Result};
-use formatkit_layout::{BytesField, U16Field, U8Field};
+use formatkit_layout::{BytesField, Charmap, CharmapEntry, U16Field, U8Field};
+use std::sync::OnceLock;
+
+/// Static 43-code charmap matching console internal EEPROM owner name encoding.
+#[must_use]
+pub fn owner_charmap() -> &'static Charmap {
+    static OWNER_CHARMAP: OnceLock<Charmap> = OnceLock::new();
+    OWNER_CHARMAP.get_or_init(|| {
+        let mut entries = Vec::with_capacity(43);
+        entries.push(CharmapEntry::new(vec![0], " "));
+        for code in 1u8..=10 {
+            let ch = char::from(b'0' + code - 1);
+            entries.push(CharmapEntry::new(vec![code], ch.to_string()));
+        }
+        for code in 11u8..=36 {
+            let ch = char::from(b'A' + code - 11);
+            entries.push(CharmapEntry::new(vec![code], ch.to_string()));
+        }
+        entries.push(CharmapEntry::new(vec![37], "♥"));
+        entries.push(CharmapEntry::new(vec![38], "♪"));
+        entries.push(CharmapEntry::new(vec![39], "+"));
+        entries.push(CharmapEntry::new(vec![40], "-"));
+        entries.push(CharmapEntry::new(vec![41], "?"));
+        entries.push(CharmapEntry::new(vec![42], "."));
+        Charmap::new(entries, Vec::new()).expect("static owner charmap is valid")
+    })
+}
 
 /// BCD owner birthday; invalid/unset values remain visible in the raw bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,19 +62,13 @@ impl OwnerProfile {
         }
         let bytes = image.bytes();
         let name_codes: [u8; 16] = *BytesField::<16>::new(0x60).read(bytes)?;
+        let charmap = owner_charmap();
         let name = name_codes
             .iter()
-            .map(|&code| match code {
-                0 => " ".into(),
-                1..=10 => char::from(b'0' + code - 1).to_string(),
-                11..=36 => char::from(b'A' + code - 11).to_string(),
-                37 => "♥".into(),
-                38 => "♪".into(),
-                39 => "+".into(),
-                40 => "-".into(),
-                41 => "?".into(),
-                42 => ".".into(),
-                _ => format!("[{code:02x}]"),
+            .map(|&code| {
+                charmap
+                    .decode_text(&[code])
+                    .unwrap_or_else(|_| format!("[{code:02x}]"))
             })
             .collect::<String>()
             .trim_end()

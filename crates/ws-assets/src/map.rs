@@ -542,6 +542,8 @@ pub struct Reference {
     #[serde(default = "default_ref_kind")]
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bank: Option<Num>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
 

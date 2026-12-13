@@ -125,44 +125,44 @@ static FORMATS: &[FormatCapability] = &[
     FormatCapability {
         id: "ws-lzss-12-ext",
         category: "compression",
-        capabilities: &["parse", "decode"],
+        capabilities: &["parse", "decode", "reproduce", "author"],
         tier: 2,
-        notes: "External-length 12-bit LZSS stream decoder",
+        notes: "External-length 12-bit LZSS stream decoder and deterministic encoder",
     },
     FormatCapability {
         id: "ws-flag16-distance11",
         category: "compression",
-        capabilities: &["parse", "decode"],
+        capabilities: &["parse", "decode", "reproduce", "author"],
         tier: 2,
-        notes: "16-bit flag, 11-bit distance LZ stream decoder",
+        notes: "16-bit flag, 11-bit distance LZ stream decoder and deterministic encoder",
     },
     FormatCapability {
         id: "ws-mask16-fill",
         category: "compression",
-        capabilities: &["parse", "decode"],
+        capabilities: &["parse", "decode", "reproduce", "author"],
         tier: 2,
-        notes: "16-bit mask fill stream decoder",
+        notes: "16-bit mask fill stream decoder and deterministic encoder",
     },
     FormatCapability {
         id: "ws-lz-command16-lsb",
         category: "compression",
-        capabilities: &["parse", "decode"],
+        capabilities: &["parse", "decode", "reproduce", "author"],
         tier: 2,
-        notes: "LSB 16-bit command LZ stream decoder",
+        notes: "LSB 16-bit command LZ stream decoder and deterministic encoder",
     },
     FormatCapability {
         id: "ws-lzss-msb-distance12",
         category: "compression",
-        capabilities: &["parse", "decode"],
+        capabilities: &["parse", "decode", "reproduce", "author"],
         tier: 2,
-        notes: "MSB 12-bit distance LZSS stream decoder",
+        notes: "MSB 12-bit distance LZSS stream decoder and deterministic encoder",
     },
     FormatCapability {
         id: "ws-lzss-be-units",
         category: "compression",
-        capabilities: &["parse", "decode"],
+        capabilities: &["parse", "decode", "reproduce", "author"],
         tier: 2,
-        notes: "Big-endian unit-framed LZSS stream decoder with provenance",
+        notes: "Big-endian unit-framed LZSS stream decoder and deterministic encoder with provenance",
     },
     FormatCapability {
         id: "ws-rle-77ee",
@@ -188,9 +188,9 @@ static FORMATS: &[FormatCapability] = &[
     FormatCapability {
         id: "ws-dpcm-6bit",
         category: "compression",
-        capabilities: &["parse", "decode", "reproduce", "author"],
+        capabilities: &["parse", "decode", "author"],
         tier: 2,
-        notes: "6-bit packed signed DPCM audio stream decoder and deterministic encoder",
+        notes: "6-bit packed signed DPCM audio stream decoder and deterministic encoder (lossy quantization)",
     },
     FormatCapability {
         id: "ws-lzss-11-5",
@@ -244,9 +244,9 @@ static FORMATS: &[FormatCapability] = &[
     FormatCapability {
         id: "ws-dpcm-4bit-nibble",
         category: "compression",
-        capabilities: &["parse", "decode", "reproduce", "author"],
+        capabilities: &["parse", "decode", "author"],
         tier: 2,
-        notes: "4-bit nibble-delta DPCM audio stream decoder with hold RLE and deterministic encoder",
+        notes: "4-bit nibble-delta DPCM audio stream decoder with hold RLE and deterministic encoder (lossy quantization)",
     },
     FormatCapability {
         id: "ws-lz-rle-pat",
@@ -307,16 +307,16 @@ static FORMATS: &[FormatCapability] = &[
     FormatCapability {
         id: "ws-dpcm-4bit-sm",
         category: "compression",
-        capabilities: &["parse", "decode", "reproduce", "author"],
+        capabilities: &["parse", "decode", "author"],
         tier: 2,
-        notes: "4-bit sign-magnitude scaled DPCM audio stream decoder and deterministic encoder",
+        notes: "4-bit sign-magnitude scaled DPCM audio stream decoder and deterministic encoder (lossy quantization)",
     },
     FormatCapability {
         id: "ws-wave-4bit-packed",
         category: "compression",
-        capabilities: &["parse", "decode", "reproduce", "author"],
+        capabilities: &["parse", "decode", "author"],
         tier: 2,
-        notes: "4-bit packed unsigned wavetable-streamed PCM audio decoder and deterministic encoder",
+        notes: "4-bit packed unsigned wavetable-streamed PCM audio decoder and deterministic encoder (lossy quantization)",
     },
     FormatCapability {
         id: "ws-tilemap-2bit",
@@ -377,9 +377,9 @@ static FORMATS: &[FormatCapability] = &[
     FormatCapability {
         id: "ws-lzs2",
         category: "compression",
-        capabilities: &["parse", "decode"],
+        capabilities: &["parse", "decode", "reproduce", "author"],
         tier: 2,
-        notes: "LZS2 16-byte framed MSB 12-bit distance LZSS container decoder",
+        notes: "LZS2 16-byte framed MSB 12-bit distance LZSS container decoder and deterministic encoder",
     },
     FormatCapability {
         id: "ws-lzss-u8-neg12-zero",
@@ -651,6 +651,13 @@ static FORMATS: &[FormatCapability] = &[
         tier: 2,
         notes: "IPS binary patch creation, validation, and policy-checked application with RLE and EOF truncation",
     },
+    FormatCapability {
+        id: "ws-patch-bps",
+        category: "patch",
+        capabilities: &["parse", "decode", "reproduce", "edit", "author"],
+        tier: 2,
+        notes: "BPS1 binary patch creation, CRC-32 validation, and SourceRead/TargetRead/SourceCopy/TargetCopy application",
+    },
     // Saves (ws-save, ws-saves)
     FormatCapability {
         id: "ws-save-image",
@@ -693,7 +700,7 @@ static FORMATS: &[FormatCapability] = &[
 ];
 
 static SAVE_ENGINES: &[&str] = &["swankit-save-def/1", "swankit-save-def/2"];
-static PATCH_FORMATS: &[&str] = &["ips"];
+static PATCH_FORMATS: &[&str] = &["ips", "bps"];
 
 pub fn capabilities_manifest() -> CapabilitiesManifest {
     CapabilitiesManifest {

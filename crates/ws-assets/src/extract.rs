@@ -157,14 +157,14 @@ pub fn render_font_with_options(
         .map_err(|_| malformed(format!("{}: font glyph height overflow", asset.id)))?;
     let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "font sheet")?;
     rgba.resize(Image::rgba_len(w_u32, h_u32)?, 0);
+    let mut dst = formatkit_pixel::RgbaViewMut::new(&mut rgba, w_u32, h_u32)
+        .map_err(|e| malformed(e.to_string()))?;
     for g in 0..def.count {
         let glyph = def.glyph(decoded, g, &palette, MAX_IMAGE_BYTES)?.image;
         let ox = u32::try_from((g % columns) * gw)
             .map_err(|_| malformed(format!("{}: font blit x overflow", asset.id)))?;
         let oy = u32::try_from((g / columns) * gh)
             .map_err(|_| malformed(format!("{}: font blit y overflow", asset.id)))?;
-        let mut dst = formatkit_pixel::RgbaViewMut::new(&mut rgba, w_u32, h_u32)
-            .map_err(|e| malformed(e.to_string()))?;
         let src = formatkit_pixel::RgbaView::new(&glyph.rgba, gw_u32, gh_u32)
             .map_err(|e| malformed(e.to_string()))?;
         formatkit_pixel::blit_rgba(
@@ -312,7 +312,11 @@ pub(crate) fn verify_asset_render(
             let _ = extract_audio_wav(asset, rom, stored.offset, &stored.decoded, None, None)?;
         }
         Kind::DataTable if crate::schema_data::is_schema_data(asset) => {
-            crate::schema_data::verify_schema_data(asset, &stored.decoded)?;
+            crate::schema_data::verify_schema_data_with_charmaps(
+                asset,
+                &stored.decoded,
+                Some(charmaps),
+            )?;
         }
         Kind::Music | Kind::SoundEffect | Kind::DataTable | Kind::Other => {}
     }
@@ -476,10 +480,12 @@ pub(crate) fn extract_one(
             add(format!("{id}.wav"), ExtractedFile::Bytes(wav), files);
         }
         Kind::DataTable if crate::schema_data::is_schema_data(asset) => {
-            let (schema_id, json_val, claimed_bytes) = crate::schema_data::decode_schema_json(
-                asset,
-                decoded_bytes.as_deref().unwrap_or(&[]),
-            )?;
+            let (schema_id, json_val, claimed_bytes) =
+                crate::schema_data::decode_schema_json_with_charmaps(
+                    asset,
+                    decoded_bytes.as_deref().unwrap_or(&[]),
+                    Some(charmaps),
+                )?;
             extra = json!({"schema_id": schema_id, "claimed_bytes": claimed_bytes});
             let mut json_bytes =
                 serde_json::to_vec_pretty(&json_val).map_err(|e| malformed(e.to_string()))?;

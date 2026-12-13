@@ -173,11 +173,46 @@ impl Toolkit {
         options: patch::ApplyOptions,
         max_output: usize,
     ) -> Result<Vec<u8>> {
+        match patch::PatchFormat::detect(bytes) {
+            Some(patch::PatchFormat::Bps) => {
+                self.apply_bps_patch_with_limit(bytes, base, max_output)
+            }
+            Some(patch::PatchFormat::Ups) => {
+                Err(Error::Unsupported("UPS patches are not supported".into()))
+            }
+            Some(patch::PatchFormat::Ips) | None => {
+                self.apply_ips_patch_with_limit(bytes, base, options, max_output)
+            }
+        }
+    }
+    pub fn apply_ips_patch_with_limit(
+        &self,
+        bytes: &[u8],
+        base: &[u8],
+        options: patch::ApplyOptions,
+        max_output: usize,
+    ) -> Result<Vec<u8>> {
         self.available(patch::catalog::IPS_ID)?;
         patch::Patch::parse(bytes)?.apply(base, options, max_output)
+    }
+    pub fn apply_bps_patch(&self, bytes: &[u8], base: &[u8]) -> Result<Vec<u8>> {
+        self.apply_bps_patch_with_limit(bytes, base, patch::DEFAULT_MAX_OUTPUT_SIZE)
+    }
+    pub fn apply_bps_patch_with_limit(
+        &self,
+        bytes: &[u8],
+        base: &[u8],
+        max_output: usize,
+    ) -> Result<Vec<u8>> {
+        self.available(patch::catalog::BPS_ID)?;
+        patch::bps::BpsPatch::parse(bytes)?.apply(base, max_output)
     }
     pub fn create_patch(&self, base: &[u8], target: &[u8]) -> Result<Vec<u8>> {
         self.available(patch::catalog::IPS_ID)?;
         patch::create(base, target)
+    }
+    pub fn create_bps_patch(&self, base: &[u8], target: &[u8]) -> Result<Vec<u8>> {
+        self.available(patch::catalog::BPS_ID)?;
+        Ok(patch::bps::BpsPatch::create(base, target, None))
     }
 }

@@ -97,6 +97,12 @@ pub static MODULES: &[FormatModule] = &[
         Some(&ws_patch::catalog::IPS_FORMAT),
         None,
     ),
+    row(
+        ws_patch::catalog::BPS_ID,
+        "ws-patch",
+        Some(&ws_patch::catalog::BPS_FORMAT),
+        None,
+    ),
     compress_row(ws_compress::catalog::LZ_RLE_7F_ID),
     compress_row(ws_compress::catalog::LZ_BITS_16_ID),
     compress_row(ws_compress::catalog::LZSS_12_ID),

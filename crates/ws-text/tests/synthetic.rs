@@ -607,3 +607,42 @@ fn edits_keep_hidden_attribute_bits_inside_the_edited_span() {
     assert_eq!(out, [4, 0x20, 1, 0x18, 0xff, 0xff]);
     assert_eq!(m.decode(&out, TextLimits::default()).unwrap().text, "Aカ");
 }
+
+#[test]
+fn shared_charmap_delegates_args_up_to_16_bytes_and_falls_back_cleanly() {
+    for len in [0usize, 1, 16] {
+        let m = map(json!({
+            "entries": [{"bytes": "01", "text": "A"}],
+            "controls": [
+                {"code": 240, "argument_bytes": len, "display": "<{args}>"},
+                {"code": 0, "ends": true}
+            ]
+        }));
+        assert!(
+            m.shared_charmap().is_some(),
+            "expected shared delegation for {len}-byte {{args}} control"
+        );
+        let mut raw = vec![1, 240];
+        raw.resize(2 + len, 0xAB);
+        raw.push(0);
+        let expected = format!("A<{}>", "ab".repeat(len));
+        let dec = m.decode(&raw, TextLimits::default()).unwrap();
+        assert_eq!(dec.text, expected);
+        assert_eq!(m.encode(&expected, raw.len()).unwrap(), raw);
+    }
+
+    for unsupported in [
+        json!({"controls": [{"code": 240, "argument_bytes": 17, "display": "<{args}>"}]}),
+        json!({"controls": [{"code": 240, "argument_bytes": 1, "display": "X"}]}),
+        json!({"controls": [{"code": 224, "mask": 240, "display": "[{lo:02x}]"}]}),
+        json!({"controls": [{"code": 224, "mask": 240, "display": "[{lo:d}]"}]}),
+        json!({"controls": [{"code": 240, "display": "X", "display_overrides": [{"low_min": 0, "low_max": 0, "display": "Y"}]}]}),
+        json!({"unit": "word-le", "entries": [{"bytes": "0100", "text": "A"}]}),
+        json!({"glyph_mask": {"below": 128, "mask": 127}, "entries": [{"bytes": "01", "text": "A"}]}),
+    ] {
+        assert!(
+            map(unsupported).shared_charmap().is_none(),
+            "expected fallback for unsupported feature"
+        );
+    }
+}

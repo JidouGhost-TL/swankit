@@ -12,8 +12,12 @@
 
 use crate::bad;
 use crate::{Constraint, DecodeContext, Field, Format};
-use formatkit_core::{bytes_at, DigestProvider, Endian, Error as CoreError, Result};
-use formatkit_layout::{Charmap, CharmapEntry, RuntimeFixedRecords};
+use formatkit_core::{
+    bytes_at, checksum::Crc16Params, DigestProvider, Endian, Error as CoreError, Result,
+};
+use formatkit_layout::{
+    decode_packed_bcd, encode_packed_bcd, Charmap, LayoutError, RuntimeFixedRecords,
+};
 use formatkit_schema::{
     BodySpec, Bounds, ByteRange, ChecksumAlgorithm, ChecksumSpec, CountSpec, CoverageMode,
     DecodedDoc, FieldEdit, FieldSpec, FieldType, FieldUiMeta, GuardSpec, SchemaDoc, SchemaError,
@@ -23,7 +27,7 @@ use formatkit_schema::{
 use serde_json::Value as Json;
 use sha1::Digest as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::OnceLock;
+pub use ws_save::owner_charmap;
 
 /// Digest provider implementing SHA-1 and SHA-256 for `formatkit-schema`.
 #[derive(Debug, Default, Clone, Copy)]
@@ -111,31 +115,6 @@ impl<'a> WsSaveHooks<'a> {
         self.validators.insert(name.into(), Box::new(validator));
         self
     }
-}
-
-/// Static 43-code charmap matching `ws_save::OwnerProfile` name encoding.
-#[must_use]
-pub fn owner_charmap() -> &'static Charmap {
-    static OWNER_CHARMAP: OnceLock<Charmap> = OnceLock::new();
-    OWNER_CHARMAP.get_or_init(|| {
-        let mut entries = Vec::with_capacity(43);
-        entries.push(CharmapEntry::new(vec![0], " "));
-        for code in 1u8..=10 {
-            let ch = char::from(b'0' + code - 1);
-            entries.push(CharmapEntry::new(vec![code], ch.to_string()));
-        }
-        for code in 11u8..=36 {
-            let ch = char::from(b'A' + code - 11);
-            entries.push(CharmapEntry::new(vec![code], ch.to_string()));
-        }
-        entries.push(CharmapEntry::new(vec![37], "♥"));
-        entries.push(CharmapEntry::new(vec![38], "♪"));
-        entries.push(CharmapEntry::new(vec![39], "+"));
-        entries.push(CharmapEntry::new(vec![40], "-"));
-        entries.push(CharmapEntry::new(vec![41], "?"));
-        entries.push(CharmapEntry::new(vec![42], "."));
-        Charmap::new(entries, Vec::new()).expect("static owner charmap is valid")
-    })
 }
 
 fn parse_u64_param(
@@ -795,33 +774,21 @@ impl SchemaHooks for WsSaveHooks<'_> {
                 Ok(u64::from(hi) | (u64::from(lo) << 16))
             }
             "ws_crc16_msb_shift_inv" => {
-                let poly = param_u64(params, "polynomial")
+                let polynomial = param_u64(params, "polynomial")
                     .map_err(|detail| SchemaError::HookFailed {
                         kind: "checksum",
                         name: name.to_owned(),
                         detail,
                     })?
                     .unwrap_or(0x1021) as u16;
-                let mut crc = param_u64(params, "seed")
+                let seed = param_u64(params, "seed")
                     .map_err(|detail| SchemaError::HookFailed {
                         kind: "checksum",
                         name: name.to_owned(),
                         detail,
                     })?
                     .unwrap_or(0xFFFF) as u16;
-                for &b in data {
-                    let mut c = b;
-                    for _ in 0..8 {
-                        let bit = u16::from((c & 0x80) != 0);
-                        c <<= 1;
-                        let top = (crc & 0x8000) != 0;
-                        crc = (crc << 1) | bit;
-                        if top {
-                            crc ^= poly;
-                        }
-                    }
-                }
-                Ok(u64::from(!crc))
+                Ok(u64::from(ws_crc16_msb_shift_inv(polynomial, seed, data)))
             }
             "ws_sum_u16_plus_last_byte" => {
                 let seed = param_u64(params, "seed")
@@ -3081,26 +3048,32 @@ pub fn repair_via_schema_strict(
 
 /// Convert a `formatkit_schema::Value` into a clean `serde_json::Value`.
 pub fn schema_value_to_json(value: &SchemaValue) -> Json {
-    match value {
-        SchemaValue::Null => Json::Null,
-        SchemaValue::Bool(b) => Json::Bool(*b),
-        SchemaValue::UInt(u) => Json::from(*u),
-        SchemaValue::Int(i) => Json::from(*i),
-        SchemaValue::Float(f) => serde_json::Number::from_f64(*f)
-            .map(Json::Number)
-            .unwrap_or(Json::Null),
-        SchemaValue::String(s) => Json::String(s.clone()),
-        SchemaValue::Bytes(bs) => Json::Array(bs.iter().map(|&b| Json::from(b)).collect()),
-        SchemaValue::Array(arr) => Json::Array(arr.iter().map(schema_value_to_json).collect()),
-        SchemaValue::Object(map) => {
-            let mut out = serde_json::Map::with_capacity(map.len());
-            for (k, v) in map {
-                out.insert(k.clone(), schema_value_to_json(v));
+    value.to_json()
+}
+
+fn ws_crc16_msb_shift_inv(polynomial: u16, seed: u16, data: &[u8]) -> u16 {
+    // Unaugmented MSB-first CRC-16 over `data` equals `Crc16Params` over
+    // `data[..n - 2]` seeded with `Crc16(seed)([0, 0])` XORed with the final 2 bytes.
+    let base = Crc16Params {
+        polynomial,
+        seed,
+        xor_out: 0,
+        reflected: false,
+        swap_bytes: false,
+    };
+    let crc = match data {
+        [] => seed,
+        [b0] => base.compute(&[0]) ^ u16::from(*b0),
+        [prefix @ .., b_hi, b_lo] => {
+            let seeded = Crc16Params {
+                seed: base.compute(&[0, 0]),
+                ..base
             }
-            Json::Object(out)
+            .compute(prefix);
+            seeded ^ u16::from_be_bytes([*b_hi, *b_lo])
         }
-        _ => Json::Null,
-    }
+    };
+    !crc
 }
 
 /// Repair `bytes` strictly via `formatkit-schema` (zero legacy fallback): re-signs
@@ -3115,6 +3088,63 @@ pub fn repair_via_schema(
     repair_via_schema_strict(format, bytes, context)
 }
 
+pub(crate) fn parse_packed_bcd_array_json(
+    input: &[Json],
+    field_size: usize,
+    digits: u8,
+    byte_order: &str,
+    minimum: u64,
+    maximum: u64,
+) -> Result<u64> {
+    if input.len() != field_size {
+        return Err(bad("field edit extent"));
+    }
+    let bytes = input
+        .iter()
+        .map(|v| {
+            v.as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or_else(|| bad("byte edit range"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let padding = bytes
+        .len()
+        .checked_mul(2)
+        .and_then(|n| n.checked_sub(usize::from(digits)))
+        .ok_or_else(|| bad("packed BCD digit extent"))?;
+    let cap = 10u128
+        .checked_pow(u32::from(digits))
+        .and_then(|v| v.checked_sub(1))
+        .ok_or_else(|| bad("packed BCD digit extent"))?;
+    let endian = if byte_order == "little" {
+        Endian::Little
+    } else {
+        Endian::Big
+    };
+    let numeric = decode_packed_bcd(&bytes, endian).map_err(|e| match e {
+        LayoutError::Overflow { .. } => {
+            if padding > 0 {
+                bad("nonzero packed BCD padding digit")
+            } else {
+                bad("packed BCD value overflow")
+            }
+        }
+        _ => bad("invalid packed BCD digit"),
+    })?;
+    if u128::from(numeric) > cap {
+        return Err(bad("nonzero packed BCD padding digit"));
+    }
+    let mut round_trip = vec![0u8; field_size];
+    encode_packed_bcd(numeric, &mut round_trip, endian)
+        .map_err(|_| bad("packed BCD value overflow"))?;
+    if numeric < minimum || numeric > maximum {
+        return Err(bad(format!(
+            "packed BCD value {numeric} is outside field constraint {minimum}..={maximum}"
+        )));
+    }
+    Ok(numeric)
+}
+
 fn parse_packed_bcd_json(
     value: &Json,
     field_size: usize,
@@ -3123,7 +3153,7 @@ fn parse_packed_bcd_json(
     minimum: u64,
     maximum: u64,
 ) -> Result<u64> {
-    let numeric = if let Some(n) = value.as_u64() {
+    if let Some(n) = value.as_u64() {
         let cap = 10u64
             .checked_pow(u32::from(digits))
             .and_then(|v| v.checked_sub(1))
@@ -3131,57 +3161,26 @@ fn parse_packed_bcd_json(
         if n > cap {
             return Err(bad("packed BCD value exceeds declared digits"));
         }
-        n
+        let endian = if byte_order == "little" {
+            Endian::Little
+        } else {
+            Endian::Big
+        };
+        let mut scratch = vec![0u8; field_size];
+        encode_packed_bcd(n, &mut scratch, endian)
+            .map_err(|_| bad("packed BCD value exceeds declared digits"))?;
+        if n < minimum || n > maximum {
+            return Err(bad(format!(
+                "packed BCD value {n} is outside field constraint {minimum}..={maximum}"
+            )));
+        }
+        Ok(n)
     } else {
         let input = value
             .as_array()
             .ok_or_else(|| bad("packed BCD field requires byte array"))?;
-        if input.len() != field_size {
-            return Err(bad("field edit extent"));
-        }
-        let mut bytes = input
-            .iter()
-            .map(|v| {
-                v.as_u64()
-                    .and_then(|n| u8::try_from(n).ok())
-                    .ok_or_else(|| bad("byte edit range"))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        if byte_order == "little" {
-            bytes.reverse();
-        }
-        let padding = bytes
-            .len()
-            .checked_mul(2)
-            .and_then(|n| n.checked_sub(usize::from(digits)))
-            .ok_or_else(|| bad("packed BCD digit extent"))?;
-        let mut acc = 0u64;
-        for (index, byte) in bytes.into_iter().enumerate() {
-            for (within_byte, digit) in [byte >> 4, byte & 0x0f].into_iter().enumerate() {
-                let nibble = index * 2 + within_byte;
-                if nibble < padding {
-                    if digit != 0 {
-                        return Err(bad("nonzero packed BCD padding digit"));
-                    }
-                } else {
-                    if digit > 9 {
-                        return Err(bad("invalid packed BCD digit"));
-                    }
-                    acc = acc
-                        .checked_mul(10)
-                        .and_then(|v| v.checked_add(u64::from(digit)))
-                        .ok_or_else(|| bad("packed BCD value overflow"))?;
-                }
-            }
-        }
-        acc
-    };
-    if numeric < minimum || numeric > maximum {
-        return Err(bad(format!(
-            "packed BCD value {numeric} is outside field constraint {minimum}..={maximum}"
-        )));
+        parse_packed_bcd_array_json(input, field_size, digits, byte_order, minimum, maximum)
     }
-    Ok(numeric)
 }
 
 fn json_to_schema_edit_value(
@@ -3501,5 +3500,37 @@ mod tests {
         let blank_00 = [0x00u8; 8];
         let rep_00 = verify_via_schema(&fmt, &blank_00, &ctx).expect("verify all-00");
         assert!(!rep_00.ok, "all-0x00 save must be rejected");
+    }
+
+    #[test]
+    fn crc16_msb_shift_inv_matches_bit_shift_oracle_for_all_lengths() {
+        fn oracle(poly: u16, mut crc: u16, data: &[u8]) -> u16 {
+            for &b in data {
+                let mut c = b;
+                for _ in 0..8 {
+                    let bit = u16::from((c & 0x80) != 0);
+                    c <<= 1;
+                    let top = (crc & 0x8000) != 0;
+                    crc = (crc << 1) | bit;
+                    if top {
+                        crc ^= poly;
+                    }
+                }
+            }
+            !crc
+        }
+
+        let payload: Vec<u8> = (0..64u8)
+            .map(|i| i.wrapping_mul(37).wrapping_add(11))
+            .collect();
+        for (poly, seed) in [(0x1021u16, 0xFFFFu16), (0x8005, 0x0000), (0x1234, 0xCAFE)] {
+            for len in 0..=payload.len() {
+                assert_eq!(
+                    ws_crc16_msb_shift_inv(poly, seed, &payload[..len]),
+                    oracle(poly, seed, &payload[..len]),
+                    "mismatch for poly={poly:#06x}, seed={seed:#06x}, len={len}"
+                );
+            }
+        }
     }
 }

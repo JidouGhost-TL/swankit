@@ -95,10 +95,13 @@ pub fn decode(operation: u32, input: &[u8]) -> Result<Vec<u8>> {
                 ws_gfx::TileFormat::Bpp4Packed
             };
             let palette = palettes.palette(0)?;
-            let mut output = Vec::with_capacity(tile_bytes.len() / 32 * 256);
-            for offset in (0..tile_bytes.len()).step_by(32) {
+            let mut output = vec![0u8; tile_bytes.len() / 32 * 256];
+            for (offset, dst) in (0..tile_bytes.len())
+                .step_by(32)
+                .zip(output.chunks_exact_mut(256))
+            {
                 let indices = ws_gfx::decode_tile(tile_bytes, offset, format)?;
-                output.extend_from_slice(&ws_gfx::render_tile(&indices, palette)?.rgba);
+                ws_gfx::blit_tile_into(&indices, palette, dst)?;
             }
             Ok(output)
         }

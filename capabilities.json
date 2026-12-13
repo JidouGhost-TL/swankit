@@ -110,61 +110,73 @@
     {
       "capabilities": [
         "parse",
-        "decode"
+        "decode",
+        "reproduce",
+        "author"
       ],
       "category": "compression",
       "id": "ws-lzss-12-ext",
-      "notes": "External-length 12-bit LZSS stream decoder",
+      "notes": "External-length 12-bit LZSS stream decoder and deterministic encoder",
       "tier": 2
     },
     {
       "capabilities": [
         "parse",
-        "decode"
+        "decode",
+        "reproduce",
+        "author"
       ],
       "category": "compression",
       "id": "ws-flag16-distance11",
-      "notes": "16-bit flag, 11-bit distance LZ stream decoder",
+      "notes": "16-bit flag, 11-bit distance LZ stream decoder and deterministic encoder",
       "tier": 2
     },
     {
       "capabilities": [
         "parse",
-        "decode"
+        "decode",
+        "reproduce",
+        "author"
       ],
       "category": "compression",
       "id": "ws-mask16-fill",
-      "notes": "16-bit mask fill stream decoder",
+      "notes": "16-bit mask fill stream decoder and deterministic encoder",
       "tier": 2
     },
     {
       "capabilities": [
         "parse",
-        "decode"
+        "decode",
+        "reproduce",
+        "author"
       ],
       "category": "compression",
       "id": "ws-lz-command16-lsb",
-      "notes": "LSB 16-bit command LZ stream decoder",
+      "notes": "LSB 16-bit command LZ stream decoder and deterministic encoder",
       "tier": 2
     },
     {
       "capabilities": [
         "parse",
-        "decode"
+        "decode",
+        "reproduce",
+        "author"
       ],
       "category": "compression",
       "id": "ws-lzss-msb-distance12",
-      "notes": "MSB 12-bit distance LZSS stream decoder",
+      "notes": "MSB 12-bit distance LZSS stream decoder and deterministic encoder",
       "tier": 2
     },
     {
       "capabilities": [
         "parse",
-        "decode"
+        "decode",
+        "reproduce",
+        "author"
       ],
       "category": "compression",
       "id": "ws-lzss-be-units",
-      "notes": "Big-endian unit-framed LZSS stream decoder with provenance",
+      "notes": "Big-endian unit-framed LZSS stream decoder and deterministic encoder with provenance",
       "tier": 2
     },
     {
@@ -207,12 +219,11 @@
       "capabilities": [
         "parse",
         "decode",
-        "reproduce",
         "author"
       ],
       "category": "compression",
       "id": "ws-dpcm-6bit",
-      "notes": "6-bit packed signed DPCM audio stream decoder and deterministic encoder",
+      "notes": "6-bit packed signed DPCM audio stream decoder and deterministic encoder (lossy quantization)",
       "tier": 2
     },
     {
@@ -303,12 +314,11 @@
       "capabilities": [
         "parse",
         "decode",
-        "reproduce",
         "author"
       ],
       "category": "compression",
       "id": "ws-dpcm-4bit-nibble",
-      "notes": "4-bit nibble-delta DPCM audio stream decoder with hold RLE and deterministic encoder",
+      "notes": "4-bit nibble-delta DPCM audio stream decoder with hold RLE and deterministic encoder (lossy quantization)",
       "tier": 2
     },
     {
@@ -411,24 +421,22 @@
       "capabilities": [
         "parse",
         "decode",
-        "reproduce",
         "author"
       ],
       "category": "compression",
       "id": "ws-dpcm-4bit-sm",
-      "notes": "4-bit sign-magnitude scaled DPCM audio stream decoder and deterministic encoder",
+      "notes": "4-bit sign-magnitude scaled DPCM audio stream decoder and deterministic encoder (lossy quantization)",
       "tier": 2
     },
     {
       "capabilities": [
         "parse",
         "decode",
-        "reproduce",
         "author"
       ],
       "category": "compression",
       "id": "ws-wave-4bit-packed",
-      "notes": "4-bit packed unsigned wavetable-streamed PCM audio decoder and deterministic encoder",
+      "notes": "4-bit packed unsigned wavetable-streamed PCM audio decoder and deterministic encoder (lossy quantization)",
       "tier": 2
     },
     {
@@ -530,11 +538,13 @@
     {
       "capabilities": [
         "parse",
-        "decode"
+        "decode",
+        "reproduce",
+        "author"
       ],
       "category": "compression",
       "id": "ws-lzs2",
-      "notes": "LZS2 16-byte framed MSB 12-bit distance LZSS container decoder",
+      "notes": "LZS2 16-byte framed MSB 12-bit distance LZSS container decoder and deterministic encoder",
       "tier": 2
     },
     {
@@ -974,6 +984,19 @@
       "capabilities": [
         "parse",
         "decode",
+        "reproduce",
+        "edit",
+        "author"
+      ],
+      "category": "patch",
+      "id": "ws-patch-bps",
+      "notes": "BPS1 binary patch creation, CRC-32 validation, and SourceRead/TargetRead/SourceCopy/TargetCopy application",
+      "tier": 2
+    },
+    {
+      "capabilities": [
+        "parse",
+        "decode",
         "edit"
       ],
       "category": "save",
@@ -1030,7 +1053,8 @@
     }
   ],
   "patch_formats": [
-    "ips"
+    "ips",
+    "bps"
   ],
   "save_engines": [
     "swankit-save-def/1",

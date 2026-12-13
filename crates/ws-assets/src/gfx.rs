@@ -5,11 +5,12 @@ use crate::data::decode_asset;
 use crate::malformed;
 use crate::map::{parse_rgb, Asset, AssetMap, Kind, Layer, SpriteLayer, Window};
 use crate::text::Charmaps;
-use formatkit_core::{Endian, Image, Result};
+use formatkit_core::{Endian, Error, Image, Result};
 use formatkit_pixel::{
-    grayscale_palette, nearest_palette_index,
-    render_palette_swatch_into as fk_render_palette_swatch_into, PaletteDistanceMetric,
-    PaletteSwatchLayout, Pixel16Format,
+    blit_indexed_tile_8x8, compose_grid_atlas, grayscale_palette, nearest_palette_index,
+    render_palette_swatch_into as fk_render_palette_swatch_into, unpack_planar_tile_8x8_into,
+    BitOrder, GridAtlasLayout, IndexedTileBlit, PackError, PaletteDistanceMetric,
+    PaletteSwatchLayout, Pixel16Format, PlanarPlanes,
 };
 use std::collections::BTreeMap;
 use ws_gfx::{
@@ -416,14 +417,13 @@ pub fn render_tiles_with_options(
         .map_err(|_| malformed(format!("{}: tile preview height overflow", asset.id)))?;
     let mut rgba = Image::try_rgba_buffer(w_u32, h_u32, MAX_IMAGE_BYTES, "tiles")?;
     rgba.resize(Image::rgba_len(w_u32, h_u32)?, 0);
+    let blit = IndexedTileBlit::default();
     for (i, tile) in tiles.iter().enumerate() {
         let (tx, ty) = ((i % columns) * 8, (i / columns) * 8);
-        for (p, &v) in tile.iter().enumerate() {
-            let x = tx + p % 8;
-            let y = ty + p / 8;
-            let at = (y * width + x) * 4;
-            rgba[at..at + 4].copy_from_slice(&palette[usize::from(v) & 0x0f]);
-        }
+        blit_indexed_tile_8x8(
+            &mut rgba, w_u32, h_u32, tx as i64, ty as i64, tile, &palette, &blit,
+        )
+        .map_err(|e| malformed(e.to_string()))?;
     }
     Image::try_new(w_u32, h_u32, rgba)
 }
@@ -589,18 +589,27 @@ pub fn render_tilemap(map: &AssetMap, charmaps: &Charmaps, rom: &[u8], id: &str)
     let pals = scene_palettes(map, charmaps, rom, asset, v.format.colors())?;
     let mut image = blank(c.width * 8, c.height * 8, [255, 0, 255, 255])?;
     for (i, e) in c.entries.iter().enumerate() {
-        let pal = pals[usize::from(e.palette)];
-        for y in 0..8 {
-            for x in 0..8 {
-                if let (Some(v), Some(p)) = (cell_pixel(&v, *e, x, y), pal) {
-                    put(
-                        &mut image,
-                        i % c.width * 8 + x,
-                        i / c.width * 8 + y,
-                        p[usize::from(v)],
-                    );
-                }
-            }
+        if let (Some(tile), Some(pal)) = (
+            v.slots.get(&usize::from(e.tile)),
+            pals[usize::from(e.palette)],
+        ) {
+            let opts = IndexedTileBlit {
+                h_flip: e.h_flip,
+                v_flip: e.v_flip,
+                palette_base: 0,
+                transparent_zero: false,
+            };
+            blit_indexed_tile_8x8(
+                &mut image.rgba,
+                image.width,
+                image.height,
+                ((i % c.width) * 8) as i64,
+                ((i / c.width) * 8) as i64,
+                tile,
+                &pal,
+                &opts,
+            )
+            .map_err(|err| malformed(err.to_string()))?;
         }
     }
     Ok(image)
@@ -1227,12 +1236,13 @@ impl TilePixelFormat {
             let tile = match self {
                 Self::Bpp1 => {
                     let mut px = [0u8; 64];
-                    for row in 0..8 {
-                        let byte = data[off + row];
-                        for col in 0..8 {
-                            px[row * 8 + col] = (byte >> (7 - col)) & 1;
-                        }
-                    }
+                    unpack_planar_tile_8x8_into(
+                        &data[off..off + 8],
+                        PlanarPlanes::One,
+                        BitOrder::MsbFirst,
+                        &mut px,
+                    )
+                    .map_err(|e| malformed(e.to_string()))?;
                     px
                 }
                 Self::Bpp2Planar => decode_tile(data, off, TileFormat::Bpp2)?,
@@ -1289,28 +1299,39 @@ pub fn render_tiles_arranged(
     let max_tiles = options.max_tiles_dim.max(1);
     let clamped_tiles = options.tiles_per_row.clamp(1, max_tiles) as usize;
     let cols = (clamped_tiles / tw).max(1).min(cell_count.max(1));
-    let rows = cell_count.div_ceil(cols);
-    let width = u32::try_from(
-        cols.checked_mul(tw)
-            .and_then(|n| n.checked_mul(8))
+    let cw = u32::try_from(
+        tw.checked_mul(8)
             .ok_or_else(|| malformed("tile sheet width overflow"))?,
     )
     .map_err(|_| malformed("tile sheet width overflow"))?;
-    let height = u32::try_from(
-        rows.checked_mul(th)
-            .and_then(|n| n.checked_mul(8))
+    let ch = u32::try_from(
+        th.checked_mul(8)
             .ok_or_else(|| malformed("tile sheet height overflow"))?,
     )
     .map_err(|_| malformed("tile sheet height overflow"))?;
+    let cols_u32 = u32::try_from(cols).map_err(|_| malformed("tile sheet width overflow"))?;
+    if cell_count == 0 {
+        let width = cols_u32
+            .checked_mul(cw)
+            .ok_or_else(|| malformed("tile sheet width overflow"))?;
+        let _ = Image::try_rgba_buffer(width, 0, options.max_image_bytes, "tile sheet")?;
+        return Image::try_new(width, 0, Vec::new());
+    }
 
-    let mut rgba = Image::try_rgba_buffer(width, height, options.max_image_bytes, "tile sheet")?;
-    let total_bytes = Image::rgba_len(width, height)?;
-    rgba.resize(total_bytes, 0);
-
-    let stride = width as usize;
-    for cell_idx in 0..cell_count {
-        let cell_x = (cell_idx % cols) * tw * 8;
-        let cell_y = (cell_idx / cols) * th * 8;
+    let mut eff_pal = *palette;
+    if options.transparent_zero {
+        eff_pal[0] = [0, 0, 0, 0];
+    }
+    let blit = IndexedTileBlit::default();
+    let layout = GridAtlasLayout {
+        cell_width: cw,
+        cell_height: ch,
+        columns: cols_u32,
+        padding: 0,
+        scale: 1,
+        max_bytes: options.max_image_bytes,
+    };
+    compose_grid_atlas(cell_count, &layout, [0, 0, 0, 0], |cell_idx, cell_rgba| {
         for sub in 0..group {
             let Some(tile) = tiles.get(cell_idx * group + sub) else {
                 break;
@@ -1319,23 +1340,27 @@ pub fn render_tiles_arranged(
                 Order::RowMajor => (sub % tw, sub / tw),
                 Order::ColumnMajor => (sub / th, sub % th),
             };
-            let bx = cell_x + tx * 8;
-            let by = cell_y + ty * 8;
-            for py in 0..8 {
-                for px in 0..8 {
-                    let ci = usize::from(tile[py * 8 + px]);
-                    let color = if options.transparent_zero && ci == 0 {
-                        [0, 0, 0, 0]
-                    } else {
-                        palette[ci & 0x0f]
-                    };
-                    let at = ((by + py) * stride + (bx + px)) * 4;
-                    rgba[at..at + 4].copy_from_slice(&color);
-                }
-            }
+            blit_indexed_tile_8x8(
+                cell_rgba,
+                cw,
+                ch,
+                (tx * 8) as i64,
+                (ty * 8) as i64,
+                tile,
+                &eff_pal,
+                &blit,
+            )?;
         }
-    }
-    Image::try_new(width, height, rgba)
+        Ok(())
+    })
+    .map_err(|e| match e {
+        PackError::LimitExceeded { requested, limit } => Error::ResourceLimit {
+            resource: "tile sheet",
+            requested: requested as u64,
+            limit: limit as u64,
+        },
+        other => malformed(other.to_string()),
+    })
 }
 
 /// Optional overrides for [`render_tilemap_with_options`].
@@ -1374,7 +1399,10 @@ pub fn render_tilemap_with_options(
         .unwrap_or_else(|| grayscale(v.format.colors()));
     let mut image = blank(c.width * 8, c.height * 8, [255, 0, 255, 255])?;
     for (i, e) in c.entries.iter().enumerate() {
-        let pal = if let Some(idx) = options.palette_index {
+        let Some(tile) = v.slots.get(&usize::from(e.tile)) else {
+            continue;
+        };
+        let mut pal = if let Some(idx) = options.palette_index {
             pals.get(usize::from(idx.min(15)))
                 .copied()
                 .flatten()
@@ -1385,18 +1413,26 @@ pub fn render_tilemap_with_options(
                 .flatten()
                 .unwrap_or(fallback_pal)
         };
-        for y in 0..8 {
-            for x in 0..8 {
-                if let Some(ci) = cell_pixel(&v, *e, x, y) {
-                    let color = if options.transparent_zero && ci == 0 {
-                        [0, 0, 0, 0]
-                    } else {
-                        pal[usize::from(ci) & 0x0f]
-                    };
-                    put(&mut image, i % c.width * 8 + x, i / c.width * 8 + y, color);
-                }
-            }
+        if options.transparent_zero {
+            pal[0] = [0, 0, 0, 0];
         }
+        let opts = IndexedTileBlit {
+            h_flip: e.h_flip,
+            v_flip: e.v_flip,
+            palette_base: 0,
+            transparent_zero: false,
+        };
+        blit_indexed_tile_8x8(
+            &mut image.rgba,
+            image.width,
+            image.height,
+            ((i % c.width) * 8) as i64,
+            ((i / c.width) * 8) as i64,
+            tile,
+            &pal,
+            &opts,
+        )
+        .map_err(|err| malformed(err.to_string()))?;
     }
     Ok(image)
 }
@@ -1520,7 +1556,6 @@ pub fn render_tilemap_composite(
 
     let tile_base = params.tile_base as usize;
     let pal_offset = params.palette_offset & 0x0f;
-    let stride = px_w as usize;
     let total_cells = (width_tiles as usize) * (height_tiles as usize);
 
     for cell in 0..total_cells.min(word_count) {
@@ -1535,20 +1570,16 @@ pub fn render_tilemap_composite(
 
         let bx = (cell % width_tiles as usize) * 8;
         let by = (cell / width_tiles as usize) * 8;
-        for py in 0..8 {
-            let sy = if entry.v_flip { 7 - py } else { py };
-            for px in 0..8 {
-                let sx = if entry.h_flip { 7 - px } else { px };
-                let ci = usize::from(tile[sy * 8 + sx]);
-                let color = if params.transparent_zero && ci == 0 {
-                    [0, 0, 0, 0]
-                } else {
-                    pal[ci & 0x0f]
-                };
-                let at = ((by + py) * stride + (bx + px)) * 4;
-                rgba[at..at + 4].copy_from_slice(&color);
-            }
-        }
+        let opts = IndexedTileBlit {
+            h_flip: entry.h_flip,
+            v_flip: entry.v_flip,
+            palette_base: 0,
+            transparent_zero: params.transparent_zero,
+        };
+        blit_indexed_tile_8x8(
+            &mut rgba, px_w, px_h, bx as i64, by as i64, tile, &pal, &opts,
+        )
+        .map_err(|err| malformed(err.to_string()))?;
     }
 
     Image::try_new(px_w, px_h, rgba)

@@ -391,7 +391,12 @@ fn payloads(
         }
         (ReplaceInput::Json(val), Kind::DataTable) if crate::schema_data::is_schema_data(asset) => {
             let old = decode_asset(map, charmaps, rom, &r.id)?.decoded;
-            let bytes = crate::schema_data::patch_schema_json(asset, &old, val)?;
+            let bytes = crate::schema_data::patch_schema_json_with_charmaps(
+                asset,
+                &old,
+                val,
+                Some(charmaps),
+            )?;
             (BTreeMap::from([(r.id.clone(), bytes)]), 0)
         }
         (ReplaceInput::Bytes(bytes), _) => (BTreeMap::from([(r.id.clone(), bytes.clone())]), 0),

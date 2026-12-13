@@ -12,7 +12,7 @@
 //!   `+1` otherwise), then evaluate `tree[node]`.
 //! - When a leaf is reached, emit its literal byte and reset `node = 0`.
 use crate::{grow, input_size, DecodeOutcome, MAX_DECODED};
-use formatkit_core::{Error, Result, Writer};
+use formatkit_core::{BitOrder, Endian, Error, Result, WordBitReader, WordBitWidth, WordBitWriter};
 
 const MAX_CODE_BITS: u8 = 64;
 
@@ -46,52 +46,46 @@ pub fn decode(
 
     let mut out = decoded_size.map_or_else(Vec::new, Vec::with_capacity);
     let mut node = 0usize;
-    let mut si = 0usize;
+    let mut bits = WordBitReader::new(src, WordBitWidth::U16, Endian::Little, BitOrder::LsbFirst);
     let tlen = tree.len();
 
-    while si + 2 <= src.len() {
-        let mut word = u16::from_le_bytes([src[si], src[si + 1]]);
-        si += 2;
-        for _ in 0..16 {
-            let bit = word & 1;
-            word >>= 1;
+    while let Some(bit) = bits.read_bit() {
+        if node + 1 >= tlen {
+            return Err(Error::InvalidField {
+                what: "huffman-static tree node out of bounds",
+                value: node as u64,
+            });
+        }
+        let b = tree[node];
+        if !bit {
+            if b != 0 {
+                node += usize::from(b);
+                continue;
+            }
+        } else {
+            node += if b == 0 { 2 } else { 1 };
             if node + 1 >= tlen {
                 return Err(Error::InvalidField {
-                    what: "huffman-static tree node out of bounds",
+                    what: "huffman-static right child out of bounds",
                     value: node as u64,
                 });
             }
-            let b = tree[node];
-            if bit == 0 {
-                if b != 0 {
-                    node += usize::from(b);
-                    continue;
-                }
-            } else {
-                node += if b == 0 { 2 } else { 1 };
-                if node + 1 >= tlen {
-                    return Err(Error::InvalidField {
-                        what: "huffman-static right child out of bounds",
-                        value: node as u64,
-                    });
-                }
-                let rb = tree[node];
-                if rb != 0 {
-                    node += usize::from(rb);
-                    continue;
-                }
+            let rb = tree[node];
+            if rb != 0 {
+                node += usize::from(rb);
+                continue;
             }
+        }
 
-            grow(&out, 1, limit)?;
-            out.push(tree[node + 1]);
-            node = 0;
+        grow(&out, 1, limit)?;
+        out.push(tree[node + 1]);
+        node = 0;
 
-            if decoded_size.is_some_and(|target| out.len() == target) {
-                return Ok(DecodeOutcome {
-                    bytes: out,
-                    consumed: si,
-                });
-            }
+        if decoded_size.is_some_and(|target| out.len() == target) {
+            return Ok(DecodeOutcome {
+                bytes: out,
+                consumed: bits.byte_extent(),
+            });
         }
     }
 
@@ -100,7 +94,7 @@ pub fn decode(
             return Err(Error::Truncated {
                 offset: src.len(),
                 needed: 2,
-                available: src.len() - si,
+                available: src.len() - bits.byte_extent(),
             });
         }
     }
@@ -205,31 +199,21 @@ fn build_code_table(tree: &[u8]) -> Result<[Option<(u64, u8)>; 256]> {
 pub fn encode(src: &[u8], tree: &[u8]) -> Result<Vec<u8>> {
     input_size(src)?;
     let codes = build_code_table(tree)?;
-    let mut w = Writer::new();
-    let mut acc = 0u16;
-    let mut bit_pos = 0u8;
+    let mut w = WordBitWriter::new(WordBitWidth::U16, Endian::Little, BitOrder::LsbFirst);
 
     for &b in src {
         let (code, len) = codes[usize::from(b)].ok_or(Error::InvalidField {
             what: "huffman-static symbol missing from tree",
             value: u64::from(b),
         })?;
-        for i in 0..len {
-            if (code >> i) & 1 != 0 {
-                acc |= 1u16 << bit_pos;
-            }
-            bit_pos += 1;
-            if bit_pos == 16 {
-                w.u16_le(acc);
-                acc = 0;
-                bit_pos = 0;
-            }
+        if len <= 32 {
+            w.write(code as u32, u32::from(len))?;
+        } else {
+            w.write(code as u32, 32)?;
+            w.write((code >> 32) as u32, u32::from(len - 32))?;
         }
     }
-    if bit_pos > 0 {
-        w.u16_le(acc);
-    }
-    Ok(w.into_vec())
+    Ok(w.finish())
 }
 
 #[cfg(test)]

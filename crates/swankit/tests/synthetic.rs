@@ -756,3 +756,78 @@ fn mask16_fill_definition_is_explicit_decode_only() {
     assert!(module.operations.is_empty() && module.writer_contract.is_none());
     assert!(toolkit.detect(&stored, None).selected.is_none());
 }
+
+#[test]
+fn bps_detection_creation_and_application_work_via_toolkit() {
+    let toolkit = Toolkit::new().unwrap();
+    let module = toolkit
+        .catalog()
+        .module(swankit::patch::catalog::BPS_ID)
+        .unwrap();
+    let desc = module.descriptor.unwrap();
+    assert!(
+        desc.capabilities.parse
+            && desc.capabilities.decode
+            && desc.capabilities.write
+            && desc.capabilities.round_trip
+    );
+
+    let base = b"0123456789abcdef0123456789abcdef";
+    let target = b"0123456789ABCDEF0123456789abcdef_tail";
+    let bps = toolkit.create_bps_patch(base, target).unwrap();
+    let detected = toolkit.detect(&bps, None);
+    assert_eq!(detected.selected.as_deref(), Some("ws-patch-bps"));
+    assert_eq!(
+        toolkit
+            .apply_patch(&bps, base, swankit::patch::ApplyOptions::default())
+            .unwrap(),
+        target
+    );
+    assert_eq!(toolkit.apply_bps_patch(&bps, base).unwrap(), target);
+    // Explicit IPS-only method rejects BPS while wrong IPS bytes still report IPS magic error.
+    assert!(toolkit
+        .apply_ips_patch_with_limit(&bps, base, swankit::patch::ApplyOptions::default(), 4096)
+        .is_err());
+    assert_eq!(
+        toolkit
+            .apply_patch(b"wrong", base, swankit::patch::ApplyOptions::default())
+            .unwrap_err()
+            .to_string(),
+        "IPS header is not PATCH"
+    );
+}
+
+#[test]
+fn gfx_tiles_and_text_tables_declare_write_edit_round_trip_capabilities() {
+    let toolkit = Toolkit::new().unwrap();
+    for id in [
+        swankit::gfx::catalog::TILE_2BPP,
+        swankit::gfx::catalog::TILE_4BPP_PLANAR,
+        swankit::gfx::catalog::TILE_4BPP_PACKED,
+        swankit::text::catalog::CHARACTER_MAP,
+        swankit::text::catalog::TEXT_TABLE,
+    ] {
+        let caps = toolkit
+            .catalog()
+            .module(id)
+            .unwrap()
+            .embedded_support
+            .unwrap()
+            .capabilities;
+        assert!(caps.parse && caps.decode && caps.edit && caps.write && caps.round_trip);
+    }
+    let font_caps = toolkit
+        .catalog()
+        .module(swankit::text::catalog::FONT_STRIP)
+        .unwrap()
+        .embedded_support
+        .unwrap()
+        .capabilities;
+    assert!(
+        font_caps.parse
+            && font_caps.decode
+            && !font_caps.write
+            && !font_caps.edit
+            && !font_caps.round_trip
+    );
+}

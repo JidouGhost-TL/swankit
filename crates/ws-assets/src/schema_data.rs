@@ -4,9 +4,54 @@
 //! JSON/edit-list patching.
 use crate::malformed;
 use crate::map::Asset;
-use formatkit_core::Result;
-use formatkit_schema::{FieldEdit, NoopHooks, SchemaDoc, Value as SchemaValue, VerificationReport};
+use crate::text::Charmaps;
+use formatkit_core::{DigestProvider, Error as CoreError, Result};
+use formatkit_layout::Charmap;
+use formatkit_schema::{
+    FieldEdit, SchemaDoc, SchemaHooks, Value as SchemaValue, VerificationReport,
+};
 use serde_json::Value as JsonValue;
+use sha2::Digest as _;
+
+#[derive(Debug, Default, Clone, Copy)]
+struct WsAssetDigestProvider;
+
+impl DigestProvider for WsAssetDigestProvider {
+    fn digest(&self, algorithm: &str, data: &[u8]) -> Result<Vec<u8>> {
+        match algorithm.to_ascii_lowercase().as_str() {
+            "sha256" | "sha-256" => Ok(sha2::Sha256::digest(data).to_vec()),
+            "sha384" | "sha-384" => Ok(sha2::Sha384::digest(data).to_vec()),
+            "sha512" | "sha-512" => Ok(sha2::Sha512::digest(data).to_vec()),
+            other => Err(CoreError::Unsupported(format!(
+                "digest algorithm `{other}`"
+            ))),
+        }
+    }
+}
+
+struct WsAssetSchemaHooks<'a> {
+    digest: WsAssetDigestProvider,
+    charmaps: Option<&'a Charmaps>,
+}
+
+impl<'a> WsAssetSchemaHooks<'a> {
+    fn new(charmaps: Option<&'a Charmaps>) -> Self {
+        Self {
+            digest: WsAssetDigestProvider,
+            charmaps,
+        }
+    }
+}
+
+impl SchemaHooks for WsAssetSchemaHooks<'_> {
+    fn digest_provider(&self) -> Option<&dyn DigestProvider> {
+        Some(&self.digest)
+    }
+
+    fn charmap(&self, name: &str) -> Option<&Charmap> {
+        self.charmaps.and_then(|maps| maps.shared(name))
+    }
+}
 
 /// Whether `asset` carries an inline `formatkit.schema/1` schema document.
 pub fn is_schema_data(asset: &Asset) -> bool {
@@ -31,12 +76,22 @@ pub fn parse_schema(asset: &Asset) -> Result<SchemaDoc> {
 
 /// Verify `decoded` against `asset.format.schema`:
 /// 1. Strict `SchemaDoc` deserialization (`deny_unknown_fields`).
-/// 2. `formatkit_schema::verify(&doc, decoded, &NoopHooks)` reports `ok == true`.
-/// 3. `formatkit_schema::decode(&doc, decoded, &NoopHooks)` succeeds.
-/// 4. Bit-exact no-op `formatkit_schema::patch(&doc, decoded, &[], &NoopHooks) == decoded`.
+/// 2. `formatkit_schema::verify(&doc, decoded, &hooks)` reports `ok == true`.
+/// 3. `formatkit_schema::decode(&doc, decoded, &hooks)` succeeds.
+/// 4. Bit-exact no-op `formatkit_schema::patch(&doc, decoded, &[], &hooks) == decoded`.
 pub fn verify_schema_data(asset: &Asset, decoded: &[u8]) -> Result<VerificationReport> {
+    verify_schema_data_with_charmaps(asset, decoded, None)
+}
+
+/// Verify `decoded` against `asset.format.schema` with named charmap hooks from `charmaps`.
+pub fn verify_schema_data_with_charmaps(
+    asset: &Asset,
+    decoded: &[u8],
+    charmaps: Option<&Charmaps>,
+) -> Result<VerificationReport> {
     let doc = parse_schema(asset)?;
-    let report = formatkit_schema::verify(&doc, decoded, &NoopHooks);
+    let hooks = WsAssetSchemaHooks::new(charmaps);
+    let report = formatkit_schema::verify(&doc, decoded, &hooks);
     if !report.ok {
         let summary = report
             .issues
@@ -56,13 +111,13 @@ pub fn verify_schema_data(asset: &Asset, decoded: &[u8]) -> Result<VerificationR
             summary
         )));
     }
-    let _decoded_doc = formatkit_schema::decode(&doc, decoded, &NoopHooks).map_err(|e| {
+    let _decoded_doc = formatkit_schema::decode(&doc, decoded, &hooks).map_err(|e| {
         malformed(format!(
             "{}: schema `{}` decode failed: {e}",
             asset.id, doc.id
         ))
     })?;
-    let noop = formatkit_schema::patch(&doc, decoded, &[], &NoopHooks).map_err(|e| {
+    let noop = formatkit_schema::patch(&doc, decoded, &[], &hooks).map_err(|e| {
         malformed(format!(
             "{}: schema `{}` no-op patch failed: {e}",
             asset.id, doc.id
@@ -82,8 +137,18 @@ pub fn verify_schema_data(asset: &Asset, decoded: &[u8]) -> Result<VerificationR
 
 /// Decode `decoded` via `asset.format.schema`, returning `(schema_id, json_value, claimed_bytes)`.
 pub fn decode_schema_json(asset: &Asset, decoded: &[u8]) -> Result<(String, JsonValue, usize)> {
+    decode_schema_json_with_charmaps(asset, decoded, None)
+}
+
+/// Decode `decoded` via `asset.format.schema` with named charmap hooks from `charmaps`.
+pub fn decode_schema_json_with_charmaps(
+    asset: &Asset,
+    decoded: &[u8],
+    charmaps: Option<&Charmaps>,
+) -> Result<(String, JsonValue, usize)> {
     let doc = parse_schema(asset)?;
-    let decoded_doc = formatkit_schema::decode(&doc, decoded, &NoopHooks).map_err(|e| {
+    let hooks = WsAssetSchemaHooks::new(charmaps);
+    let decoded_doc = formatkit_schema::decode(&doc, decoded, &hooks).map_err(|e| {
         malformed(format!(
             "{}: schema `{}` decode failed: {e}",
             asset.id, doc.id
@@ -347,7 +412,18 @@ fn collect_value_edits(
 ///   is diffed against the decoded `old` bytes to emit minimal [`FieldEdit`]s
 ///   and preserve byte conservation on all untouched bytes.
 pub fn patch_schema_json(asset: &Asset, old: &[u8], input: &JsonValue) -> Result<Vec<u8>> {
+    patch_schema_json_with_charmaps(asset, old, input, None)
+}
+
+/// Patch `old` bytes via `formatkit_schema::patch` using JSON input and named charmap hooks.
+pub fn patch_schema_json_with_charmaps(
+    asset: &Asset,
+    old: &[u8],
+    input: &JsonValue,
+    charmaps: Option<&Charmaps>,
+) -> Result<Vec<u8>> {
     let doc = parse_schema(asset)?;
+    let hooks = WsAssetSchemaHooks::new(charmaps);
     let edits = if let Some(arr) = input.as_array() {
         parse_edit_list(arr, &asset.id)?
     } else if let Some(obj) = input.as_object() {
@@ -357,7 +433,7 @@ pub fn patch_schema_json(asset: &Asset, old: &[u8], input: &JsonValue) -> Result
                 &asset.id,
             )?
         } else {
-            let decoded_doc = formatkit_schema::decode(&doc, old, &NoopHooks).map_err(|e| {
+            let decoded_doc = formatkit_schema::decode(&doc, old, &hooks).map_err(|e| {
                 malformed(format!(
                     "{}: schema `{}` decode failed before patch: {e}",
                     asset.id, doc.id
@@ -374,7 +450,7 @@ pub fn patch_schema_json(asset: &Asset, old: &[u8], input: &JsonValue) -> Result
         )));
     };
 
-    formatkit_schema::patch(&doc, old, &edits, &NoopHooks).map_err(|e| {
+    formatkit_schema::patch(&doc, old, &edits, &hooks).map_err(|e| {
         malformed(format!(
             "{}: schema `{}` patch failed: {e}",
             asset.id, doc.id
@@ -512,5 +588,114 @@ mod tests {
         assert_eq!(u16::from_le_bytes([patched_list[6], patched_list[7]]), 60);
         assert_eq!(&patched_list[8..12], &[0xDE, 0xAD, 0xBE, 0xEF]);
         assert_eq!(&patched_list[12..20], &orig[12..20]);
+    }
+
+    #[test]
+    fn schema_hooks_support_sha256_digest_and_charmap() {
+        use crate::map::AssetMap;
+        use formatkit_schema::{
+            ByteRange, ChecksumAlgorithm, ChecksumSpec, CoverageMode, TextEncoding,
+        };
+        use sha2::Digest as _;
+
+        // Record: [0..8]: FixedString encoded via custom charmap `menu` (`"AB"`, 0xFF-terminated/padded)
+        // [8..40]: 32-byte SHA-256 digest over [0..8].
+        let mut schema = SchemaDoc::new(
+            "synthetic.digest_and_charmap",
+            Endian::Little,
+            BodySpec::SparseFields {
+                fields: vec![FieldSpec::new(
+                    "label",
+                    0,
+                    FieldType::FixedString {
+                        len: 8,
+                        encoding: TextEncoding::Charmap {
+                            name: "menu".into(),
+                        },
+                        pad: 0xff,
+                        trim: true,
+                        on_error: formatkit_schema::TextErrorPolicy::Strict,
+                    },
+                )],
+            },
+        );
+        schema.coverage = CoverageMode::Sparse;
+        schema.checksums = vec![ChecksumSpec {
+            name: "label_sha256".into(),
+            algorithm: ChecksumAlgorithm::Digest {
+                algorithm: "sha256".into(),
+                salt: None,
+                salt_suffix: None,
+                key: None,
+            },
+            covered_ranges: vec![ByteRange::new(0, 8)],
+            stored_offset: 8,
+            stored_width: 32,
+            endian: None,
+            zero_stored_field: false,
+            xor_out: None,
+            seed: None,
+            condition: None,
+        }];
+
+        let mut buf = vec![0xffu8; 40];
+        buf[0..3].copy_from_slice(&[0x10, 0x11, 0xff]); // "AB"
+        let digest = sha2::Sha256::digest(&buf[0..8]);
+        buf[8..40].copy_from_slice(&digest);
+
+        let mut rom = vec![0u8; 0x1000];
+        rom[0x100..0x100 + buf.len()].copy_from_slice(&buf);
+        let sha = crate::sha256_hex(&rom);
+        let map_json = serde_json::to_vec(&json!({
+            "schema": "swankit-asset-map/1",
+            "rom": { "sha256": sha, "size": rom.len() },
+            "charmaps": {
+                "menu": {
+                    "inline": {
+                        "schema": "swankit-charmap/1",
+                        "entries": [
+                            { "bytes": "10", "text": "A" },
+                            { "bytes": "11", "text": "B" },
+                            { "bytes": "12", "text": "C" }
+                        ],
+                        "controls": [{ "code": 255, "ends": true }]
+                    }
+                }
+            },
+            "assets": [{
+                "id": "digest_table",
+                "kind": "data-table",
+                "offset": "0x100",
+                "length": buf.len(),
+                "format": { "schema": serde_json::to_value(&schema).unwrap() }
+            }]
+        }))
+        .unwrap();
+        let map = AssetMap::from_json(&map_json).unwrap();
+        let charmaps = Charmaps::load(&map, |_| unreachable!()).unwrap();
+        let asset = map.asset("digest_table").unwrap();
+
+        let rep = verify_schema_data_with_charmaps(asset, &buf, Some(&charmaps)).unwrap();
+        assert!(rep.ok);
+        let (_, json_val, _) =
+            decode_schema_json_with_charmaps(asset, &buf, Some(&charmaps)).unwrap();
+        assert_eq!(json_val["label"], "AB");
+
+        let patched = patch_schema_json_with_charmaps(
+            asset,
+            &buf,
+            &json!([{ "path": "label", "value": "CB" }]),
+            Some(&charmaps),
+        )
+        .unwrap();
+        assert_eq!(patched[0..3], [0x12, 0x11, 0xff]);
+        let new_digest = sha2::Sha256::digest(&patched[0..8]);
+        assert_eq!(&patched[8..40], new_digest.as_slice());
+        assert!(verify_schema_data_with_charmaps(asset, &patched, Some(&charmaps)).is_ok());
+
+        // Unsupported digest still returns clean error via DigestProvider.
+        let mut bad_buf = buf;
+        bad_buf[8] ^= 0xff;
+        assert!(verify_schema_data_with_charmaps(asset, &bad_buf, Some(&charmaps)).is_err());
     }
 }
