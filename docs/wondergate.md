@@ -1,6 +1,13 @@
 # WonderGate adapter core
 
-`ws-wondergate` implements the WonderGate serial mobile-adapter protocol as a bounded request/reply state machine with injected networking, supporting both upstream and revival framing profiles, a built-in 24-byte BPL responder, INI configuration, and lossless tap logging. Use it through the standalone `wg-adapter` / `wg-decode` binaries, `swankit wg-adapter` / `swankit wg-decode`, or `swankit link`.
+`ws-wondergate` emulates the WonderGate serial mobile-adapter protocol as a
+bounded request/reply state machine with injected networking, covering Personal
+Digital Cellular (PDC) link setup, Point-to-Point Protocol (PPP) sessions, and a
+built-in 24-byte WonderGate packet protocol (Bandai Packet Link, BPL) responder.
+Use it when connecting an emulator or test harness to local TCP or
+transcript-backed services without physical mobile hardware. Access it through
+the standalone `wg-adapter` / `wg-decode` binaries, `swankit wg-adapter` /
+`swankit wg-decode`, or `swankit link`.
 
 ## Raw executables
 
@@ -40,6 +47,8 @@ parameters and printable ASCII columns. Its default is `--header len16be`;
 at frame boundaries. Invalid records and incomplete frames fail without
 emitting a partial listing. Physical UART timing is owned by the emulator.
 
+## Core model and protocol references
+
 `ws-wondergate` implements a request/reply device with injected networking.
 There is no unsolicited output, host DNS, socket listener, timer or UART in
 this core. The traits own their backend wait/timeout policy. Scripted peers
@@ -51,26 +60,24 @@ and [WSdev BPL](https://ws.nesdev.org/wiki/WonderGate/bplXX.mopera.ne.jp) (CC0).
 [UART](https://ws.nesdev.org/wiki/UART) documents the physical serial layer;
 this implementation does not simulate it. Hardware behavior remains unmeasured.
 
-Phase-0 client evidence supports a **16-bit big-endian** length after frame
-type, counting command plus parameters. F hostname send stores CH/CL, and
-F/VT receive byte-swaps the length word. Representative ROM offsets are
-F send `39ED39/39ED3C`, receive `39F136/39F13A`, far F send `3A1AF5/3A1AF8`,
-receive `3A1F15/3A1F19`, and VT receive `34EAC2/34EAC6`.
-R/S/S' outgoing wrappers emit zero plus a low byte; their DNS receivers use
-the low byte (S' at `3FBA15/3FBA3F`). S' fixed reply readers use explicit byte counts. Short frames work
-with both header modes. These observations establish protocol compatibility,
-not physical adapter timing. Detailed excerpts and title attribution belong
-in the external job evidence.
+### Framing and BPL compatibility
 
-The custom browser BPL exchange at `1E8B37/1E8B55` reads exactly 24 bytes
-before inspecting `(LE16(header+2) & 003F) == 0010` at `1E8B6C/1E8B70`.
-The dispatch at `1E8B8F` returns B024; its caller continues with HTTP. The
-eight-byte revival-server reply is incompatible with this exact read.
-The declared BPL policy copies the 24-byte request header, writes
-`01 18 10 00 18 00 00 00` at offsets 0..7 and preserves 8..23. Preservation
-is conservative policy; that allow branch does not compare the metadata.
-The built-in responder implements this policy; external backends still move
-BPL bytes opaquely when `builtin_bpl` is disabled.
+Observed clients use a **16-bit big-endian** length after the frame type,
+counting command plus parameters. Some older wrappers instead emit a zero byte
+followed by an 8-bit length, with fixed reply readers using explicit byte
+counts. Short frames work with both header modes. These observations establish
+protocol compatibility, not physical adapter timing.
+
+For BPL, browser clients read an exact 24-byte reply header and inspect
+`(LE16(header+2) & 003F) == 0010` before continuing with HTTP. The eight-byte
+revival-server reply is incompatible with this exact 24-byte read. The declared
+BPL policy copies the 24-byte request header, writes `01 18 10 00 18 00 00 00`
+at offsets 0..7 and preserves bytes 8..23. Preservation is a conservative policy;
+that allow branch does not compare the metadata. The built-in responder
+implements this policy; external backends still move BPL bytes opaquely when
+`builtin_bpl` is disabled.
+
+### Protocol profiles
 
 | Profile field | UPSTREAM | REVIVAL (default) |
 | --- | --- | --- |
@@ -318,14 +325,14 @@ after close/drop, rejects mismatches, short requests and unused peers; unread
 response tails are allowed for clients that deliberately stop early.
 The replay budget covers at most 16 MiB of request/response bytes and 4096
 connections per run. TCP-level pair streams differ from console serial taps;
-adapter golden enrollment and its wire manifest belong to M15.
+golden adapter transcripts and their wire manifests are managed separately.
 
 `tools/wg-differential.sh upstream|revival` takes `WG_C_ADAPTER`, an independent
 compiled C binary. Upstream uses the pinned unpatched source; revival needs
 the original small-ID harness patch and patches 01–07. It does not build or
 modify C. A small Rust example exposes the core over stdin/stdout solely for
-this optional external gate; the production CLI is M14. `WG_RUST_ADAPTER` can
-select that prebuilt example. `WG_STREAMS` defaults to 10000 and `WG_SEED` to
+this optional external gate (separate from the production `wg-adapter` CLI).
+`WG_RUST_ADAPTER` can select that prebuilt example. `WG_STREAMS` defaults to 10000 and `WG_SEED` to
 `0x13c0ffee`. Each stream compares stdout bytes and peer request bytes, with
 random valid control commands, DNS/redirects, TCP fragments, line/block reads,
 EOF, zero-size reads, close and BPL messages. Unknown commands are flushed by

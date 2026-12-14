@@ -23,6 +23,14 @@ source directories when working with read-only collections. No ROM or decoded
 payload bytes are copied into lead reports; external pattern configurations can
 contain reference bytes and should be treated according to their provenance.
 
+## What a hit does not establish
+
+> **Important:** Search results are **leads**, not verified assets or negative proofs.
+>
+> - **Not a verified format or asset:** No hit establishes a verified asset, whole-output equivalence, resource ownership, runtime use, reachable selector domain, SDK ancestry, or safe replacement. Palette and map windows can be ordinary numeric tables; decoders can parse unrelated bytes or start mid-resource; structural rules check byte relations only; and code-pattern leads do not prove instruction boundaries, containing functions, callers, or mapped bank state.
+> - **Not proof of absence:** A zero count, retention cap, or complete scan covers only the configured stride, filters, predicates, and probe/retention budgets—never exhaustive format coverage, supported-title counts, or proof that a format or reader is absent.
+> - **Independent verification required:** Geometric overlap groups, ranking weights, and retained-source matches are starting points for code and capture verification (see [From leads to resource evidence](#from-leads-to-resource-evidence)).
+
 The optional configuration field `budget_scope` accepts `"global"` (default)
 or `"per-family"`. Global keeps the established shared `max_probes` ceiling
 and detector order. Per-family repeats the configured scan independently for
@@ -33,9 +41,8 @@ charge the reference family's allowance. Retention stays bounded independently
 by `leads_per_family`. No family receives an unbounded scan.
 
 `complete_by_family` explicitly reports completion for every configured family;
-`complete_for_configured_scan` requires all of them to complete. Completion
-covers only the configured stride, predicates and bounds, and does not assert
-asset coverage. `positions_scanned` counts configured ROM offsets, rather than
+`complete_for_configured_scan` requires all of them to complete (for the
+configured stride, predicates, and bounds). `positions_scanned` counts configured ROM offsets, rather than
 the sum of repeated family traversals. A family without an applicable probe
 can complete even when another family exhausts its budget.
 
@@ -75,28 +82,21 @@ the distinct directory occurrences; occurrence counts remain unchanged.
 | `reference-bytes` | An external exact, nonuniform block of at least 16 bytes | A matching reference chunk in ROM; matching decoded chunks are also recorded on codec leads |
 
 Hardware layouts follow [the cited display rules](hardware.md#display-snapshot-rules).
-Palette and map windows can be ordinary numeric tables. A decoder can successfully
-parse an unrelated byte sequence or start inside another resource. A reader
-signature does not establish a common engine or resource-directory grammar.
 Reference chunks can have duplicate sources and can match only part of an output.
-**No hit establishes a verified asset, whole-output equivalence, resource
-ownership, reachable selector domain or safe replacement.**
+All detectors share the caveats in [What a hit does not establish](#what-a-hit-does-not-establish).
 
 `tile-map-record16` checks the descriptor and the full tile/map span in the input;
 it is not limited by the codec-only `max_stored` or 64 KiB bank window. Its
 candidate span is `16 + tile_count * 16 + map_entries * 2` bytes. It charges one
 probe per inspected descriptor and one per inspected map word against
 `max_probes`. Unknown header words are unconstrained, flip bits are allowed, and
-bank or reader context is not inferred. This structural match is not a verified
-format or asset.
+bank or reader context is not inferred.
 
 `sgd1-tile-grid` checks the exact four-byte `SGD1` tag, positive unsigned-byte
 dimensions at +4/+5, and the little-endian total-size field at +14 against
 `16 + width * height * 16`. Bytes +6 through +13 are unconstrained. The full
 declared span must fit in the ROM input; there is no codec `max_stored` or
-64 KiB bank-window cap. A following tag is not required. The rule establishes
-only the bounded byte relation, not dimension semantics, palette, reader,
-runtime use or asset identity.
+64 KiB bank-window cap. A following tag is not required.
 
 `counted-relative-directory16` infers the number of u16 relative offsets from
 the minimum value among the first N entries: that minimum must equal `2 * N`,
@@ -124,9 +124,7 @@ Ordinary table reads and distinct record headers consume one probe each.
 Construction is included in `max_probes`, uses four index bytes per input byte,
 and is omitted for small inputs or insufficient remaining budget. The selected
 budget scope and retention order are unchanged. If that budget stops
-the scan, `complete_for_configured_scan` is false. This is a structural
-candidate rule, not evidence of payload encoding, resource meaning, a reader,
-runtime use, palette or asset identity.
+the scan, `complete_for_configured_scan` is false.
 
 There is no universal raw-tile, text, font, sample or music signature. Use captured
 reference blocks, reader signatures or the existing source/capture discovery
@@ -183,8 +181,7 @@ unsuitable starts. Short/uniform decoded outputs are omitted. By default a parse
 eight bytes compared with its stored extent; set `min_savings` to zero to include
 literal-only or expanding framing candidates. This filter reduces false-positive
 literal parses but can miss genuine uncompressed/literal resources. Successful
-parses rejected by these filters are counted separately. These filters can
-miss real resources. A configured complete scan is not exhaustive format coverage.
+parses rejected by these filters are counted separately.
 
 `max_probes` bounds decoder attempts, direct signature checks,
 decoded-reference pattern-search operations, and `tile-map-record16` descriptor
@@ -203,9 +200,8 @@ output size/compression ratio and distinct captured byte patterns affect it.
 Decoded-only patterns get a higher ranking weight than patterns already present
 in the stored span; repeated positions and duplicate pattern IDs do not multiply
 that weight. `overlapping_codec_leads` groups intersecting retained spans and
-identifies a preferred ranked lead while preserving all alternatives. These
-geometric groups are not proven resource boundaries or independent assets;
-full output validation still requires independent evidence.
+identifies a preferred ranked lead while preserving all alternatives; these are
+geometric groupings, not proven resource boundaries.
 
 ## Corpus manifests, progress and resume
 
@@ -274,9 +270,6 @@ operation or queue-store role refuses the pattern. Instruction encodings are
 based on the Intel 8086 instruction reference; hardware bank context is described
 in [hardware.md](hardware.md).
 
-These are **code-pattern leads**, including when the bytes have no proven
-instruction boundary. A hit does not identify a containing function, caller,
-selector, mapped bank value, table extent, decoder, SDK, asset or runtime use.
 Literal ES values are recorded rather than replaced with an assumed segment;
 no table bytes are dereferenced and no file-bank normalization is performed.
 The retained source analysis has richer flow facts that this ROM-only search
@@ -287,9 +280,8 @@ unvisited code is preserved. Full flow-aware integration needs a separately
 reviewed source-facts input contract.
 
 The existing stride, shared probe budget and per-family retention limit apply.
-Counts describe configured byte-pattern candidates, not supported games or
-assets; a configured zero is not proof of absence. `max_stored` is a decoder/raw
-resource bound and does not truncate this fixed code-inspection span.
+`max_stored` is a decoder/raw resource bound and does not truncate this fixed
+code-inspection span.
 
 ## Relational reader cores
 
@@ -311,8 +303,7 @@ digest. Its optional `reader_core` object adds a bounded `pattern`, `version: 1`
 `variant`, `source_status` and typed `captures`. Raw recognition reports
 `source_status: "raw-byte-match"`. `decoded_length` remains null: these are code
 spans, not decoded resources. Prefix probes, stride, retention and the selected
-budget policy bound this search. Retention caps do not measure independent
-readers or supported games, and a configured zero is not absence.
+budget policy bound this search.
 
 The table core captures slot/index/source/destination literals, literal ES and
 the DS/SS store variant. The source offset is
@@ -325,10 +316,8 @@ executes those bytes. Alternate entries can bypass that shift or the copy.
 
 The arithmetic core captures a signed BP-relative pointer slot and the
 `al-si-ax` or `dl-cx-dx` register variant. The two-byte arithmetic produces
-`(first << 4) + (second >> 4)` and `(second & 15) + 3`. It does not determine
-flag order/polarity, header units, initialized history, helper behavior,
-resource start, SDK ancestry or runtime invocation. Such facts require a
-separate source profile and complete output evidence.
+`(first << 4) + (second >> 4)` and `(second & 15) + 3`; flag order/polarity,
+header units, initialized history and helper behavior remain outside this rule.
 
 ## Optional retained-source instruction and caller evidence
 
@@ -457,9 +446,8 @@ This interpretation is identified by sidecar policy
 `immediate-lanes-neutral-constructor-prefix-v2`.
 
 Assurance is explicitly **retained-direct-flow candidate; incomplete-listing**.
-Hash binding is not authentication or proof that the listing is globally correct.
-Unknown indirect/unexported entries remain possible. Function envelopes are not
-complete program boundaries; matching the retained listing does not adopt a
-project or prove execution. No code is discarded. Pointer leads prove neither
-object start/extent, a reader's length/bias contract, a codec, assets nor runtime
-output. These require separate original-source and complete-output evidence.
+Hash binding is not authentication or proof that the listing is globally correct,
+and unknown indirect or unexported entries remain possible. Function envelopes
+are not complete program boundaries, and pointer leads do not establish object
+extents or reader contracts without separate original-source and complete-output
+evidence.
