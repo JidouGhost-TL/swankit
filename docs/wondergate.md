@@ -1,5 +1,7 @@
 # WonderGate adapter core
 
+`ws-wondergate` implements the WonderGate serial mobile-adapter protocol as a bounded request/reply state machine with injected networking, supporting both upstream and revival framing profiles, a built-in 24-byte BPL responder, INI configuration, and lossless tap logging. Use it through the standalone `wg-adapter` / `wg-decode` binaries, `swankit wg-adapter` / `swankit wg-decode`, or `swankit link`.
+
 ## Raw executables
 
 `cargo build -p swankit-cli --locked --bins` builds `swankit`, `wg-adapter`

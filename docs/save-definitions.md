@@ -1,16 +1,42 @@
 # Save definitions, versions 1 and 2
 
-Each file in `crates/ws-saves/data/` describes one game's save. The engine has
-no game-specific Rust modules. A definition contains layout data and a bounded
-semantic program, so checksums, conditional records, redundant copies, text
-codes and derived values can be represented without native game code.
+A save definition is a JSON document describing one game's save layout and bounded semantic program — so checksums, conditional records, redundant copies, text codes, and derived values are evaluated without game-specific native code.
 
-The version identifiers are `"schema": "swankit-save-def/1"` and
-`"schema": "swankit-save-def/2"`. Version 1 behavior remains unchanged.
-[save-definition.schema.json](save-definition.schema.json) is its JSON Schema,
-using [Draft 2020-12](https://json-schema.org/draft/2020-12/json-schema-core).
-Its `$id` is `urn:swankit:save-def:2`. Resolve its `$ref` values within that file;
-validation needs no network. A new incompatible grammar requires a new version.
+The schema identifiers are `"schema": "swankit-save-def/1"` and `"schema": "swankit-save-def/2"`. Version 1 behavior remains unchanged. [save-definition.schema.json](save-definition.schema.json) is its JSON Schema ([Draft 2020-12](https://json-schema.org/draft/2020-12/json-schema-core), `$id: urn:swankit:save-def:2`). Resolve `$ref` values locally; validation needs no network.
+
+## Top-level fields
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | Exact version identifier (`"swankit-save-def/1"` or `"swankit-save-def/2"`). |
+| `id` | Stable title identity; use the ID in the data, rather than guessing from a filename. |
+| `implementation` | `generated`; all game behavior is represented in this file. |
+| `media` | Array of physical media and image lengths, in bytes. Each item has `kind` (`cartridge-sram`, `cartridge-eeprom`, `internal-eeprom`) and `sizes`, a nonempty list of full dump lengths. Companion EEPROM is optional unless the program requests it. |
+| `fields` | Fixed stored fields, in source order. Index in this array is the edit identifier. |
+| `records` | Packed record types and member layouts from the C declarations. |
+| `blocks` | Groups identified by a fixed field index; `redundancy: "program"` delegates selection, majority, generation counters and replication to the semantic program. It does **not** imply that every copy is valid or interchangeable. |
+| `checksums` | Named bindings to `ws-save` algorithms, with explicit parameters. See below. Composite checks, signatures, linked records and conditional checksum extents are also described in `program`. |
+| `primitives` | Named bindings to parameterized engine transforms. |
+| `validity` | `policy: "program"`; valid flags in the decoded tree follow the program's signature, range and checksum decisions. `exclude` names working regions that are excluded when deciding whether any stored game record is usable. Preserve their own flags in output. |
+| `entry` | Decode/repair calling convention. |
+| `program` | A `Module` node with ordered initialization statements and semantic functions. |
+
+Offsets and sizes are byte coordinates, even for word-addressed EEPROM.
+The EEPROM word at address `a` begins at byte `2*a`. Media geometry follows
+[WSdev EEPROM](https://ws.nesdev.org/wiki/EEPROM) and
+[WSdev Internal EEPROM](https://ws.nesdev.org/wiki/Internal_EEPROM).
+
+`media` describes the physical images associated with the definition. The entry
+program determines which are accepted as a primary input. A listed internal
+EEPROM may be a companion or unused console image; its presence does not imply
+that the cartridge decoder accepts it. Supply companions through `DecodeContext`
+when requested, and use `ws-save` to read the console owner profile separately.
+Automatic recognition considers cartridge media when a definition declares
+them; internal EEPROM sizes are eligible only for standalone console
+definitions. `accepts_size` still describes all physical media for explicit
+field access, while `accepts_primary_size` describes recognition eligibility.
+
+### Version 2 additions (`constraint` and `copy_groups`)
 
 Version 2 definitions can attach an optional `constraint` to a field:
 
@@ -131,37 +157,7 @@ authoring aid for these examples, not a converter for arbitrary Python.
 `Import`/`ImportFrom` are unsupported program nodes; native operations such as
 `bytes` and `sum` are already available in the save runtime.
 
-## Top-level fields
-
-| Field | Meaning |
-| --- | --- |
-| `schema` | Exact version identifier above. |
-| `id` | Stable title identity; use the ID in the data, rather than guessing from a filename. |
-| `implementation` | `generated`; all game behavior is represented in this file. |
-| `media` | Array of physical media and image lengths, in bytes. Each item has `kind` (`cartridge-sram`, `cartridge-eeprom`, `internal-eeprom`) and `sizes`, a nonempty list of full dump lengths. Companion EEPROM is optional unless the program requests it. |
-| `fields` | Fixed stored fields, in source order. Index in this array is the edit identifier. |
-| `records` | Packed record types and member layouts from the C declarations. |
-| `blocks` | Groups identified by a fixed field index; `redundancy: "program"` delegates selection, majority, generation counters and replication to the semantic program. It does **not** imply that every copy is valid or interchangeable. |
-| `checksums` | Named bindings to `ws-save` algorithms, with explicit parameters. See below. Composite checks, signatures, linked records and conditional checksum extents are also described in `program`. |
-| `primitives` | Named bindings to parameterized engine transforms. |
-| `validity` | `policy: "program"`; valid flags in the decoded tree follow the program's signature, range and checksum decisions. `exclude` names working regions that are excluded when deciding whether any stored game record is usable. Preserve their own flags in output. |
-| `entry` | Decode/repair calling convention. |
-| `program` | A `Module` node with ordered initialization statements and semantic functions. |
-
-Offsets and sizes are byte coordinates, even for word-addressed EEPROM.
-The EEPROM word at address `a` begins at byte `2*a`. Media geometry follows
-[WSdev EEPROM](https://ws.nesdev.org/wiki/EEPROM) and
-[WSdev Internal EEPROM](https://ws.nesdev.org/wiki/Internal_EEPROM).
-
-`media` describes the physical images associated with the definition. The entry
-program determines which are accepted as a primary input. A listed internal
-EEPROM may be a companion or unused console image; its presence does not imply
-that the cartridge decoder accepts it. Supply companions through `DecodeContext`
-when requested, and use `ws-save` to read the console owner profile separately.
-Automatic recognition considers cartridge media when a definition declares
-them; internal EEPROM sizes are eligible only for standalone console
-definitions. `accepts_size` still describes all physical media for explicit
-field access, while `accepts_primary_size` describes recognition eligibility.
+## Schema details
 
 ### Fixed fields and records
 

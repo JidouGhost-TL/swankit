@@ -138,7 +138,7 @@ That documentation does not establish validated extraction metadata or bitmap
 parity for the cartridge BIOS or the console's internal boot ROM. No built-in
 BIOS font location or glyph bytes are claimed.
 
-# Sound hardware rules
+## Sound hardware rules
 
 Sound policy is sourced from [WSdev Sound](https://ws.nesdev.org/wiki/Sound),
 [WSdev Hyper Voice](https://ws.nesdev.org/wiki/Hyper_Voice), and
