@@ -225,7 +225,7 @@ For exact decoded payload bytes, supply a file with an extension other than `.tx
 - **`ws-lz-word-counted`**: Expands counted little-endian word commands with a separate literal pool (literal words, literals followed by a match, or a match in produced word history). Zero command counts and missing initial history are refused. Consumption includes the header, command table, and used pool bytes; maps require exact declared extent. Decoding and literal-only encoding must fit the current 64 KiB source window and output is bounded to 64 KiB.
 - **`ws-lzss-u16-zero`**: Requires `destination` (u16 offset) and `prehistory` (`low5-prefix`, `low8-prefix`, or `zero-until-start`). Its u16 decoded size defines the stored extent when `length` is omitted.
 - **`ws-lzss-12`**: Requires `decoded_length` and `history` (array of at most 4,096 byte integers immediately preceding the destination, oldest-to-newest; use `[]` for none). Carrier size must stay unchanged on replacement.
-- **`ws-lzs2`**: Four-byte signature container (little-endian decoded length at offset 4, token length at offset 8, tokens after 16-byte header). Stored extent includes header and exact token span. Supports verification and extraction; replacement is refused.
+- **`ws-lzs2`**: Four-byte signature container (little-endian decoded length at offset 4, token length at offset 8, tokens after 16-byte header). Stored extent includes header and exact token span. Supports verification, extraction, and replacement.
 
 ---
 
