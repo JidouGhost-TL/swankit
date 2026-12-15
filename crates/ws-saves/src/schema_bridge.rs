@@ -569,6 +569,20 @@ fn compute_ws_fold_hook(
         xor_out,
         offset_base,
     };
+    // A shared flags word can contain bits outside the protected record.
+    let mut masked;
+    let data = if let Some(mask) = param_u64(params, "first_word_mask")? {
+        let mask = u16::try_from(mask).map_err(|_| "first_word_mask overflows u16")?;
+        if !matches!(unit, ws_save::checksum::Unit::Word(Endian::Little)) {
+            return Err("first_word_mask requires word-le".into());
+        }
+        masked = data.to_vec();
+        let first = masked.first_chunk_mut::<2>().ok_or("missing flags word")?;
+        *first = (u16::from_le_bytes(*first) & mask).to_le_bytes();
+        masked.as_slice()
+    } else {
+        data
+    };
     let mut val = rule.compute(data).map_err(|e| e.to_string())?;
     if param_bool(params, "negate") {
         val = ws_save::checksum::negate(val, bits).map_err(|e| e.to_string())?;

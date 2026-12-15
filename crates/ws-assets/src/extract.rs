@@ -239,6 +239,16 @@ pub fn extract_audio_wav(
         .or(default_rate)
         .ok_or_else(|| malformed(format!("{}: pcm sample_rate", asset.id)))?;
     let pcm = match asset.format.sample_format.as_deref().unwrap_or("u8") {
+        "pcm-u4-packed" if asset.is_packed_pcm_effect() => {
+            if decoded.len() > ws_sound::render::MAX_FRAMES / 2 {
+                return Err(malformed(format!(
+                    "{}: packed PCM exceeds sample limit",
+                    asset.id
+                )));
+            }
+            let samples: Vec<u8> = decoded.iter().flat_map(|&b| [b << 4, b & 0xf0]).collect();
+            ws_sound::render::unsigned_pcm(&samples, rate, samples.len())?
+        }
         "u8" => ws_sound::render::unsigned_pcm(decoded, rate, decoded.len())?,
         "s8" => ws_sound::render::signed_pcm(decoded, rate, decoded.len())?,
         other => {
@@ -308,7 +318,7 @@ pub(crate) fn verify_asset_render(
                 }
             }
         }
-        Kind::Pcm => {
+        kind if kind == Kind::Pcm || asset.is_packed_pcm_effect() => {
             let _ = extract_audio_wav(asset, rom, stored.offset, &stored.decoded, None, None)?;
         }
         Kind::DataTable if crate::schema_data::is_schema_data(asset) => {
@@ -318,7 +328,7 @@ pub(crate) fn verify_asset_render(
                 Some(charmaps),
             )?;
         }
-        Kind::Music | Kind::SoundEffect | Kind::DataTable | Kind::Other => {}
+        Kind::Pcm | Kind::Music | Kind::SoundEffect | Kind::DataTable | Kind::Other => {}
     }
     Ok(())
 }
@@ -502,6 +512,17 @@ pub(crate) fn extract_one(
             );
         }
         Kind::Music | Kind::SoundEffect | Kind::DataTable | Kind::Other => {
+            if asset.is_packed_pcm_effect() {
+                let (_, wav) = extract_audio_wav(
+                    asset,
+                    rom,
+                    stored_offset,
+                    decoded_bytes.as_deref().unwrap_or_default(),
+                    None,
+                    None,
+                )?;
+                add(format!("{id}.wav"), ExtractedFile::Bytes(wav), files);
+            }
             add(
                 format!("{id}.bin"),
                 ExtractedFile::Bytes(decoded_bytes.take().unwrap_or_default()),

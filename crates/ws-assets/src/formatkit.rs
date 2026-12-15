@@ -1403,6 +1403,20 @@ fn entry_to_asset(
         }
         None => inferred,
     };
+    // Pitch 0x0700 clocks the wave stream at 12 kHz. The raw clips
+    // have no codec header and stay editable as binary sound effects.
+    if kind == Kind::SoundEffect
+        && codec == Codec::Raw
+        && mapping.is_some_and(|m| {
+            m.kind == FormatkitMappingKind::RawAudio
+                && m.inner_format.as_deref() == Some("ws.sound.wave-stream-pcm")
+        })
+        && matches!(params.and_then(|p| p.get("encoding")), Some(AssetMapValue::String(v)) if v == "pcm-u4-packed")
+        && format.sample_format.is_none()
+    {
+        format.sample_format = Some("pcm-u4-packed".to_owned());
+        format.sample_rate.get_or_insert(12_000);
+    }
     if kind != Kind::Text {
         format.text_format = None;
     }

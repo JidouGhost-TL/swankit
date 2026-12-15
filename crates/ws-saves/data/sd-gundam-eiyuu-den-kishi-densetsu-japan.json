@@ -6104,7 +6104,29 @@
     "type_ignores": []
   },
   "schema_rules": {
-    "outer_guards": [],
+    "outer_guards": [
+      {
+        "kind": "magic",
+        "offset": 3320,
+        "bytes": [
+          66
+        ]
+      },
+      {
+        "kind": "magic",
+        "offset": 4381,
+        "bytes": [
+          69
+        ]
+      },
+      {
+        "kind": "magic",
+        "offset": 6006,
+        "bytes": [
+          67
+        ]
+      }
+    ],
     "checksums": [
       {
         "name": "csum_1777",
@@ -6113,8 +6135,12 @@
         },
         "covered_ranges": [
           {
-            "start": 3320,
-            "end": 6007
+            "start": 3321,
+            "end": 4381
+          },
+          {
+            "start": 4382,
+            "end": 6006
           }
         ],
         "stored_offset": 6007,
@@ -6128,13 +6154,43 @@
         },
         "covered_ranges": [
           {
-            "start": 6009,
-            "end": 8696
+            "start": 6010,
+            "end": 7070
+          },
+          {
+            "start": 7071,
+            "end": 8695
           }
         ],
         "stored_offset": 8696,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "all_of",
+          "guards": [
+            {
+              "kind": "magic",
+              "offset": 6009,
+              "bytes": [
+                66
+              ]
+            },
+            {
+              "kind": "magic",
+              "offset": 7070,
+              "bytes": [
+                69
+              ]
+            },
+            {
+              "kind": "magic",
+              "offset": 8695,
+              "bytes": [
+                67
+              ]
+            }
+          ]
+        }
       }
     ],
     "cjk_encoding": null,

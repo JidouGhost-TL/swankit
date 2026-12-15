@@ -4161,22 +4161,6 @@
     "outer_guards": [],
     "checksums": [
       {
-        "name": "csum_0460",
-        "algorithm": {
-          "kind": "xor8"
-        },
-        "covered_ranges": [
-          {
-            "start": 0,
-            "end": 1120
-          }
-        ],
-        "stored_offset": 1120,
-        "stored_width": 1,
-        "endian": "little",
-        "seed": 4
-      },
-      {
         "name": "csum_6460",
         "algorithm": {
           "kind": "xor8"

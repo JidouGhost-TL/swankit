@@ -446,7 +446,8 @@
       "constraint": {
         "kind": "enum",
         "values": [
-          123
+          123,
+          65535
         ]
       }
     },
@@ -616,7 +617,8 @@
       "constraint": {
         "kind": "enum",
         "values": [
-          123
+          123,
+          65535
         ]
       }
     },
@@ -786,7 +788,8 @@
       "constraint": {
         "kind": "enum",
         "values": [
-          123
+          123,
+          65535
         ]
       }
     },
@@ -836,7 +839,8 @@
       "constraint": {
         "kind": "enum",
         "values": [
-          123
+          123,
+          65535
         ]
       }
     },
@@ -886,7 +890,8 @@
       "constraint": {
         "kind": "enum",
         "values": [
-          123
+          123,
+          65535
         ]
       }
     },
@@ -936,7 +941,8 @@
       "constraint": {
         "kind": "enum",
         "values": [
-          123
+          123,
+          65535
         ]
       }
     },
@@ -986,7 +992,8 @@
       "constraint": {
         "kind": "enum",
         "values": [
-          123
+          123,
+          65535
         ]
       }
     },
@@ -10451,17 +10458,34 @@
     "type_ignores": []
   },
   "schema_rules": {
-    "outer_guards": [],
+    "outer_guards": [
+      {
+        "kind": "magic",
+        "offset": 13287,
+        "bytes": [
+          123,
+          0
+        ]
+      },
+      {
+        "kind": "magic",
+        "offset": 29732,
+        "bytes": [
+          123,
+          0
+        ]
+      }
+    ],
     "checksums": [
       {
         "name": "csum_53c0",
         "algorithm": {
-          "kind": "sum16"
+          "kind": "sum_u16_words"
         },
         "covered_ranges": [
           {
-            "start": 0,
-            "end": 16
+            "start": 13291,
+            "end": 21435
           }
         ],
         "stored_offset": 21440,
@@ -10479,12 +10503,12 @@
       {
         "name": "csum_63a3",
         "algorithm": {
-          "kind": "sum16"
+          "kind": "sum_u16_words"
         },
         "covered_ranges": [
           {
-            "start": 0,
-            "end": 16
+            "start": 21442,
+            "end": 25490
           }
         ],
         "stored_offset": 25507,
@@ -10502,12 +10526,12 @@
       {
         "name": "csum_7386",
         "algorithm": {
-          "kind": "sum16"
+          "kind": "sum_u16_words"
         },
         "covered_ranges": [
           {
-            "start": 0,
-            "end": 16
+            "start": 25509,
+            "end": 29557
           }
         ],
         "stored_offset": 29574,
@@ -10523,14 +10547,106 @@
         }
       },
       {
-        "name": "csum_33e9",
+        "name": "csum_73ad",
         "algorithm": {
-          "kind": "sum16"
+          "kind": "sum_u16_words"
         },
         "covered_ranges": [
           {
-            "start": 0,
-            "end": 16
+            "start": 29576,
+            "end": 29610
+          }
+        ],
+        "stored_offset": 29613,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 29611,
+          "bytes": [
+            123,
+            0
+          ]
+        }
+      },
+      {
+        "name": "csum_73d4",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 29615,
+            "end": 29649
+          }
+        ],
+        "stored_offset": 29652,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 29650,
+          "bytes": [
+            123,
+            0
+          ]
+        }
+      },
+      {
+        "name": "csum_73fb",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 29654,
+            "end": 29688
+          }
+        ],
+        "stored_offset": 29691,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 29689,
+          "bytes": [
+            123,
+            0
+          ]
+        }
+      },
+      {
+        "name": "csum_7422",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 29693,
+            "end": 29727
+          }
+        ],
+        "stored_offset": 29730,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 29728,
+          "bytes": [
+            123,
+            0
+          ]
+        }
+      },
+      {
+        "name": "csum_33e9",
+        "algorithm": {
+          "kind": "sum_u16_words"
+        },
+        "covered_ranges": [
+          {
+            "start": 13291,
+            "end": 29723
           }
         ],
         "stored_offset": 13289,
@@ -10540,12 +10656,12 @@
       {
         "name": "csum_7426",
         "algorithm": {
-          "kind": "sum16"
+          "kind": "sum_u16_words"
         },
         "covered_ranges": [
           {
-            "start": 0,
-            "end": 16
+            "start": 13291,
+            "end": 29723
           }
         ],
         "stored_offset": 29734,

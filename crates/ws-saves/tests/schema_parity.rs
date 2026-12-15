@@ -147,6 +147,26 @@ fn apply_magic_guard_json(g: &Json, buf: &mut [u8]) {
     }
 }
 
+fn seed_condition(guard: &GuardSpec, buf: &mut [u8]) {
+    match guard {
+        GuardSpec::Magic { offset, bytes } => {
+            buf[*offset..*offset + bytes.len()].copy_from_slice(bytes);
+        }
+        GuardSpec::AllOf { guards } => {
+            for child in guards {
+                seed_condition(child, buf);
+            }
+        }
+        GuardSpec::NonBlank { range, blank_bytes } => {
+            let slice = &mut buf[range.start..range.end];
+            if slice.iter().all(|b| *b == slice[0]) && blank_bytes.contains(&slice[0]) {
+                slice[0] = (0..=255).find(|b| !blank_bytes.contains(b)).unwrap();
+            }
+        }
+        _ => {}
+    }
+}
+
 fn seed_outer_guards(fmt: &Format, schema: &SchemaDoc, buf: &mut [u8]) {
     for g in &schema.outer_guards {
         if let GuardSpec::Magic { offset, bytes } = g {
@@ -169,10 +189,8 @@ fn seed_outer_guards(fmt: &Format, schema: &SchemaDoc, buf: &mut [u8]) {
     }
     if schema.metadata.validator_hook.as_deref() == Some("ws_any_checksum_active") {
         if let Some(first_cs) = schema.checksums.first() {
-            if let Some(GuardSpec::Magic { offset, bytes }) = &first_cs.condition {
-                if offset + bytes.len() <= buf.len() {
-                    buf[*offset..*offset + bytes.len()].copy_from_slice(bytes);
-                }
+            if let Some(condition) = &first_cs.condition {
+                seed_condition(condition, buf);
             }
             if let Some(slot_guards) = active_rules["slot_guards"]
                 .get(&first_cs.name)
@@ -1729,9 +1747,9 @@ fn phase2_tier1_to_tier3_full_differential_parity() {
     }
 
     assert_eq!(tier1_count, 25, "expected 25 Tier 1 definitions");
-    assert_eq!(tier2_count, 11, "expected 11 Tier 2 definitions");
+    assert_eq!(tier2_count, 12, "expected 12 Tier 2 definitions");
     assert_eq!(tier3_count, 15, "expected 15 Tier 3 definitions");
-    assert_eq!(tier1_count + tier2_count + tier3_count, 51);
+    assert_eq!(tier1_count + tier2_count + tier3_count, 52);
     assert!(checksum_resign_checked >= 35);
     assert!(copy_group_synced >= 10);
     assert!(set_field_checked >= 45);
@@ -1876,8 +1894,8 @@ fn phase3_all_193_titles_migration_parity() {
             fmt.id, report.issues
         );
 
-        // Patch an unconstrained scalar field and verify bit-exact parity with legacy Field::write.
-        if let Some((idx, field)) = fmt.fields.iter().enumerate().find(|(idx, f)| {
+        // Prefer an unconstrained scalar, then a fixed byte array and verify bit-exact parity with legacy Field::write.
+        if let Some((idx, field)) = fmt.fields.iter().enumerate().filter(|(idx, f)| {
             let name = schema_field_name(fmt, *idx).unwrap();
             let hits_outer_guard = schema.outer_guards.iter().any(|g| {
                 matches!(g, GuardSpec::Magic { offset, bytes } if f.offset < offset + bytes.len() && f.offset + f.size > *offset)
@@ -1916,22 +1934,27 @@ fn phase3_all_193_titles_migration_parity() {
                 && !hits_csum
                 && matches!(
                     (f.size, f.encoding.as_str()),
-                    (1, "u8") | (2, "u16le") | (4, "u32le")
+                    (1, "u8") | (2, "u16le") | (4, "u32le") | (1..=1024, "bytes")
                 )
                 && fmt.definition()["fields"][*idx].get("constraint").is_none()
-        }) {
+        }).min_by_key(|(_, f)| f.encoding == "bytes") {
             let name = schema_field_name(fmt, idx).unwrap();
-            let val = match field.size {
-                1 => 0x5Au64,
-                2 => 0x4231u64,
-                4 => 0x1357_2468u64,
-                _ => unreachable!(),
+            let (value, raw) = if field.encoding == "bytes" {
+                let mut bytes = buf[field.offset..field.offset + field.size].to_vec();
+                bytes[0] ^= 0x5a;
+                (SchemaValue::Bytes(bytes.clone()), json!(bytes))
+            } else {
+                let val = match field.size {
+                    1 => 0x5Au64,
+                    2 => 0x4231u64,
+                    4 => 0x1357_2468u64,
+                    _ => unreachable!(),
+                };
+                (SchemaValue::UInt(val), json!(val))
             };
-            let patched = fmt
-                .patch_schema(&buf, &[FieldEdit::new(name, SchemaValue::UInt(val))])
-                .unwrap();
+            let patched = fmt.patch_schema(&buf, &[FieldEdit::new(name, value)]).unwrap();
             let mut legacy = buf.clone();
-            field.write(&mut legacy, &json!(val)).unwrap();
+            field.write(&mut legacy, &raw).unwrap();
             if schema.checksums.is_empty() {
                 assert_eq!(patched, legacy, "Tier 4 patch_schema mismatch on {}", fmt.id);
             } else {
@@ -1974,9 +1997,9 @@ fn phase3_all_193_titles_migration_parity() {
     }
 
     assert_eq!(counts[0], 25, "Tier 1 count");
-    assert_eq!(counts[1], 11, "Tier 2 count");
+    assert_eq!(counts[1], 12, "Tier 2 count");
     assert_eq!(counts[2], 15, "Tier 3 count");
-    assert_eq!(counts[3], 137, "Tier 4 count");
+    assert_eq!(counts[3], 136, "Tier 4 count");
     assert_eq!(counts[4], 1, "Tier 5 count");
     assert_eq!(counts[5], 1, "Tier 6 count");
     assert_eq!(counts[6], 1, "Tier 7 count");

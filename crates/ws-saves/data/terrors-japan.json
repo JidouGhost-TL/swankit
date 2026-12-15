@@ -36,6 +36,14 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "any_record_checksum": [
+      "c0_hdr",
+      "c1_hdr",
+      "c2_hdr",
+      "c3_hdr",
+      "c4_hdr",
+      "c5_hdr"
     ]
   },
   "checksums": {

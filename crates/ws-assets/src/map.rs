@@ -811,6 +811,16 @@ pub struct Asset {
     pub format_id: Option<String>,
 }
 
+impl Asset {
+    /// Raw wave-stream effects retain their packed binary for replacement.
+    pub fn is_packed_pcm_effect(&self) -> bool {
+        self.kind == Kind::SoundEffect
+            && self.codec == Codec::Raw
+            && self.format.sample_format.as_deref() == Some("pcm-u4-packed")
+            && self.format.sample_rate.is_some_and(|rate| rate > 0)
+    }
+}
+
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
 }

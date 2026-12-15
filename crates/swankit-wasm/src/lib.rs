@@ -378,7 +378,7 @@ pub fn preview_asset_impl(
     let stored = decode_asset(asset_map, charmaps, rom, entry_id).map_err(|e| e.to_string())?;
     let format_id = format_id_for(asset);
 
-    if asset.kind == Kind::Pcm || is_audio_codec(asset.codec) {
+    if asset.kind == Kind::Pcm || is_audio_codec(asset.codec) || asset.is_packed_pcm_effect() {
         let (rate, wav) = extract_audio_wav(
             asset,
             rom,
@@ -2077,6 +2077,18 @@ mod tests {
                     "mapping": { "kind": "compressed" }
                 },
                 {
+                    "id": "pcm.packed",
+                    "offset": 0x0680,
+                    "size": 8,
+                    "status": "mapped",
+                    "format_id": "ws.audio.sfx",
+                    "mapping": {
+                        "kind": "raw-audio",
+                        "inner_format": "ws.sound.wave-stream-pcm",
+                        "params": { "encoding": "pcm-u4-packed" }
+                    }
+                },
+                {
                     "id": "pcm.signed",
                     "offset": 0x0700,
                     "size": 32,
@@ -2096,6 +2108,16 @@ mod tests {
                 .unwrap();
         assert_eq!(verified["ok"], true);
         assert_eq!(verified["schema"], "formatkit.asset-map.v1");
+
+        for rate in [None, Some(8000)] {
+            match preview_asset_impl(&rom, &fk_map, "pcm.packed", None, None, rate).unwrap() {
+                PreviewOutput::Wav { sample_rate, wav } => {
+                    assert_eq!(sample_rate, rate.unwrap_or(12_000));
+                    assert_eq!(wav.len(), 44 + 16 * 2);
+                }
+                other => panic!("expected packed wave preview, got {other:?}"),
+            }
+        }
 
         let rle_wav =
             preview_asset_impl(&rom, &fk_map, "pcm.rle", None, None, Some(11_025)).expect("rle");

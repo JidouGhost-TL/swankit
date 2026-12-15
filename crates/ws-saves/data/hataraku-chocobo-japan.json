@@ -4062,19 +4062,48 @@
     "outer_guards": [],
     "checksums": [
       {
-        "name": "csum_03ff",
+        "name": "csum_7aff",
         "algorithm": {
           "kind": "sum8"
         },
         "covered_ranges": [
           {
-            "start": 0,
-            "end": 1023
+            "start": 30464,
+            "end": 31487
           }
         ],
-        "stored_offset": 1023,
+        "stored_offset": 31487,
         "stored_width": 1,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 31486,
+          "bytes": [
+            75
+          ]
+        }
+      },
+      {
+        "name": "csum_7eff",
+        "algorithm": {
+          "kind": "sum8"
+        },
+        "covered_ranges": [
+          {
+            "start": 31488,
+            "end": 32511
+          }
+        ],
+        "stored_offset": 32511,
+        "stored_width": 1,
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 32510,
+          "bytes": [
+            75
+          ]
+        }
       }
     ],
     "cjk_encoding": null,

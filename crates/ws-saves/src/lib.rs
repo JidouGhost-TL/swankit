@@ -689,7 +689,34 @@ impl Format {
         }
         let mut out = serde_json::Map::new();
         out.insert("id".into(), Json::String(self.id.clone()));
-        out.insert("valid".into(), Json::Bool(report.ok));
+        // Some loaders select a copy by its header before checking individual
+        // pages. Keep every failed page in the strict report and checksum_ok.
+        let mut usable = report.ok;
+        if let Some(names) = self.definition["validity"].get("any_record_checksum") {
+            let names = names
+                .as_array()
+                .ok_or_else(|| bad("expected record checksum list"))?;
+            if names.is_empty() || names.iter().any(|n| n.as_str().is_none_or(str::is_empty)) {
+                return Err(bad("invalid record checksum list"));
+            }
+            if self.accepts_primary_size(bytes.len()) {
+                let header_ok = report
+                    .checksums
+                    .iter()
+                    .any(|c| c.ok && names.iter().any(|n| n.as_str() == Some(c.name.as_str())));
+                // Only measured checksum mismatches can be diagnostic. A
+                // failed guard, bounds error or missing checksum hook is fatal.
+                usable = header_ok
+                    && report.issues.iter().all(|issue| {
+                        issue.category == "checksum"
+                            && report
+                                .checksums
+                                .iter()
+                                .any(|c| !c.ok && issue.path.as_deref() == Some(c.name.as_str()))
+                    });
+            }
+        }
+        out.insert("valid".into(), Json::Bool(usable));
         out.insert("outer_guards_ok".into(), Json::Bool(report.outer_guards_ok));
         out.insert("inner_guards_ok".into(), Json::Bool(report.inner_guards_ok));
         if !report.checksums.is_empty() {

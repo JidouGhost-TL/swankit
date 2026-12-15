@@ -5765,7 +5765,17 @@
         ],
         "stored_offset": 34,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "non_blank",
+          "range": {
+            "start": 36,
+            "end": 37
+          },
+          "blank_bytes": [
+            0
+          ]
+        }
       },
       {
         "name": "csum_0026",
@@ -5780,7 +5790,17 @@
         ],
         "stored_offset": 38,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "non_blank",
+          "range": {
+            "start": 40,
+            "end": 41
+          },
+          "blank_bytes": [
+            0
+          ]
+        }
       },
       {
         "name": "csum_002a",
@@ -5795,7 +5815,17 @@
         ],
         "stored_offset": 42,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "non_blank",
+          "range": {
+            "start": 44,
+            "end": 45
+          },
+          "blank_bytes": [
+            0
+          ]
+        }
       },
       {
         "name": "csum_002e",
@@ -5810,7 +5840,17 @@
         ],
         "stored_offset": 46,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "non_blank",
+          "range": {
+            "start": 48,
+            "end": 49
+          },
+          "blank_bytes": [
+            0
+          ]
+        }
       }
     ],
     "cjk_encoding": null,

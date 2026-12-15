@@ -6431,7 +6431,17 @@
         ],
         "stored_offset": 65520,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "non_blank",
+          "range": {
+            "start": 65520,
+            "end": 65522
+          },
+          "blank_bytes": [
+            0
+          ]
+        }
       },
       {
         "name": "csum_6fff0",
@@ -6463,7 +6473,17 @@
         ],
         "stored_offset": 458736,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "non_blank",
+          "range": {
+            "start": 458736,
+            "end": 458738
+          },
+          "blank_bytes": [
+            0
+          ]
+        }
       }
     ],
     "cjk_encoding": null,

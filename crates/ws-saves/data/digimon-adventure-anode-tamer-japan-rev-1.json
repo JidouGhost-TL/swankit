@@ -5935,12 +5935,12 @@
     "outer_guards": [],
     "checksums": [
       {
-        "name": "csum_6b24",
+        "name": "csum_6b23",
         "algorithm": {
           "kind": "crc16_custom",
           "polynomial": 33800,
           "reflected": true,
-          "swap_bytes": true
+          "swap_bytes": false
         },
         "covered_ranges": [
           {
@@ -5948,19 +5948,28 @@
             "end": 27427
           }
         ],
-        "stored_offset": 27428,
+        "stored_offset": 27427,
         "stored_width": 2,
         "endian": "little",
         "seed": 0,
-        "xor_out": 0
+        "xor_out": 0,
+        "condition": {
+          "kind": "magic",
+          "offset": 24576,
+          "bytes": [
+            2,
+            31,
+            11
+          ]
+        }
       },
       {
-        "name": "csum_764d",
+        "name": "csum_764c",
         "algorithm": {
           "kind": "crc16_custom",
           "polynomial": 33800,
           "reflected": true,
-          "swap_bytes": true
+          "swap_bytes": false
         },
         "covered_ranges": [
           {
@@ -5968,11 +5977,20 @@
             "end": 30284
           }
         ],
-        "stored_offset": 30285,
+        "stored_offset": 30284,
         "stored_width": 2,
         "endian": "little",
         "seed": 0,
-        "xor_out": 0
+        "xor_out": 0,
+        "condition": {
+          "kind": "magic",
+          "offset": 27433,
+          "bytes": [
+            2,
+            31,
+            11
+          ]
+        }
       }
     ],
     "cjk_encoding": null,

@@ -5866,7 +5866,8 @@
         ],
         "stored_offset": 12286,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "seed": 22429
       },
       {
         "name": "csum_3ffe",
@@ -5881,7 +5882,8 @@
         ],
         "stored_offset": 16382,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "seed": 22429
       },
       {
         "name": "csum_4ffe",
@@ -5896,7 +5898,8 @@
         ],
         "stored_offset": 20478,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "seed": 22429
       },
       {
         "name": "csum_5ffe",
@@ -5911,7 +5914,8 @@
         ],
         "stored_offset": 24574,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "seed": 22429
       }
     ],
     "cjk_encoding": "shift_jis",

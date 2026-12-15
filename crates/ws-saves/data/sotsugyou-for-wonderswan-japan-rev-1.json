@@ -5816,7 +5816,17 @@
         "stored_offset": 0,
         "stored_width": 2,
         "endian": "little",
-        "seed": 1
+        "seed": 1,
+        "condition": {
+          "kind": "non_blank",
+          "range": {
+            "start": 0,
+            "end": 1390
+          },
+          "blank_bytes": [
+            0
+          ]
+        }
       },
       {
         "name": "csum_0573",
@@ -5832,7 +5842,17 @@
         "stored_offset": 1395,
         "stored_width": 2,
         "endian": "little",
-        "seed": 1
+        "seed": 1,
+        "condition": {
+          "kind": "non_blank",
+          "range": {
+            "start": 1395,
+            "end": 2785
+          },
+          "blank_bytes": [
+            0
+          ]
+        }
       },
       {
         "name": "csum_0d73",
@@ -5848,7 +5868,17 @@
         "stored_offset": 3443,
         "stored_width": 2,
         "endian": "little",
-        "seed": 1
+        "seed": 1,
+        "condition": {
+          "kind": "non_blank",
+          "range": {
+            "start": 3443,
+            "end": 4833
+          },
+          "blank_bytes": [
+            0
+          ]
+        }
       },
       {
         "name": "csum_1573",
@@ -5864,7 +5894,17 @@
         "stored_offset": 5491,
         "stored_width": 2,
         "endian": "little",
-        "seed": 1
+        "seed": 1,
+        "condition": {
+          "kind": "non_blank",
+          "range": {
+            "start": 5491,
+            "end": 6881
+          },
+          "blank_bytes": [
+            0
+          ]
+        }
       },
       {
         "name": "csum_1d73",
@@ -5880,7 +5920,17 @@
         "stored_offset": 7539,
         "stored_width": 2,
         "endian": "little",
-        "seed": 1
+        "seed": 1,
+        "condition": {
+          "kind": "non_blank",
+          "range": {
+            "start": 7539,
+            "end": 8929
+          },
+          "blank_bytes": [
+            0
+          ]
+        }
       }
     ],
     "cjk_encoding": null,

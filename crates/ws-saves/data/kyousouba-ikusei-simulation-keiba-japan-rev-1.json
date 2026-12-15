@@ -251,7 +251,7 @@
       "type": "unsigned",
       "meaning": "Race class 0 (debut) to 5, from career weeks and prizes",
       "confidence": "confirmed",
-      "evidence": "update rules in code (4000:65B8); 1 after one placed race",
+      "evidence": "update rules in code (4000:65B8); 1 after one placed race The game can recalculate the class after loading. A checksum change alone also changes boot state.",
       "constraint": {
         "kind": "unsigned-range",
         "minimum": 0,
@@ -840,6 +840,49 @@
       "meaning": "Console EEPROM, not used by this game",
       "confidence": "confirmed",
       "evidence": "bit-identical on blank and all played saves"
+    },
+    {
+      "name": "funds_copy_b",
+      "medium": "sram",
+      "offset": 16417,
+      "size": 2,
+      "encoding": "u16 LE",
+      "type": "bytes",
+      "meaning": "Second copy of the low funds word, in units of ten thousand yen.",
+      "confidence": "confirmed",
+      "evidence": "On Continue with the sample save, the first copy alone reverted to 320. Editing both words and repairing their sums displayed 321."
+    },
+    {
+      "name": "race_class_copy_b",
+      "medium": "sram",
+      "offset": 16432,
+      "size": 1,
+      "encoding": "u8",
+      "type": "unsigned",
+      "meaning": "Race class in the second save block. The game can recalculate this value.",
+      "confidence": "confirmed",
+      "evidence": "The second block stores the class byte at relative offset 48. A paired edit retains the backup byte on Continue. The class displayed during play is unverified.",
+      "constraint": {
+        "kind": "unsigned-range",
+        "minimum": 0,
+        "maximum": 5
+      }
+    }
+  ],
+  "copy_groups": [
+    {
+      "name": "funds",
+      "fields": [
+        "funds",
+        "funds_copy_b"
+      ]
+    },
+    {
+      "name": "race_class",
+      "fields": [
+        "race_class",
+        "race_class_copy_b"
+      ]
     }
   ],
   "records": [],

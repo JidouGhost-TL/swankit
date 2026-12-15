@@ -3829,7 +3829,15 @@
         ],
         "stored_offset": 1018,
         "stored_width": 4,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 1022,
+          "bytes": [
+            76,
+            151
+          ]
+        }
       },
       {
         "name": "csum_05fa",
@@ -3844,7 +3852,15 @@
         ],
         "stored_offset": 1530,
         "stored_width": 4,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "magic",
+          "offset": 1534,
+          "bytes": [
+            76,
+            151
+          ]
+        }
       }
     ],
     "cjk_encoding": null,
@@ -3852,6 +3868,6 @@
     "tags": [
       "digest:crc32"
     ],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_any_checksum_active"
   }
 }

@@ -2641,28 +2641,39 @@
       {
         "name": "csum_0010",
         "algorithm": {
-          "kind": "sum_u16_words"
+          "kind": "hook",
+          "name": "ws_sum_u16_plus_last_byte"
         },
         "covered_ranges": [
           {
-            "start": 0,
-            "end": 326
+            "start": 18,
+            "end": 344
           }
         ],
         "stored_offset": 16,
         "stored_width": 2,
-        "endian": "little",
-        "zero_stored_field": true
+        "endian": "little"
       },
       {
         "name": "csum_016c",
         "algorithm": {
-          "kind": "sum_u16_words"
+          "kind": "hook",
+          "name": "ws_sum_u16_plus_last_byte",
+          "params": {
+            "Object": {
+              "seed": {
+                "UInt": 4096
+              },
+              "extra_trailing_byte": {
+                "Bool": true
+              }
+            }
+          }
         },
         "covered_ranges": [
           {
-            "start": 0,
-            "end": 54
+            "start": 366,
+            "end": 421
           }
         ],
         "stored_offset": 364,

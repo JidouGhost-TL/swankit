@@ -7147,7 +7147,8 @@
         ],
         "stored_offset": 2490,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "seed": 33710
       },
       {
         "name": "csum_1356",
@@ -7162,7 +7163,8 @@
         ],
         "stored_offset": 4950,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "seed": 33710
       },
       {
         "name": "csum_1358",
@@ -7177,7 +7179,8 @@
         ],
         "stored_offset": 4952,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "seed": 9914
       }
     ],
     "cjk_encoding": null,

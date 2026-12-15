@@ -5,6 +5,9 @@ table of located assets read against one ROM identified by SHA-256.
 
 - `extract`: every asset to PNG (tiles, tilemaps, palettes, fonts, screens),
   UTF-8 text plus raw codes, WAV (PCM) or raw bytes, and an index.
+  Raw effects marked with both `ws.sound.wave-stream-pcm` and `pcm-u4-packed`
+  also yield a mono WAV preview at 12 kHz by default. Each byte holds two
+  unsigned samples, low nibble first. Use the original packed `.bin` for edits.
 - `replace`: re-encode an edited asset with its codec; write in place when it
   fits, relocate into declared free space when every reference is known,
   otherwise refuse. The footer checksum is always recomputed. Returned maps

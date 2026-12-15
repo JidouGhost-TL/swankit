@@ -2960,8 +2960,8 @@
         },
         "covered_ranges": [
           {
-            "start": 3,
-            "end": 63
+            "start": 6,
+            "end": 126
           }
         ],
         "stored_offset": 126,

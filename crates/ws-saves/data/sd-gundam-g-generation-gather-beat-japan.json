@@ -7023,7 +7023,45 @@
     "outer_guards": [],
     "checksums": [
       {
-        "name": "csum_57fe",
+        "name": "crc_5000_1000",
+        "algorithm": {
+          "kind": "crc16_x25"
+        },
+        "covered_ranges": [
+          {
+            "start": 20482,
+            "end": 24574
+          }
+        ],
+        "stored_offset": 24574,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "all_of",
+          "guards": [
+            {
+              "kind": "magic",
+              "offset": 20480,
+              "bytes": [
+                71,
+                86
+              ]
+            },
+            {
+              "kind": "non_blank",
+              "range": {
+                "start": 20483,
+                "end": 20484
+              },
+              "blank_bytes": [
+                0
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "crc_5000_800",
         "algorithm": {
           "kind": "crc16_x25"
         },
@@ -7035,10 +7073,30 @@
         ],
         "stored_offset": 22526,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "all_of",
+          "guards": [
+            {
+              "kind": "magic",
+              "offset": 20480,
+              "bytes": [
+                71,
+                86
+              ]
+            },
+            {
+              "kind": "magic",
+              "offset": 20483,
+              "bytes": [
+                0
+              ]
+            }
+          ]
+        }
       },
       {
-        "name": "csum_5ffe",
+        "name": "crc_5800_800",
         "algorithm": {
           "kind": "crc16_x25"
         },
@@ -7050,10 +7108,68 @@
         ],
         "stored_offset": 24574,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "all_of",
+          "guards": [
+            {
+              "kind": "magic",
+              "offset": 22528,
+              "bytes": [
+                71,
+                86
+              ]
+            },
+            {
+              "kind": "magic",
+              "offset": 20483,
+              "bytes": [
+                0
+              ]
+            }
+          ]
+        }
       },
       {
-        "name": "csum_67fe",
+        "name": "crc_6000_1000",
+        "algorithm": {
+          "kind": "crc16_x25"
+        },
+        "covered_ranges": [
+          {
+            "start": 24578,
+            "end": 28670
+          }
+        ],
+        "stored_offset": 28670,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "all_of",
+          "guards": [
+            {
+              "kind": "magic",
+              "offset": 24576,
+              "bytes": [
+                71,
+                86
+              ]
+            },
+            {
+              "kind": "non_blank",
+              "range": {
+                "start": 24579,
+                "end": 24580
+              },
+              "blank_bytes": [
+                0
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "crc_6000_800",
         "algorithm": {
           "kind": "crc16_x25"
         },
@@ -7065,10 +7181,30 @@
         ],
         "stored_offset": 26622,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "all_of",
+          "guards": [
+            {
+              "kind": "magic",
+              "offset": 24576,
+              "bytes": [
+                71,
+                86
+              ]
+            },
+            {
+              "kind": "magic",
+              "offset": 24579,
+              "bytes": [
+                0
+              ]
+            }
+          ]
+        }
       },
       {
-        "name": "csum_6ffe",
+        "name": "crc_6800_800",
         "algorithm": {
           "kind": "crc16_x25"
         },
@@ -7080,10 +7216,68 @@
         ],
         "stored_offset": 28670,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "all_of",
+          "guards": [
+            {
+              "kind": "magic",
+              "offset": 26624,
+              "bytes": [
+                71,
+                86
+              ]
+            },
+            {
+              "kind": "magic",
+              "offset": 24579,
+              "bytes": [
+                0
+              ]
+            }
+          ]
+        }
       },
       {
-        "name": "csum_77fe",
+        "name": "crc_7000_1000",
+        "algorithm": {
+          "kind": "crc16_x25"
+        },
+        "covered_ranges": [
+          {
+            "start": 28674,
+            "end": 32766
+          }
+        ],
+        "stored_offset": 32766,
+        "stored_width": 2,
+        "endian": "little",
+        "condition": {
+          "kind": "all_of",
+          "guards": [
+            {
+              "kind": "magic",
+              "offset": 28672,
+              "bytes": [
+                71,
+                86
+              ]
+            },
+            {
+              "kind": "non_blank",
+              "range": {
+                "start": 28675,
+                "end": 28676
+              },
+              "blank_bytes": [
+                0
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "crc_7000_800",
         "algorithm": {
           "kind": "crc16_x25"
         },
@@ -7095,10 +7289,30 @@
         ],
         "stored_offset": 30718,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "all_of",
+          "guards": [
+            {
+              "kind": "magic",
+              "offset": 28672,
+              "bytes": [
+                71,
+                86
+              ]
+            },
+            {
+              "kind": "magic",
+              "offset": 28675,
+              "bytes": [
+                0
+              ]
+            }
+          ]
+        }
       },
       {
-        "name": "csum_7ffe",
+        "name": "crc_7800_800",
         "algorithm": {
           "kind": "crc16_x25"
         },
@@ -7110,12 +7324,32 @@
         ],
         "stored_offset": 32766,
         "stored_width": 2,
-        "endian": "little"
+        "endian": "little",
+        "condition": {
+          "kind": "all_of",
+          "guards": [
+            {
+              "kind": "magic",
+              "offset": 30720,
+              "bytes": [
+                71,
+                86
+              ]
+            },
+            {
+              "kind": "magic",
+              "offset": 28675,
+              "bytes": [
+                0
+              ]
+            }
+          ]
+        }
       }
     ],
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_any_checksum_active"
   }
 }

@@ -4151,7 +4151,7 @@
       {
         "name": "csum_0021",
         "algorithm": {
-          "kind": "sum8"
+          "kind": "xor8"
         },
         "covered_ranges": [
           {
@@ -4181,7 +4181,7 @@
       {
         "name": "csum_0081",
         "algorithm": {
-          "kind": "sum8"
+          "kind": "xor8"
         },
         "covered_ranges": [
           {
@@ -4211,7 +4211,7 @@
       {
         "name": "csum_0101",
         "algorithm": {
-          "kind": "sum8"
+          "kind": "xor8"
         },
         "covered_ranges": [
           {
@@ -4241,7 +4241,7 @@
       {
         "name": "csum_0201",
         "algorithm": {
-          "kind": "sum8"
+          "kind": "xor8"
         },
         "covered_ranges": [
           {

@@ -4807,3 +4807,57 @@ fn reference_bank_and_datatable_or_other_format_ids_round_trip() {
         Some(FormatkitOpaqueClass::Other)
     );
 }
+
+#[test]
+fn packed_wave_stream_preserves_binary_and_previews_low_nibble_first() {
+    let rom = [0xf0, 0x81, 0x23, 0x45, 0x67, 0x9a, 0xbc, 0xde];
+    let mut doc = json!({
+        "schema": FORMATKIT_SCHEMA, "schema_version": ws_assets::FORMATKIT_SCHEMA_VERSION,
+        "kit": "swankit",
+        "media": {"kind":"flat-rom","fingerprint":{"rom_sha256":sha256_hex(&rom)},"total_bytes":rom.len()},
+        "entries": [{"id":"clip","offset":0,"size":rom.len(),"sha256":sha256_hex(&rom),
+            "status":"mapped","format_id":"ws.audio.sfx","verified":true,
+            "mapping":{"kind":"raw-audio","inner_format":"ws.sound.wave-stream-pcm",
+                "params":{"encoding":"pcm-u4-packed"}}}]
+    });
+    let render = |doc: &Value| {
+        let loaded = LoadedAssetMap::from_json(&serde_json::to_vec(doc).unwrap()).unwrap();
+        let map = loaded.to_asset_map().unwrap();
+        assert_eq!(
+            map.asset("clip").unwrap().kind,
+            ws_assets::Kind::SoundEffect
+        );
+        let cm = Charmaps::load(&map, |_| unreachable!()).unwrap();
+        let ext = extract(&map, &cm, &rom).unwrap();
+        assert_eq!(ext.failures, 0, "{}", ext.index);
+        assert!(ext
+            .files
+            .iter()
+            .any(|(name, file)| name.ends_with("clip.bin")
+                && matches!(file, ws_assets::ExtractedFile::Bytes(v) if v == &rom)));
+        ext.files.into_iter().find_map(|(name, file)| match file {
+            ws_assets::ExtractedFile::Bytes(v) if name.ends_with("clip.wav") => Some(v),
+            _ => None,
+        })
+    };
+    let wav = render(&doc).unwrap();
+    assert_eq!(&wav[..4], b"RIFF");
+    assert_eq!(&wav[22..24], &1u16.to_le_bytes());
+    assert_eq!(&wav[24..28], &12000u32.to_le_bytes());
+    assert_eq!(&wav[34..36], &16u16.to_le_bytes());
+    let samples: Vec<_> = [0i16, 15, 1, 8, 3, 2, 5, 4, 7, 6, 10, 9, 12, 11, 14, 13]
+        .into_iter()
+        .flat_map(|n| ((n - 8) * 4096).to_le_bytes())
+        .collect();
+    assert_eq!(&wav[44..], samples);
+    for key in ["inner_format", "params"] {
+        let mut generic = doc.clone();
+        generic["entries"][0]["mapping"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        assert!(render(&generic).is_none());
+    }
+    doc["entries"][0]["mapping"]["params"]["format"] = json!({"sample_format":"s8"});
+    assert!(render(&doc).is_none());
+}
