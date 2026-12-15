@@ -2,6 +2,13 @@
 
 All notable changes to `swankit` are documented in this file.
 
+## [0.2.9] - 2026-12-15
+
+### Fixed
+
+- Preserve occupied slots during save repair. Correct checksum ranges, active record selection and paired values in affected save layouts. Users of earlier versions should keep an untouched backup before repairing a save.
+- Honor sample headers, trailing bytes and packed 4-bit effects in audio previews while preserving the stored data for replacement.
+
 ## [0.2.8] - 2026-12-12
 
 ### Added
