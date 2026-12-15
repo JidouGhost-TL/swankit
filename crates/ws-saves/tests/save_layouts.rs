@@ -417,3 +417,36 @@ fn keiba_pairs_low_funds_words_and_race_class_without_copying_working_data() {
     }
     assert!(image == expected);
 }
+
+#[test]
+fn numbered_slots_require_both_markers_in_one_record() {
+    let f = format("Hunter_X_Hunter_-_Sorezore_no_Ketsui_Japan");
+    let mut b = [0; 2048];
+    b[12..15].copy_from_slice(&[1, 128, 15]);
+    assert!(!valid(f, &b));
+    b.fill(0);
+    b[0] = 1;
+    b[806..808].copy_from_slice(&[0x55, 0xaa]);
+    assert!(!valid(f, &b));
+    b[606] = 4;
+    assert!(valid(f, &b));
+    b[606] = 3;
+    assert!(!valid(f, &b));
+}
+
+#[test]
+fn puzzle_loader_checks_magic_and_signed_word_limits() {
+    let f = format("Kurupara_Japan_Rev_1");
+    let mut b = [0; 2048];
+    b[100] = 1;
+    assert!(!valid(f, &b));
+    b[..2].copy_from_slice(&[0x11, 0x19]);
+    for (i, limit) in [(7, 80), (0x12, 18), (0x1f, 18)] {
+        b[2 * i] = limit;
+        assert!(valid(f, &b));
+        b[2 * i] += 1;
+        assert!(!valid(f, &b));
+        b[2 * i..2 * i + 2].fill(0xff);
+        assert!(valid(f, &b));
+    }
+}

@@ -1500,3 +1500,25 @@ fn map_counted_words_tracks_consumption_and_preserves_carrier_tail() {
         8
     );
 }
+
+#[test]
+fn tile_palette_can_reference_a_named_map_palette() {
+    let rom = rom();
+    let mut value = map_json(&rom);
+    value["palettes"] = json!({"frame": {"colors": ["#000000", "#ffffff"]}});
+    value["assets"][0]["relations"]["palette"] = json!("frame");
+    let map = load(&value);
+    let cm = charmaps(&map);
+    render_tiles(&map, &cm, &rom, "t").unwrap();
+    let report = verify(&map, &cm, &rom).unwrap();
+    assert!(report.ok(), "{:?}", report.errors);
+
+    value["assets"][0]["format"]["palette_index"] = json!(1);
+    let map = load(&value);
+    assert!(render_tiles(&map, &cm, &rom, "t").is_err());
+    assert!(verify(&map, &cm, &rom)
+        .unwrap()
+        .errors
+        .iter()
+        .any(|e| { e.id == "t" && e.message.contains("palette index") }));
+}

@@ -153,3 +153,19 @@ fn multi_checksum_verify_exposes_each_check_flag() {
     assert_eq!(bad["/checks/hdr_sum8/ok"], true);
     assert_eq!(bad["/checks/body_xor8/ok"], false);
 }
+
+#[test]
+fn explicit_decode_and_repair_reject_non_primary_lengths() {
+    let format = declarative_sum8_format();
+    for length in [64, 127, 129] {
+        let mut image = vec![0; length];
+        image[0] = 7;
+        let original = image.clone();
+        assert!(format.decode(&image, "sample.eeprom").is_err());
+        assert!(format.verify(&image, "sample.eeprom").is_err());
+        assert!(format.fix(&mut image, "sample.eeprom").is_err());
+        assert_eq!(image, original);
+        assert!(format.repair_schema(&mut image, "sample.eeprom").is_err());
+        assert_eq!(image, original);
+    }
+}

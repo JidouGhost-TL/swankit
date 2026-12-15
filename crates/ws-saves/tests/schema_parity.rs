@@ -187,6 +187,12 @@ fn seed_outer_guards(fmt: &Format, schema: &SchemaDoc, buf: &mut [u8]) {
             apply_magic_guard_json(g, buf);
         }
     }
+    if schema.metadata.validator_hook.as_deref() == Some("ws_puzzle_progress_1911") {
+        buf[..2].copy_from_slice(&0x1911i16.to_le_bytes());
+        for offset in [14, 36, 62] {
+            buf[offset..offset + 2].fill(0);
+        }
+    }
     if schema.metadata.validator_hook.as_deref() == Some("ws_any_checksum_active") {
         if let Some(first_cs) = schema.checksums.first() {
             if let Some(condition) = &first_cs.condition {

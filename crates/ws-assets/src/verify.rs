@@ -147,6 +147,20 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
         // Palette relation checks (P0-A, P0-B, P0-E).
         if let Some(pal_id) = asset.relations.palette.as_deref() {
             match asset_index.get(pal_id) {
+                // Legacy maps can define named palettes at map scope. The
+                // renderer groups their colors into banks of sixteen.
+                None if map.palettes.contains_key(pal_id)
+                    && !asset.inline_palettes.contains_key(pal_id) =>
+                {
+                    let banks = map.palettes[pal_id].colors.len().div_ceil(16);
+                    let index = asset.format.palette_index.unwrap_or_default().usize()?;
+                    if index >= banks {
+                        err(
+                            &asset.id,
+                            format!("palette index {index} outside {pal_id:?} ({banks} banks)"),
+                        );
+                    }
+                }
                 None => err(
                     &asset.id,
                     format!(

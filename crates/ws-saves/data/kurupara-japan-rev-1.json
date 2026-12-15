@@ -3758,6 +3758,6 @@
     "cjk_encoding": "cp932",
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_puzzle_progress_1911"
   }
 }

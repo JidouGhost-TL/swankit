@@ -643,6 +643,15 @@ impl Format {
     pub fn decode(&self, bytes: &[u8], name: &str) -> Result<Json> {
         self.decode_with_context(bytes, name, &DecodeContext::default())
     }
+    // A partial schema can have no applicable checks. Never let that make a
+    // short companion image look like a valid primary save.
+    fn require_primary_size(&self, length: usize) -> Result<()> {
+        if !self.accepts_primary_size(length) {
+            return Err(bad("unexpected primary save image size"));
+        }
+        Ok(())
+    }
+
     pub fn decode_with_context(
         &self,
         bytes: &[u8],
@@ -652,6 +661,7 @@ impl Format {
         if bytes.len() > MAX_ITEMS {
             return Err(bad("save image size limit"));
         }
+        self.require_primary_size(bytes.len())?;
         for data in context.tables.values().chain(context.images.values()) {
             if data.len() > MAX_ITEMS {
                 return Err(bad("context image limit"));
@@ -699,22 +709,20 @@ impl Format {
             if names.is_empty() || names.iter().any(|n| n.as_str().is_none_or(str::is_empty)) {
                 return Err(bad("invalid record checksum list"));
             }
-            if self.accepts_primary_size(bytes.len()) {
-                let header_ok = report
-                    .checksums
-                    .iter()
-                    .any(|c| c.ok && names.iter().any(|n| n.as_str() == Some(c.name.as_str())));
-                // Only measured checksum mismatches can be diagnostic. A
-                // failed guard, bounds error or missing checksum hook is fatal.
-                usable = header_ok
-                    && report.issues.iter().all(|issue| {
-                        issue.category == "checksum"
-                            && report
-                                .checksums
-                                .iter()
-                                .any(|c| !c.ok && issue.path.as_deref() == Some(c.name.as_str()))
-                    });
-            }
+            let header_ok = report
+                .checksums
+                .iter()
+                .any(|c| c.ok && names.iter().any(|n| n.as_str() == Some(c.name.as_str())));
+            // Only measured checksum mismatches can be diagnostic. A
+            // failed guard, bounds error or missing checksum hook is fatal.
+            usable = header_ok
+                && report.issues.iter().all(|issue| {
+                    issue.category == "checksum"
+                        && report
+                            .checksums
+                            .iter()
+                            .any(|c| !c.ok && issue.path.as_deref() == Some(c.name.as_str()))
+                });
         }
         out.insert("valid".into(), Json::Bool(usable));
         out.insert("outer_guards_ok".into(), Json::Bool(report.outer_guards_ok));
@@ -780,6 +788,7 @@ impl Format {
         if bytes.len() > MAX_ITEMS {
             return Err(bad("save image size limit"));
         }
+        self.require_primary_size(bytes.len())?;
         for data in context.tables.values().chain(context.images.values()) {
             if data.len() > MAX_ITEMS {
                 return Err(bad("context image limit"));
@@ -897,6 +906,7 @@ impl Format {
 
     /// Repair `bytes` through the schema-backed execution path, preserving image length.
     pub fn repair_schema(&self, bytes: &mut [u8], name: &str) -> Result<()> {
+        self.require_primary_size(bytes.len())?;
         schema_bridge::repair_via_schema(self, bytes, name, &DecodeContext::default())
     }
 
@@ -907,6 +917,7 @@ impl Format {
         name: &str,
         context: &DecodeContext,
     ) -> Result<()> {
+        self.require_primary_size(bytes.len())?;
         schema_bridge::repair_via_schema(self, bytes, name, context)
     }
 }

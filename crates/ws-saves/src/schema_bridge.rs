@@ -1009,6 +1009,21 @@ impl SchemaHooks for WsSaveHooks<'_> {
                 }),
             };
         }
+        if name == "ws_puzzle_progress_1911" {
+            let valid = self.raw_bytes.is_some_and(|raw| {
+                if raw.len() != 2048 {
+                    return false;
+                }
+                // Boot at 5000:0000 compares signed little-endian words.
+                let word = |i: usize| i16::from_le_bytes([raw[2 * i], raw[2 * i + 1]]);
+                word(0) == 0x1911 && word(7) <= 80 && word(0x12) <= 18 && word(0x1f) <= 18
+            });
+            return valid.then_some(()).ok_or_else(|| SchemaError::HookFailed {
+                kind: "validator",
+                name: name.to_owned(),
+                detail: "cartridge save failed loader checks".into(),
+            });
+        }
         if name == "ws_non_blank" || name == "ws_any_checksum_active" {
             let (has_non_zero, has_non_ff) = if let Some(raw) = self.raw_bytes {
                 (
@@ -2125,7 +2140,9 @@ fn field_matches_image_len(format: &Format, field: &Field, image_len: usize) -> 
     });
     match (matches_internal, matches_cartridge) {
         (true, false) => is_internal_eeprom_medium(&field.medium),
-        (false, true) => !is_internal_eeprom_medium(&field.medium),
+        // The primary image is the cartridge even when the console EEPROM
+        // has the same size. Its registry fields would overlap slot data.
+        (_, true) => !is_internal_eeprom_medium(&field.medium),
         _ => true,
     }
 }
