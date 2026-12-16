@@ -64,6 +64,10 @@ the same field names and duplicate-name suffixes as the successful schema
 path. The browser exposes `applicable: false` and a null value for fields
 outside the selected medium. Automatic browser inspection requires a unique
 candidate. Pass the definition ID explicitly for an ambiguous image.
+For layouts that need tables or companion images, use the WebAssembly
+exports `inspect_save_with_context(save, title_id, context_json)` and
+`edit_save_with_context(save, title_id, edits_json, context_json)`.
+Pass the same `swankit-save-context/1` JSON string to both calls.
 
 ### Version 2 additions (`constraint` and `copy_groups`)
 

@@ -299,22 +299,6 @@ fn require_usable_input(
     )))
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ContextDefinition {
-    schema: String,
-    #[serde(default)]
-    tables: std::collections::HashMap<String, Vec<u8>>,
-    #[serde(default)]
-    images: std::collections::HashMap<String, Vec<u8>>,
-}
 pub fn context_from_json(bytes: &[u8]) -> Result<saves::DecodeContext> {
-    let value: ContextDefinition = crate::extract::definition(bytes)?;
-    if value.schema != "swankit-save-context/1" {
-        return Err(Error::Malformed("unknown save context schema".into()));
-    }
-    Ok(saves::DecodeContext {
-        tables: value.tables,
-        images: value.images,
-    })
+    saves::DecodeContext::from_json(bytes)
 }

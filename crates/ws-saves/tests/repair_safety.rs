@@ -221,3 +221,21 @@ fn diagnostic_decode_keeps_both_fields_when_paths_collide() {
         assert_eq!(value["fields"]["slot_day#1"], 12);
     }
 }
+
+#[test]
+fn save_context_requires_supported_schema_and_byte_values() {
+    use ws_saves::DecodeContext;
+    let ctx = DecodeContext::from_json(
+        br#"{"schema":"swankit-save-context/1","tables":{"key":[1,2]},"images":{"copy":[3]}}"#,
+    )
+    .unwrap();
+    assert_eq!(ctx.tables["key"], [1, 2]);
+    assert_eq!(ctx.images["copy"], [3]);
+    for invalid in [
+        r#"{"schema":"unknown"}"#,
+        r#"{"schema":"swankit-save-context/1","tables":{"key":[256]}}"#,
+        r#"{"schema":"swankit-save-context/1","other":[]}"#,
+    ] {
+        assert!(DecodeContext::from_json(invalid.as_bytes()).is_err());
+    }
+}

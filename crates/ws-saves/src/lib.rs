@@ -188,6 +188,34 @@ pub struct DecodeContext {
     pub tables: HashMap<String, Vec<u8>>,
     pub images: HashMap<String, Vec<u8>>,
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContextDefinition {
+    schema: String,
+    #[serde(default)]
+    tables: std::collections::HashMap<String, Vec<u8>>,
+    #[serde(default)]
+    images: std::collections::HashMap<String, Vec<u8>>,
+}
+
+impl DecodeContext {
+    /// Parse the same bounded, data-only context for native and browser callers.
+    pub fn from_json(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > 4 * MAX_ITEMS {
+            return Err(bad("definition exceeds 4 MiB"));
+        }
+        let value: ContextDefinition =
+            serde_json::from_slice(bytes).map_err(|e| bad(format!("definition JSON: {e}")))?;
+        if value.schema != "swankit-save-context/1" {
+            return Err(bad("unknown save context schema"));
+        }
+        Ok(Self {
+            tables: value.tables,
+            images: value.images,
+        })
+    }
+}
+
 impl Format {
     /// Load a versioned definition; parsing and semantic limits reject malformed data.
     pub fn from_json(json: &str) -> Result<Self> {

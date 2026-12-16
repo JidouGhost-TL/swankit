@@ -386,7 +386,8 @@ fn apply_linear_seed_stream(
     let step = (seed & step_mask).wrapping_add(step_bias);
     let mut out = bytes.to_vec();
     for (k, slot) in out[offset..].iter_mut().enumerate() {
-        let delta = base_add.wrapping_add(((index_base + k) as u8).wrapping_mul(step));
+        let delta =
+            base_add.wrapping_add((index_base as u8).wrapping_add(k as u8).wrapping_mul(step));
         *slot = if encode {
             slot.wrapping_add(delta)
         } else {
@@ -3283,6 +3284,23 @@ pub(crate) fn patch_single_field_via_schema(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_index_wraps_at_byte_width_even_at_host_limit() {
+        let params = BTreeMap::from([("index_base".to_owned(), usize::MAX.to_string())]);
+        let input = [0, 0, 1, 2, 3];
+        let encoded = apply_linear_seed_stream(&input, &params, true).unwrap();
+        let reference = BTreeMap::from([("index_base".to_owned(), "255".to_owned())]);
+        assert_eq!(
+            encoded,
+            apply_linear_seed_stream(&input, &reference, true).unwrap()
+        );
+        assert_eq!(
+            apply_linear_seed_stream(&encoded, &params, false).unwrap(),
+            input
+        );
+    }
+
     use formatkit_core::Endian;
     use formatkit_schema::{GuardSpec, ScalarWidth};
     use serde_json::json;

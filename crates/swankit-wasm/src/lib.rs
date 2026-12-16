@@ -770,7 +770,14 @@ fn select_save_format(
 
 /// Pure-Rust core implementation of [`inspect_save`].
 pub fn inspect_save_impl(save: &[u8], title_id: Option<&str>) -> Result<String, String> {
-    let ctx = DecodeContext::default();
+    inspect_with_context(save, title_id, DecodeContext::default())
+}
+
+fn inspect_with_context(
+    save: &[u8],
+    title_id: Option<&str>,
+    ctx: DecodeContext,
+) -> Result<String, String> {
     let (fmt, candidates) = select_save_format(save, title_id, &ctx)?;
     if !fmt.accepts_size(save.len()) {
         return Err(format!(
@@ -1020,6 +1027,15 @@ fn parse_save_edits(fmt: &SaveFormat, edits_json: &str) -> Result<Vec<ParsedEdit
 
 /// Pure-Rust core implementation of [`edit_save`].
 pub fn edit_save_impl(save: &[u8], title_id: &str, edits_json: &str) -> Result<Vec<u8>, String> {
+    edit_with_context(save, title_id, edits_json, DecodeContext::default())
+}
+
+fn edit_with_context(
+    save: &[u8],
+    title_id: &str,
+    edits_json: &str,
+    ctx: DecodeContext,
+) -> Result<Vec<u8>, String> {
     let fmt = ws_saves::format(title_id).map_err(|e| e.to_string())?;
     if !fmt.accepts_size(save.len()) {
         return Err(format!(
@@ -1029,7 +1045,6 @@ pub fn edit_save_impl(save: &[u8], title_id: &str, edits_json: &str) -> Result<V
         ));
     }
     let edits = parse_save_edits(fmt, edits_json)?;
-    let ctx = DecodeContext::default();
 
     // Match native ws-saves / swankit::save::require_usable_input: refuse field
     // edits on an image that has no usable record for this definition.
@@ -1302,6 +1317,31 @@ pub fn inspect_save(save: &[u8], title_id: Option<String>) -> Result<String, JsV
 #[wasm_bindgen]
 pub fn edit_save(save: &[u8], title_id: &str, edits_json: &str) -> Result<Vec<u8>, JsValue> {
     edit_save_impl(save, title_id, edits_json).map_err(|e| JsValue::from_str(&e))
+}
+
+/// Inspect an image with caller-supplied tables and companion images.
+#[wasm_bindgen]
+pub fn inspect_save_with_context(
+    save: &[u8],
+    title_id: Option<String>,
+    context_json: &str,
+) -> Result<String, JsValue> {
+    let ctx = DecodeContext::from_json(context_json.as_bytes())
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    inspect_with_context(save, title_id.as_deref(), ctx).map_err(|e| JsValue::from_str(&e))
+}
+
+/// Validate and repair an edit with the same context used for inspection.
+#[wasm_bindgen]
+pub fn edit_save_with_context(
+    save: &[u8],
+    title_id: &str,
+    edits_json: &str,
+    context_json: &str,
+) -> Result<Vec<u8>, JsValue> {
+    let ctx = DecodeContext::from_json(context_json.as_bytes())
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    edit_with_context(save, title_id, edits_json, ctx).map_err(|e| JsValue::from_str(&e))
 }
 
 // ---------------------------------------------------------------------------
