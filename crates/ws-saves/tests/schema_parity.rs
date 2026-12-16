@@ -2038,6 +2038,12 @@ fn tier5_program_only_schema_parity() {
     assert!(!fmt.verify_schema(&blank).unwrap().ok);
     let dec_blank = fmt.decode(&blank, "blank.eep").unwrap();
     assert_eq!(dec_blank["valid"], json!(false));
+    let mut unmarked = blank.clone();
+    unmarked[20] = 1;
+    assert_eq!(
+        fmt.decode(&unmarked, "unmarked.eep").unwrap()["valid"],
+        json!(false)
+    );
 
     // 2. Activate slot 0 with marker 0x4454 and patch payload -> auto-signs slot 0 checksum,
     // leaves slots 1 & 2 all-zero!
