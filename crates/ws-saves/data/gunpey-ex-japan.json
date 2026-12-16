@@ -5797,6 +5797,9 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"size": 2048, "selector_offset": 0, "selector": [72,69,78,79,95,69,88,95,86,69,82,95,48,48,46,51], "offset": 0, "bytes": [72,69,78,79,95,69,88,95,86,69,82,95,48,48,46,51], "single_bit": true}
+    ],
     "outer_guards": [
       {
         "kind": "magic",

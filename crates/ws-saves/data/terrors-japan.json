@@ -6143,6 +6143,14 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"size": 32768, "selector_offset": 0, "selector": [20, 1], "offset": 0, "bytes": [20, 1], "single_bit": true, "checksum": "c0_hdr"},
+      {"size": 32768, "selector_offset": 5342, "selector": [20, 1], "offset": 5342, "bytes": [20, 1], "single_bit": true, "checksum": "c1_hdr"},
+      {"size": 32768, "selector_offset": 10684, "selector": [20, 1], "offset": 10684, "bytes": [20, 1], "single_bit": true, "checksum": "c2_hdr"},
+      {"size": 32768, "selector_offset": 16026, "selector": [20, 1], "offset": 16026, "bytes": [20, 1], "single_bit": true, "checksum": "c3_hdr"},
+      {"size": 32768, "selector_offset": 21368, "selector": [20, 1], "offset": 21368, "bytes": [20, 1], "single_bit": true, "checksum": "c4_hdr"},
+      {"size": 32768, "selector_offset": 26710, "selector": [20, 1], "offset": 26710, "bytes": [20, 1], "single_bit": true, "checksum": "c5_hdr"}
+    ],
     "outer_guards": [],
     "checksums": [
       {

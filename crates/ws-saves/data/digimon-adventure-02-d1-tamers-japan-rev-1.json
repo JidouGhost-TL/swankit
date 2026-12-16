@@ -7755,6 +7755,10 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"size": 32768, "selector_offset": 24579, "selector": [195, 222, 188, 222, 177, 196, 222, 48, 50, 95, 86, 48, 48, 48, 49, 0], "offset": 24579, "bytes": [195, 222, 188, 222, 177, 196, 222, 48, 50, 95, 86, 48, 48, 48, 49, 0], "single_bit": true, "checksum": "copy_a_kermit"},
+      {"size": 32768, "selector_offset": 26950, "selector": [195, 222, 188, 222, 177, 196, 222, 48, 50, 95, 86, 48, 48, 48, 49, 0], "offset": 26950, "bytes": [195, 222, 188, 222, 177, 196, 222, 48, 50, 95, 86, 48, 48, 48, 49, 0], "single_bit": true, "checksum": "copy_b_kermit"}
+    ],
     "outer_guards": [],
     "checksums": [
       {

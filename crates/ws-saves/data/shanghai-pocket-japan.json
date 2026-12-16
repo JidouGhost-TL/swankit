@@ -2785,6 +2785,9 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"size": 32768, "selector_offset": 32256, "selector": [77, 83, 1, 3], "offset": 32256, "bytes": [77, 83, 1, 3], "single_bit": true}
+    ],
     "outer_guards": [],
     "checksums": [],
     "cjk_encoding": null,

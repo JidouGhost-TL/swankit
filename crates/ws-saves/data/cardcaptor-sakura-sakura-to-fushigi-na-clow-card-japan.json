@@ -5193,6 +5193,12 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"size": 32768, "selector_offset": 28777, "selector": [3], "offset": 28777, "bytes": [3], "single_bit": true, "checksum": "csum_706a"},
+      {"size": 32768, "selector_offset": 28889, "selector": [3], "offset": 28889, "bytes": [3], "single_bit": true, "checksum": "csum_70da"},
+      {"size": 32768, "selector_offset": 29001, "selector": [3], "offset": 29001, "bytes": [3], "single_bit": true, "checksum": "csum_714a"},
+      {"size": 32768, "selector_offset": 29031, "selector": [3], "offset": 29031, "bytes": [3], "single_bit": true, "checksum": "csum_7168"}
+    ],
     "outer_guards": [],
     "checksums": [
       {

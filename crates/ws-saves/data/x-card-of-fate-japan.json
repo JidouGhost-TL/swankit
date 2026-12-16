@@ -3750,6 +3750,9 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"size": 2048, "selector_offset": 2046, "selector": [170, 85], "offset": 2038, "bytes": [67, 32, 111, 102, 32, 70, 32, 88], "single_bit": true}
+    ],
     "outer_guards": [
       {
         "kind": "magic",

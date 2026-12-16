@@ -3780,6 +3780,12 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"size": 2048, "selector_offset": 512, "selector": [85, 90], "offset": 0, "bytes": [246, 82], "single_bit": true},
+      {"size": 2048, "selector_offset": 1024, "selector": [85, 90], "offset": 0, "bytes": [246, 82], "single_bit": true},
+      {"size": 2048, "selector_offset": 1536, "selector": [85, 90], "offset": 0, "bytes": [246, 82], "single_bit": true},
+      {"size": 2048, "selector_offset": 4, "selector": [77, 89], "offset": 0, "bytes": [246, 82], "single_bit": true}
+    ],
     "outer_guards": [],
     "checksums": [
       {

@@ -1833,10 +1833,16 @@ struct DeclarativeSchemaRules {
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RepairMarker {
+    #[serde(default)]
+    size: Option<usize>,
     selector_offset: usize,
     selector: Vec<u8>,
     offset: usize,
     bytes: Vec<u8>,
+    #[serde(default)]
+    single_bit: bool,
+    #[serde(default)]
+    checksum: Option<String>,
 }
 
 fn parse_declarative_schema_rules(format: &Format) -> Result<Option<DeclarativeSchemaRules>> {
@@ -2922,11 +2928,32 @@ pub fn repair_via_schema_strict(
             .ok_or_else(|| bad("missing repair marker rules"))?
             .repair_markers;
         let mut candidate = bytes.to_vec();
+        let mut changed_marker = false;
         for marker in markers {
+            if marker.size.is_some_and(|size| size != bytes.len()) {
+                continue;
+            }
             if marker.selector.is_empty() || marker.bytes.is_empty() {
                 return Err(bad("empty repair marker or selector"));
             }
-            if bytes_at(bytes, marker.selector_offset, marker.selector.len())? == marker.selector {
+            let original = bytes_at(bytes, marker.offset, marker.bytes.len())?;
+            let selector = bytes_at(bytes, marker.selector_offset, marker.selector.len())?;
+            let signature =
+                marker.selector_offset == marker.offset && marker.selector == marker.bytes;
+            if selector == marker.selector || (marker.single_bit && signature) {
+                if original == marker.bytes {
+                    continue;
+                }
+                if marker.single_bit
+                    && original
+                        .iter()
+                        .zip(&marker.bytes)
+                        .map(|(a, b)| (a ^ b).count_ones())
+                        .sum::<u32>()
+                        != 1
+                {
+                    continue;
+                }
                 let end = marker
                     .offset
                     .checked_add(marker.bytes.len())
@@ -2935,6 +2962,29 @@ pub fn repair_via_schema_strict(
                     .get_mut(marker.offset..end)
                     .ok_or_else(|| bad("repair marker outside save image"))?
                     .copy_from_slice(&marker.bytes);
+                if let Some(name) = &marker.checksum {
+                    let report = verify_via_schema(format, &candidate, context)?;
+                    if !report
+                        .checksums
+                        .iter()
+                        .any(|check| &check.name == name && check.ok)
+                    {
+                        candidate[marker.offset..end].copy_from_slice(original);
+                        continue;
+                    }
+                }
+                changed_marker = true;
+            }
+        }
+        if changed_marker {
+            let schema = def_to_schema_doc_for_len(format, candidate.len())?;
+            if schema.checksums.is_empty() {
+                let report = verify_via_schema(format, &candidate, context)?;
+                if !report.ok {
+                    return Err(bad("repaired marker failed save verification"));
+                }
+                bytes.copy_from_slice(&candidate);
+                return Ok(());
             }
         }
         repair_checksums(format, &mut candidate, context)?;

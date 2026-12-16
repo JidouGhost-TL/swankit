@@ -542,3 +542,38 @@ fn blue_wing_repair_restores_only_a_marker_identified_by_the_save_kind() {
     assert!(format.fix(&mut bytes, "fixture").is_err());
     assert_eq!(bytes, original);
 }
+
+#[test]
+fn marker_only_repair_requires_a_single_bit_difference() {
+    let format = format("Armored_Unit_Japan");
+    let mut bytes = [0u8; 32768];
+    bytes[0x1e00..0x1e04].copy_from_slice(b"MS\x01\x03");
+    bytes[0x1e20] = 17;
+    let original = bytes;
+    bytes[0x1e01] ^= 2;
+    format.fix(&mut bytes, "fixture").unwrap();
+    assert_eq!(bytes, original);
+
+    bytes[0x1e01] ^= 3;
+    let damaged = bytes;
+    assert!(format.fix(&mut bytes, "fixture").is_err());
+    assert_eq!(bytes, damaged);
+}
+
+#[test]
+fn story_marker_repair_requires_the_original_checksum() {
+    let format = format("Uzumaki_-_Denshi_Kaiki_Hen_Japan_Rev_4");
+    let mut bytes = [0u8; 128];
+    bytes[2..4].copy_from_slice(b"UZ");
+    bytes[22..24].copy_from_slice(&u16::from_le_bytes(*b"UZ").to_le_bytes());
+    let original = bytes;
+    bytes[2] ^= 1;
+    format.fix(&mut bytes, "fixture").unwrap();
+    assert_eq!(bytes, original);
+
+    bytes[2] ^= 1;
+    bytes[22] ^= 1;
+    let damaged = bytes;
+    assert!(format.fix(&mut bytes, "fixture").is_err());
+    assert_eq!(bytes, damaged);
+}

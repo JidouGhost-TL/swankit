@@ -7248,11 +7248,84 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"size": 32768, "selector_offset": 28586, "selector": [3], "offset": 28586, "bytes": [3], "single_bit": true, "checksum": "copy_0_kermit"},
+      {"size": 32768, "selector_offset": 32657, "selector": [3], "offset": 32657, "bytes": [3], "single_bit": true, "checksum": "copy_1_kermit"}
+    ],
     "outer_guards": [],
-    "checksums": [],
+    "checksums": [
+      {
+        "name": "copy_0_kermit",
+        "algorithm": {
+          "kind": "crc16_kermit"
+        },
+        "covered_ranges": [
+          {
+            "start": 24577,
+            "end": 28587
+          }
+        ],
+        "stored_offset": 28587,
+        "stored_width": 2,
+        "endian": "little"
+      },
+      {
+        "name": "copy_1_kermit",
+        "algorithm": {
+          "kind": "crc16_kermit"
+        },
+        "covered_ranges": [
+          {
+            "start": 28648,
+            "end": 32658
+          }
+        ],
+        "stored_offset": 32658,
+        "stored_width": 2,
+        "endian": "little"
+      }
+    ],
+    "slot_guards": {
+      "copy_0_kermit": [
+        {
+          "kind": "magic",
+          "offset": 24576,
+          "bytes": [
+            2,
+            167,
+            15
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 28586,
+          "bytes": [
+            3
+          ]
+        }
+      ],
+      "copy_1_kermit": [
+        {
+          "kind": "magic",
+          "offset": 28647,
+          "bytes": [
+            2,
+            167,
+            15
+          ]
+        },
+        {
+          "kind": "magic",
+          "offset": 32657,
+          "bytes": [
+            3
+          ]
+        }
+      ]
+    },
     "cjk_encoding": "shift_jis",
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_any_checksum_active"
   }
 }

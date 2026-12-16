@@ -3257,6 +3257,9 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"size": 2048, "selector_offset": 316, "selector": [170, 85], "offset": 0, "bytes": [1], "single_bit": true}
+    ],
     "outer_guards": [],
     "checksums": [],
     "cjk_encoding": null,

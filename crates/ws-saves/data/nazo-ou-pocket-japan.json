@@ -3305,6 +3305,9 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"size": 2048, "selector_offset": 84, "selector": [16, 7], "offset": 84, "bytes": [16, 7], "single_bit": true}
+    ],
     "outer_guards": [
       {
         "kind": "magic",

@@ -10149,6 +10149,11 @@
     }
   ],
   "schema_rules": {
+    "repair_markers": [
+      {"size": 32768, "selector_offset": 480, "selector": [0, 82], "offset": 480, "bytes": [0, 82], "single_bit": true, "checksum": "csum_01e2"},
+      {"size": 32768, "selector_offset": 948, "selector": [0, 82], "offset": 948, "bytes": [0, 82], "single_bit": true, "checksum": "csum_03b6"},
+      {"size": 32768, "selector_offset": 8292, "selector": [0, 82], "offset": 8292, "bytes": [0, 82], "single_bit": true, "checksum": "csum_2066"}
+    ],
     "outer_guards": [],
     "checksums": [
       {
