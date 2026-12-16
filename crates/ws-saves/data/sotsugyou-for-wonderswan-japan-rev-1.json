@@ -52,6 +52,12 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "any_record_checksum": [
+      {"name": "csum_0573", "offset": 1397, "signature": "Graduation"},
+      {"name": "csum_0d73", "offset": 3445, "signature": "Graduation"},
+      {"name": "csum_1573", "offset": 5493, "signature": "Graduation"},
+      {"name": "csum_1d73", "offset": 7541, "signature": "Graduation"}
     ]
   },
   "checksums": {},

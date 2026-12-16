@@ -23,6 +23,10 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "any_record_checksum": [
+      {"name": "csum_43ea", "offset": 16720, "signature": "ALREADYSAVED\u0000"},
+      {"name": "csum_43eb", "offset": 17033, "signature": "ALREADYSAVED\u0000"}
     ]
   },
   "checksums": {},

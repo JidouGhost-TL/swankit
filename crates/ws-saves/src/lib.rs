@@ -703,16 +703,45 @@ impl Format {
         // pages. Keep every failed page in the strict report and checksum_ok.
         let mut usable = report.ok;
         if let Some(names) = self.definition["validity"].get("any_record_checksum") {
-            let names = names
-                .as_array()
-                .ok_or_else(|| bad("expected record checksum list"))?;
-            if names.is_empty() || names.iter().any(|n| n.as_str().is_none_or(str::is_empty)) {
+            #[derive(serde::Deserialize)]
+            #[serde(untagged, deny_unknown_fields)]
+            enum Record {
+                Checksum(String),
+                Signed {
+                    name: String,
+                    offset: usize,
+                    signature: String,
+                },
+            }
+            let records: Vec<Record> = serde_json::from_value(names.clone())
+                .map_err(|_| bad("invalid record checksum list"))?;
+            if records.is_empty() {
                 return Err(bad("invalid record checksum list"));
             }
-            let header_ok = report
-                .checksums
-                .iter()
-                .any(|c| c.ok && names.iter().any(|n| n.as_str() == Some(c.name.as_str())));
+            let mut header_ok = false;
+            for record in records {
+                let (name, present) = match record {
+                    Record::Checksum(name) => (name, true),
+                    Record::Signed {
+                        name,
+                        offset,
+                        signature,
+                    } => {
+                        if signature.is_empty() {
+                            return Err(bad("empty record signature"));
+                        }
+                        (
+                            name,
+                            bytes_at(bytes, offset, signature.len())? == signature.as_bytes(),
+                        )
+                    }
+                };
+                if name.is_empty() {
+                    return Err(bad("empty record checksum name"));
+                }
+                // Both facts must come from the same slot.
+                header_ok |= present && report.checksums.iter().any(|c| c.ok && c.name == name);
+            }
             // Only measured checksum mismatches can be diagnostic. A
             // failed guard, bounds error or missing checksum hook is fatal.
             usable = header_ok

@@ -450,3 +450,69 @@ fn puzzle_loader_checks_magic_and_signed_word_limits() {
         assert!(valid(f, &b));
     }
 }
+
+#[test]
+fn either_signed_card_record_is_loadable_but_checks_stay_strict() {
+    let f = format("Hanafuda_Shiyouyo_Japan");
+    for (start, size, check) in [(0x4150, 0x139, 0x43ea), (0x4289, 0x160, 0x43eb)] {
+        let mut b = [0u8; 32768];
+        let sum = |data: &[u8]| {
+            data.iter()
+                .enumerate()
+                .fold(0u8, |acc, (i, v)| acc.wrapping_add(*v ^ i as u8))
+        };
+        b[0x4254] = 1; // The mapped year must be positive, even when the other slot is loaded.
+        b[start..start + 13].copy_from_slice(b"ALREADYSAVED\0");
+        b[check] = sum(&b[start..start + size]);
+        let v = f.decode(&b, "fixture").unwrap();
+        assert_eq!(
+            v["valid"], true,
+            "start={start} issues={} checks={}",
+            v["issues"], v["checks"]
+        );
+        assert_eq!(v["checksum_ok"], false);
+        b[check] ^= 1;
+        assert!(!valid(f, &b));
+        b[start + 12] = 1;
+        b[check] = sum(&b[start..start + size]);
+        assert!(!valid(f, &b));
+    }
+}
+
+#[test]
+fn graduation_requires_a_signed_slot_independent_of_the_live_copy() {
+    let f = format("Sotsugyou_for_WonderSwan_Japan_Rev_1");
+    let mut b = [0u8; 32768];
+    let signature = b"Graduation";
+    for base in [0, 0x573] {
+        for field in [0x318, 0x319, 0x31f] {
+            b[base + field] = 1;
+        }
+    }
+    let sum = 4 + signature.iter().map(|&v| u16::from(v)).sum::<u16>();
+    b[2..12].copy_from_slice(signature);
+    b[..2].copy_from_slice(&sum.to_le_bytes());
+    assert!(!valid(f, &b));
+    b[0] ^= 1;
+    for i in 0..4 {
+        let mut image = b;
+        let start = 0x573 + i * 0x800;
+        for field in [0x318, 0x319, 0x31f] {
+            image[start + field] = 1;
+        }
+        image[start + 2..start + 12].copy_from_slice(signature);
+        image[start..start + 2].copy_from_slice(&sum.to_le_bytes());
+        let v = f.decode(&image, "fixture").unwrap();
+        assert_eq!(
+            v["valid"], true,
+            "start={start} issues={} checks={}",
+            v["issues"], v["checks"]
+        );
+        assert_eq!(v["checksum_ok"], false);
+        image[start] ^= 1;
+        assert!(!valid(f, &image));
+        image[start + 2..start + 4].swap(0, 1);
+        image[start] ^= 1;
+        assert!(!valid(f, &image));
+    }
+}
