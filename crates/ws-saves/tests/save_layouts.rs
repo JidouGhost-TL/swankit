@@ -689,3 +689,24 @@ fn pilot_ability_is_required_only_after_registration() {
         assert_eq!(valid(f, &b), expected);
     }
 }
+
+#[test]
+fn large_sram_images_need_their_format_marker() {
+    for (name, size, offset) in [
+        ("Taikyoku_Igo_-_Heisei_Kiin_Japan", 131072, 484),
+        ("Tenori-on_Japan_En", 262144, 262124),
+    ] {
+        let f = format(name);
+        let mut b = vec![0; size];
+        b[0] = 1;
+        assert!(!valid(f, &b));
+        let marker: Vec<u8> = serde_json::from_value(
+            f.definition()["schema_rules"]["outer_guards"][0]["bytes"].clone(),
+        )
+        .unwrap();
+        b[offset..offset + marker.len()].copy_from_slice(&marker);
+        assert!(valid(f, &b));
+        b[offset] ^= 1;
+        assert!(!valid(f, &b));
+    }
+}

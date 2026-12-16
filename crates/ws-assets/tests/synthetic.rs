@@ -1574,3 +1574,20 @@ fn tile_preview_uses_the_palettes_hardware_bank_range() {
         }
     }
 }
+
+#[test]
+fn extreme_palette_banks_and_layer_positions_stay_bounded() {
+    let bytes = rom();
+    for kind in ["rgb444", "mono-lut", "rgb444-4color"] {
+        let mut doc = map_json(&bytes);
+        doc["assets"][2]["format"]["palette_format"] = json!(kind);
+        doc["assets"][2]["format"]["palette_index"] = json!(u64::MAX - 1);
+        let map = load(&doc);
+        assert!(render_tiles(&map, &charmaps(&map), &bytes, "t").is_err());
+    }
+    let mut doc = map_json(&bytes);
+    doc["screens"][0]["layers"][0]["x"] = json!(i32::MAX);
+    doc["screens"][0]["layers"][0]["y"] = json!(i32::MAX);
+    let map = load(&doc);
+    ws_assets::render_screen(&map, &charmaps(&map), &bytes, "screen").unwrap();
+}

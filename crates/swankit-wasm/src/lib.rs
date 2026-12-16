@@ -744,12 +744,17 @@ fn select_save_format(
             "no matching save definition found for this image; specify title_id explicitly".into(),
         );
     }
-    matches.sort_by(|a, b| {
-        b.1.usable_flags
-            .cmp(&a.1.usable_flags)
-            .then_with(|| b.1.checks_passed.cmp(&a.1.checks_passed))
-            .then_with(|| a.1.checks_failed.cmp(&b.1.checks_failed))
-    });
+    if matches.len() != 1 {
+        return Err(format!(
+            "save matches {} definitions; specify title_id explicitly: {}",
+            matches.len(),
+            matches
+                .iter()
+                .map(|(f, _)| f.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     let candidates: Vec<Value> = matches
         .iter()
         .map(|(f, ev)| {
@@ -796,11 +801,8 @@ pub fn inspect_save_impl(save: &[u8], title_id: Option<&str>) -> Result<String, 
         .enumerate()
         .map(|(index, field)| {
             let meta = raw_fields.get(index);
-            let current_value = if field
-                .offset
-                .checked_add(field.size)
-                .is_some_and(|end| end <= save.len())
-            {
+            let applicable = fmt.field_applies(index,save.len());
+            let current_value = if applicable {
                 field.read(save).ok()
             } else {
                 None
@@ -819,6 +821,7 @@ pub fn inspect_save_impl(save: &[u8], title_id: Option<&str>) -> Result<String, 
                 "constraint": meta.and_then(|m| m.get("constraint")).cloned().unwrap_or(Value::Null),
                 "array": meta.and_then(|m| m.get("array")).cloned().unwrap_or(Value::Null),
                 "copy_group": copy_group,
+                "applicable": applicable,
                 "value": current_value,
             })
         })
@@ -1072,6 +1075,13 @@ pub fn edit_save_impl(save: &[u8], title_id: &str, edits_json: &str) -> Result<V
         ));
     }
 
+    if !edits.is_empty()
+        && !fmt
+            .preserves_checksums(save, &out, &ctx)
+            .map_err(|e| e.to_string())?
+    {
+        return Err("save edit invalidated a previously verified checksum".into());
+    }
     // Post-edit / post-repair usability check matching native ws-saves.
     if fmt
         .recognize_with_context(&out, "save.bin", &ctx)
@@ -2269,6 +2279,12 @@ mod tests {
             }
             other => panic!("expected wav for dpcm-6bit, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn ambiguous_save_requires_explicit_title() {
+        let error = inspect_save_impl(&[0xaa; 32768], None).unwrap_err();
+        assert!(error.contains("specify title_id explicitly"), "{error}");
     }
 
     #[test]

@@ -169,3 +169,55 @@ fn explicit_decode_and_repair_reject_non_primary_lengths() {
         assert_eq!(image, original);
     }
 }
+
+#[test]
+fn companion_fields_do_not_alias_cartridge_bytes_even_on_decode_failure() {
+    let mut def = review::schema_definition(json!({
+        "outer_guards":[{"kind":"magic","offset":0,"bytes":[7]}]
+    }));
+    def["media"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind":"internal-eeprom","sizes":[128]}));
+    let mut owner = def["fields"][0].clone();
+    owner["name"] = json!("owner");
+    owner["medium"] = json!("internal EEPROM");
+    let fields = def["fields"].as_array_mut().unwrap();
+    let index = fields.len();
+    fields.push(owner);
+    let f = Format::from_json(&def.to_string()).unwrap();
+    for marker in [0, 7] {
+        let mut b = [0u8; 128];
+        b[0] = marker;
+        b[1] = 23;
+        let decoded = f.decode(&b, "fixture").unwrap();
+        assert_eq!(decoded["fields"]["setting"], 23);
+        assert!(decoded["fields"].get("owner").is_none());
+        assert!(!f.field_applies(index, b.len()));
+        for skip in [true, false] {
+            assert!(f
+                .set_field_with_options(&mut b, index, &json!(42), skip)
+                .is_err());
+            assert_eq!(b[1], 23);
+        }
+    }
+}
+
+#[test]
+fn diagnostic_decode_keeps_both_fields_when_paths_collide() {
+    let mut def = review::schema_definition(json!({
+        "outer_guards":[{"kind":"magic","offset":0,"bytes":[7]}]
+    }));
+    def["fields"][0]["name"] = json!("slot.day");
+    let mut second = def["fields"][0].clone();
+    second["offset"] = json!(2);
+    def["fields"].as_array_mut().unwrap().push(second);
+    let format = Format::from_json(&def.to_string()).unwrap();
+    for marker in [0, 7] {
+        let mut b = [0; 128];
+        b[..3].copy_from_slice(&[marker, 8, 12]);
+        let value = format.decode(&b, "fixture").unwrap();
+        assert_eq!(value["fields"]["slot_day#0"], 8);
+        assert_eq!(value["fields"]["slot_day#1"], 12);
+    }
+}

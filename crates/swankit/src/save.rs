@@ -223,19 +223,7 @@ impl Toolkit {
             let recognized = definition
                 .recognize_with_context(&candidate, name, context)?
                 .is_some();
-            let preserved = if recognized && candidate != bytes {
-                let before = definition.verify_schema_with_context(bytes, context)?;
-                let after = definition.verify_schema_with_context(&candidate, context)?;
-                before.checksums.iter().filter(|c| c.ok).all(|old| {
-                    after
-                        .checksums
-                        .iter()
-                        .any(|new| new.name == old.name && new.ok)
-                })
-            } else {
-                recognized
-            };
-            if !preserved {
+            if !recognized || !definition.preserves_checksums(bytes, &candidate, context)? {
                 return Err(Error::Malformed(
                     "save has no usable record after repair".into(),
                 ));

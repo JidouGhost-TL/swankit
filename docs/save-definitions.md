@@ -57,6 +57,14 @@ them; internal EEPROM sizes are eligible only for standalone console
 definitions. `accepts_size` still describes all physical media for explicit
 field access, while `accepts_primary_size` describes recognition eligibility.
 
+A field index is stable across supported sizes. Check `Format::field_applies`
+before displaying its stored value. A cartridge image cannot supply a console
+profile even when the two media have the same size. A rejected decode keeps
+the same field names and duplicate-name suffixes as the successful schema
+path. The browser exposes `applicable: false` and a null value for fields
+outside the selected medium. Automatic browser inspection requires a unique
+candidate. Pass the definition ID explicitly for an ambiguous image.
+
 ### Version 2 additions (`constraint` and `copy_groups`)
 
 Version 2 definitions can attach an optional `constraint` to a field:

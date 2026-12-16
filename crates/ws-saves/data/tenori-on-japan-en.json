@@ -3356,7 +3356,9 @@
     "type_ignores": []
   },
   "schema_rules": {
-    "outer_guards": [],
+    "outer_guards": [
+      {"kind": "magic", "offset": 262124, "bytes": [83, 68, 0, 129]}
+    ],
     "checksums": [],
     "cjk_encoding": "shift_jis",
     "repair_supported": true,

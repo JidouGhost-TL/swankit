@@ -1372,7 +1372,7 @@ fn sanitize_schema_ident(name: &str) -> String {
     out
 }
 
-fn canonical_field_names(fields: &[Field]) -> Vec<String> {
+pub(crate) fn canonical_field_names(fields: &[Field]) -> Vec<String> {
     let sanitized: Vec<String> = fields
         .iter()
         .map(|f| sanitize_schema_ident(&f.name))
@@ -2129,7 +2129,7 @@ fn is_internal_eeprom_medium(medium: &str) -> bool {
     lower.contains("internal") || lower.contains("console") || lower.contains("ieep")
 }
 
-fn field_matches_image_len(format: &Format, field: &Field, image_len: usize) -> bool {
+pub(crate) fn field_matches_image_len(format: &Format, field: &Field, image_len: usize) -> bool {
     let Some(end) = field.offset.checked_add(field.size) else {
         return false;
     };
@@ -3245,6 +3245,9 @@ pub(crate) fn patch_single_field_via_schema(
         .fields
         .get(field_index)
         .ok_or_else(|| bad("unknown field index"))?;
+    if !field_matches_image_len(format, field, bytes.len()) {
+        return Err(bad("field outside selected save medium"));
+    }
     let constraint = format.field_constraint(field_index);
     let format_cjk = detect_cjk_encoding(format);
     let use_text_field =

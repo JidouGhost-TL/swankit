@@ -104,7 +104,9 @@ pub fn palette_colors(
         let bytes = decode_asset(map, charmaps, rom, name)?.decoded;
         match asset.format.palette_format.as_deref().unwrap_or("rgb444") {
             "rgb444" => {
-                if bytes.is_empty() || bytes.len() % 32 != 0 || bytes.len() / 32 + first > PALETTES
+                if bytes.is_empty()
+                    || bytes.len() % 32 != 0
+                    || bytes.len() / 32 > PALETTES.saturating_sub(first)
                 {
                     return Err(malformed(format!(
                         "{name}: rgb444 palettes are 32-byte records"
@@ -127,6 +129,11 @@ pub fn palette_colors(
                 let needed = first
                     .checked_add(count)
                     .ok_or_else(|| malformed(format!("{name}: palette_index overflow")))?;
+                if needed > MAX_IMAGE_BYTES / std::mem::size_of::<Option<[Rgba; 16]>>() {
+                    return Err(malformed(format!(
+                        "{name}: palette bank allocation exceeds image limit"
+                    )));
+                }
                 if needed > set.len() {
                     set.resize(needed, None);
                 }
@@ -149,7 +156,10 @@ pub fn palette_colors(
             }
             "mono-lut" => {
                 // Two bytes per palette: four 3-bit shade selections (port 20+2p).
-                if bytes.is_empty() || bytes.len() % 2 != 0 || bytes.len() / 2 + first > PALETTES {
+                if bytes.is_empty()
+                    || bytes.len() % 2 != 0
+                    || bytes.len() / 2 > PALETTES.saturating_sub(first)
+                {
                     return Err(malformed(format!("{name}: mono LUTs are 2-byte records")));
                 }
                 let levels: Vec<usize> = match &asset.format.shades {
@@ -728,13 +738,13 @@ fn draw_layer(
                 if transparent(e.palette, index, v.format) {
                     continue;
                 }
-                let mut px = layer.x + (i % c.width * 8 + x) as i32;
-                let mut py = layer.y + (i / c.width * 8 + y) as i32;
+                let mut px = i64::from(layer.x) + (i % c.width * 8 + x) as i64;
+                let mut py = i64::from(layer.y) + (i / c.width * 8 + y) as i64;
                 if layer.wrap {
                     px = px.rem_euclid(256);
                     py = py.rem_euclid(256);
                 }
-                if (0..WIDTH as i32).contains(&px) && (0..HEIGHT as i32).contains(&py) {
+                if (0..WIDTH as i64).contains(&px) && (0..HEIGHT as i64).contains(&py) {
                     put(image, px as usize, py as usize, pal[usize::from(index)]);
                 }
             }

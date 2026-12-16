@@ -581,6 +581,41 @@ impl Format {
         }
         Ok(())
     }
+    /// Whether the field belongs to this medium and fits its byte extent.
+    pub fn field_applies(&self, index: usize, length: usize) -> bool {
+        self.fields
+            .get(index)
+            .is_some_and(|f| schema_bridge::field_matches_image_len(self, f, length))
+    }
+
+    /// A still-loadable backup must not hide damage to another copy during editing.
+    pub fn preserves_checksums(
+        &self,
+        original: &[u8],
+        edited: &[u8],
+        context: &DecodeContext,
+    ) -> Result<bool> {
+        if original.len() != edited.len() {
+            return Ok(false);
+        }
+        if original == edited {
+            return Ok(true);
+        }
+        let before = self.verify_schema_with_context(original, context)?;
+        let after = self.verify_schema_with_context(edited, context)?;
+        let passing: std::collections::HashSet<_> = after
+            .checksums
+            .iter()
+            .filter(|c| c.ok)
+            .map(|c| &c.name)
+            .collect();
+        Ok(before
+            .checksums
+            .iter()
+            .filter(|c| c.ok)
+            .all(|c| passing.contains(&c.name)))
+    }
+
     /// Edit an explicitly selected stored field. Field names need not be unique.
     pub fn set_field(&self, bytes: &mut [u8], field: usize, value: &Json) -> Result<()> {
         self.set_field_with_options(bytes, field, value, false)
@@ -680,14 +715,11 @@ impl Format {
             },
             Err(_) => {
                 let mut m = serde_json::Map::new();
-                for field in &self.fields {
-                    if field
-                        .offset
-                        .checked_add(field.size)
-                        .is_some_and(|end| end <= bytes.len())
-                    {
+                let names = schema_bridge::canonical_field_names(&self.fields);
+                for (name, field) in names.into_iter().zip(&self.fields) {
+                    if schema_bridge::field_matches_image_len(self, field, bytes.len()) {
                         if let Ok(val) = field.read(bytes) {
-                            m.entry(field.name.clone()).or_insert(val);
+                            m.insert(name, val);
                         }
                     }
                 }
