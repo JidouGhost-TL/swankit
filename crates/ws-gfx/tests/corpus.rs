@@ -218,6 +218,6 @@ fn corpus_display_comparison() {
         "every screenshot comparison must have independent provenance"
     );
     if inspected > 0 {
-        eprintln!("ws-gfx display corpus: {inspected} same-state screenshot comparisons; hardware Java oracle and independent measured panel-response digests/counts passed");
+        eprintln!("ws-gfx display corpus: {inspected} display comparisons; Java and hardware RGBA, panel-response digests, and differing-pixel counts passed");
     }
 }
