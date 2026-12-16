@@ -110,6 +110,7 @@
             "color": {"type": "boolean"},
             "shades": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 15}, "minItems": 8, "maxItems": 8},
             "palette_format": {"enum": ["rgb444", "rgb444-4color", "mono-lut"]},
+            "rgb444_high_nibbles": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0, "maximum": 15}},
             "palette_index": {"$ref": "#/$defs/num"},
             "tiles_wide": {"type": "integer", "minimum": 1},
             "tiles_high": {"type": "integer", "minimum": 1},

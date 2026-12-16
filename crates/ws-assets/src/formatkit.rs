@@ -159,7 +159,12 @@ impl LoadedAssetMap {
             Self::FormatkitV1(doc) => {
                 doc.check_structure()?;
                 let asset_map = formatkit_v1_to_asset_map(doc)?;
-                let mut report = verify(&asset_map, charmaps, rom)?;
+                let mut report = crate::verify::verify_map(
+                    &asset_map,
+                    charmaps,
+                    rom,
+                    crate::verify::PaletteIndex::Relative,
+                )?;
                 let entry_by_id: BTreeMap<&str, &FormatkitEntry> =
                     doc.entries.iter().map(|e| (e.id.as_str(), e)).collect();
                 for entry in &doc.entries {
@@ -813,7 +818,8 @@ pub fn to_formatkit_v1_with_charmaps(
     rom: &[u8],
 ) -> Result<FormatkitAssetMapV1> {
     check_identity(map, rom)?;
-    let report = verify(map, charmaps, rom)?;
+    let report =
+        crate::verify::verify_map(map, charmaps, rom, crate::verify::PaletteIndex::Relative)?;
     if let Some(first) = report.errors.first() {
         return Err(malformed(format!(
             "cannot convert unverified map ({} error(s), first in {}): {}",

@@ -648,6 +648,9 @@ pub struct Format {
     /// Palette: `rgb444` (32-byte colour RAM records), `rgb444-4color` (8-byte 2bpp records), or `mono-lut` (port 20-3F pairs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette_format: Option<String>,
+    /// Exact upper nibble of each decoded RGB444 word, in storage order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rgb444_high_nibbles: Option<Vec<u8>>,
     /// Palette / tilemap: hardware palette index of the asset's first palette,
     /// or the palette used for previews of tiles and fonts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1017,6 +1020,21 @@ impl AssetMap {
         }
         let mut ids = BTreeSet::new();
         for a in &self.assets {
+            if let Some(values) = &a.format.rgb444_high_nibbles {
+                if a.kind != Kind::Palette
+                    || !matches!(
+                        a.format.palette_format.as_deref(),
+                        None | Some("rgb444" | "rgb444-4color")
+                    )
+                    || values.is_empty()
+                    || values.iter().any(|&v| v > 15)
+                {
+                    return Err(malformed(format!(
+                        "{}: expected RGB444 palette with high nibbles in 0..=15",
+                        a.id
+                    )));
+                }
+            }
             if a.id.is_empty()
                 || a.id.len() > 128
                 || !a

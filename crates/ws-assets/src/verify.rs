@@ -54,6 +54,20 @@ fn union(mut ranges: Vec<(usize, usize)>) -> usize {
 
 /// Check every declared fact. Errors are collected; the ROM identity must match.
 pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyReport> {
+    verify_map(map, charmaps, rom, PaletteIndex::Hardware)
+}
+
+pub(crate) enum PaletteIndex {
+    Hardware,
+    Relative,
+}
+
+pub(crate) fn verify_map(
+    map: &AssetMap,
+    charmaps: &Charmaps,
+    rom: &[u8],
+    palette_index: PaletteIndex,
+) -> Result<VerifyReport> {
     check_identity(map, rom)?;
     let mut report = VerifyReport {
         assets: map.assets.len(),
@@ -116,7 +130,18 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
                         .iter()
                         .filter(|&&c| (u16::from_le_bytes(c) & 0xF000) != 0)
                         .count();
-                    if total_words > 0 && bad_words * 100 > total_words * 5 {
+                    if let Some(expected) = &asset.format.rgb444_high_nibbles {
+                        if chunks
+                            .iter()
+                            .map(|word| word[1] >> 4)
+                            .ne(expected.iter().copied())
+                        {
+                            err(
+                                &asset.id,
+                                "rgb444 high nibbles differ from the recorded sequence".into(),
+                            );
+                        }
+                    } else if total_words > 0 && bad_words * 100 > total_words * 5 {
                         err(
                             &asset.id,
                             format!(
@@ -197,12 +222,20 @@ pub fn verify(map: &AssetMap, charmaps: &Charmaps, rom: &[u8]) -> Result<VerifyR
                         };
                         if let Some(stride) = stride {
                             let n_sub = target_stored.decoded.len() / stride;
+                            // Native previews use the bank assigned by gfx::palette_colors.
+                            // Formatkit v1 also requires the index to fit the entry itself.
+                            let first = match palette_index {
+                                PaletteIndex::Hardware => {
+                                    target.format.palette_index.unwrap_or_default().usize()?
+                                }
+                                PaletteIndex::Relative => 0,
+                            };
                             if let Some(pal_idx_num) = asset.format.palette_index {
                                 match pal_idx_num.usize() {
-                                    Ok(pal_idx) if pal_idx >= n_sub => err(
+                                    Ok(pal_idx) if pal_idx < first || pal_idx - first >= n_sub => err(
                                         &asset.id,
                                         format!(
-                                            "palette_index {pal_idx} out of bounds for palette {:?} ({n_sub} sub-palette(s))",
+                                            "palette_index {pal_idx} out of bounds for palette {:?} ({n_sub} sub-palette(s) starting at {first})",
                                             target.id
                                         ),
                                     ),

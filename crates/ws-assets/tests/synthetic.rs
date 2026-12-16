@@ -1522,3 +1522,55 @@ fn tile_palette_can_reference_a_named_map_palette() {
         .iter()
         .any(|e| { e.id == "t" && e.message.contains("palette index") }));
 }
+
+#[test]
+fn recorded_rgb444_high_nibbles_require_exact_agreement() {
+    let mut bytes = rom();
+    bytes[PAL + 1] |= 0xa0;
+    fix_checksum(&mut bytes).unwrap();
+    let mut doc = map_json(&bytes);
+    let check = |doc: &Value| {
+        let map = load(doc);
+        verify(&map, &charmaps(&map), &bytes).unwrap()
+    };
+    assert!(!check(&doc).ok());
+    let mut values = vec![0; 16];
+    values[0] = 10;
+    doc["assets"][2]["format"]["rgb444_high_nibbles"] = json!(values);
+    assert!(check(&doc).ok());
+    values.swap(0, 1);
+    doc["assets"][2]["format"]["rgb444_high_nibbles"] = json!(values);
+    assert!(!check(&doc).ok());
+    values.swap(0, 1);
+    values.pop();
+    doc["assets"][2]["format"]["rgb444_high_nibbles"] = json!(values);
+    assert!(!check(&doc).ok());
+    for invalid in [json!([]), json!([16])] {
+        doc["assets"][2]["format"]["rgb444_high_nibbles"] = invalid;
+        assert!(AssetMap::from_json(&serde_json::to_vec(&doc).unwrap()).is_err());
+    }
+    doc["assets"][2]["format"]["rgb444_high_nibbles"] = json!([0]);
+    doc["assets"][2]["format"]["palette_format"] = json!("mono-lut");
+    assert!(AssetMap::from_json(&serde_json::to_vec(&doc).unwrap()).is_err());
+}
+
+#[test]
+fn tile_preview_uses_the_palettes_hardware_bank_range() {
+    let bytes = rom();
+    let mut doc = map_json(&bytes);
+    doc["assets"].as_array_mut().unwrap().remove(1);
+    doc["screens"] = json!([]);
+    doc["assets"][1]["format"]["palette_index"] = json!(5);
+    doc["assets"][1]["length"] = json!(64);
+    for index in [0, 4, 5, 6, 7] {
+        doc["assets"][0]["format"]["palette_index"] = json!(index);
+        let map = load(&doc);
+        let report = verify(&map, &charmaps(&map), &bytes).unwrap();
+        if (5..7).contains(&index) {
+            assert!(report.ok(), "{:?}", report.errors);
+        } else {
+            assert!(report.errors.iter().any(|finding| finding.id == "t"
+                && finding.message.contains("out of bounds for palette")));
+        }
+    }
+}
