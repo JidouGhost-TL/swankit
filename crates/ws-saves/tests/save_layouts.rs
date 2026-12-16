@@ -516,3 +516,29 @@ fn graduation_requires_a_signed_slot_independent_of_the_live_copy() {
         assert!(!valid(f, &image));
     }
 }
+
+#[test]
+fn blue_wing_repair_restores_only_a_marker_identified_by_the_save_kind() {
+    let format = format("Blue_Wing_Blitz_Japan");
+    for (kind, start, marker, inactive_marker) in
+        [(1u8, 0x7600, 0x7a00, 0x6c00), (2, 0x6000, 0x6c00, 0x7a00)]
+    {
+        let mut bytes = [0u8; 32768];
+        bytes[0x5ff0] = kind;
+        bytes[start] = 17;
+        bytes[marker] = 0x49;
+        bytes[marker + 1] = 17 + 0x49;
+        assert!(valid(format, &bytes));
+        let original = bytes;
+        bytes[marker] ^= 1;
+        assert!(!valid(format, &bytes));
+        format.fix(&mut bytes, "fixture").unwrap();
+        assert_eq!(bytes, original);
+        assert_eq!(bytes[inactive_marker], 0);
+    }
+    let mut bytes = [0u8; 32768];
+    bytes[0x5ff0] = 3;
+    let original = bytes;
+    assert!(format.fix(&mut bytes, "fixture").is_err());
+    assert_eq!(bytes, original);
+}

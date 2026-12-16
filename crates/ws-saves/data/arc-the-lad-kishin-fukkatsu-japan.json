@@ -7427,6 +7427,9 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"selector_offset": 32736, "selector": [32,115,119,101,101,116,45,97,110,100,45,115,111,117,114,32], "offset": 16, "bytes": [32,115,119,101,101,116,45,97,110,100,45,115,111,117,114,32]}
+    ],
     "outer_guards": [
       {
         "kind": "magic",

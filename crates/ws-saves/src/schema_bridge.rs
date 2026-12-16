@@ -1801,6 +1801,8 @@ struct DeclarativeRuleSet {
 #[serde(deny_unknown_fields)]
 struct DeclarativeSchemaRules {
     #[serde(default)]
+    repair_markers: Vec<RepairMarker>,
+    #[serde(default)]
     outer_guards: Vec<GuardSpec>,
     #[serde(default)]
     any_outer_guards: Vec<Vec<GuardSpec>>,
@@ -1826,6 +1828,15 @@ struct DeclarativeSchemaRules {
     tags: Vec<String>,
     #[serde(default)]
     by_size: BTreeMap<usize, DeclarativeRuleSet>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepairMarker {
+    selector_offset: usize,
+    selector: Vec<u8>,
+    offset: usize,
+    bytes: Vec<u8>,
 }
 
 fn parse_declarative_schema_rules(format: &Format) -> Result<Option<DeclarativeSchemaRules>> {
@@ -2903,6 +2914,37 @@ pub fn repair_via_schema_strict(
     bytes: &mut [u8],
     context: &DecodeContext,
 ) -> Result<()> {
+    if format.definition()["schema_rules"]
+        .get("repair_markers")
+        .is_some()
+    {
+        let markers = parse_declarative_schema_rules(format)?
+            .ok_or_else(|| bad("missing repair marker rules"))?
+            .repair_markers;
+        let mut candidate = bytes.to_vec();
+        for marker in markers {
+            if marker.selector.is_empty() || marker.bytes.is_empty() {
+                return Err(bad("empty repair marker or selector"));
+            }
+            if bytes_at(bytes, marker.selector_offset, marker.selector.len())? == marker.selector {
+                let end = marker
+                    .offset
+                    .checked_add(marker.bytes.len())
+                    .ok_or_else(|| bad("repair marker extent overflow"))?;
+                candidate
+                    .get_mut(marker.offset..end)
+                    .ok_or_else(|| bad("repair marker outside save image"))?
+                    .copy_from_slice(&marker.bytes);
+            }
+        }
+        repair_checksums(format, &mut candidate, context)?;
+        bytes.copy_from_slice(&candidate);
+        return Ok(());
+    }
+    repair_checksums(format, bytes, context)
+}
+
+fn repair_checksums(format: &Format, bytes: &mut [u8], context: &DecodeContext) -> Result<()> {
     if detect_freya_carrier(format).is_some() {
         let schema = def_to_schema_doc(format)?;
         if schema.checksums.is_empty() {

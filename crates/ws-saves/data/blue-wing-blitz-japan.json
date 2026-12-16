@@ -48,6 +48,10 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "any_record_checksum": [
+      {"name": "csum_6c01", "offset": 24560, "signature": "\u0002\u0000"},
+      {"name": "csum_7a01", "offset": 24560, "signature": "\u0001\u0000"}
     ]
   },
   "checksums": {
@@ -5047,6 +5051,10 @@
     "type_ignores": []
   },
   "schema_rules": {
+    "repair_markers": [
+      {"selector_offset": 24560, "selector": [2, 0], "offset": 27648, "bytes": [73]},
+      {"selector_offset": 24560, "selector": [1, 0], "offset": 31232, "bytes": [73]}
+    ],
     "outer_guards": [],
     "checksums": [
       {
@@ -5060,6 +5068,7 @@
             "end": 27649
           }
         ],
+        "condition": {"kind": "magic", "offset": 27648, "bytes": [73]},
         "stored_offset": 27649,
         "stored_width": 1,
         "endian": "little"
@@ -5075,6 +5084,7 @@
             "end": 31233
           }
         ],
+        "condition": {"kind": "magic", "offset": 31232, "bytes": [73]},
         "stored_offset": 31233,
         "stored_width": 1,
         "endian": "little"
@@ -5083,6 +5093,6 @@
     "cjk_encoding": null,
     "repair_supported": true,
     "tags": [],
-    "validator_hook": "ws_non_blank"
+    "validator_hook": "ws_any_checksum_active"
   }
 }
