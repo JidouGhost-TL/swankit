@@ -174,26 +174,6 @@
     "t": "Module",
     "body": [
       {
-        "t": "Import",
-        "names": [
-          {
-            "t": "alias",
-            "name": "json",
-            "asname": null
-          }
-        ]
-      },
-      {
-        "t": "Import",
-        "names": [
-          {
-            "t": "alias",
-            "name": "struct",
-            "asname": null
-          }
-        ]
-      },
-      {
         "t": "Assign",
         "targets": [
           {

@@ -89,6 +89,9 @@
         "$ref": "#/$defs/copy-group"
       },
       "maxItems": 1048576
+    },
+    "schema_rules": {
+      "$ref": "#/$defs/schema-rules"
     }
   },
   "$defs": {
@@ -307,6 +310,33 @@
           "items": {
             "type": "string"
           },
+          "maxItems": 1048576
+        },
+        "any_record_checksum": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "$ref": "#/$defs/signed-record"
+              }
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 1048576
+        },
+        "required_header": {
+          "$ref": "#/$defs/byte-sequence"
+        },
+        "inactive_fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/inactive-fields"
+          },
+          "minItems": 1,
           "maxItems": 1048576
         }
       }
@@ -657,6 +687,9 @@
         },
         "value": {
           "$ref": "#/$defs/node"
+        },
+        "type_comment": {
+          "type": "null"
         }
       }
     },
@@ -677,6 +710,9 @@
         },
         "value": {
           "$ref": "#/$defs/node"
+        },
+        "ctx": {
+          "$ref": "#/$defs/expression-context"
         }
       }
     },
@@ -1133,6 +1169,9 @@
         },
         "target": {
           "$ref": "#/$defs/node"
+        },
+        "type_comment": {
+          "type": "null"
         }
       }
     },
@@ -1198,6 +1237,16 @@
           "type": "array",
           "items": {},
           "maxItems": 1048576
+        },
+        "type_comment": {
+          "type": "null"
+        },
+        "returns": {
+          "type": "null"
+        },
+        "decorator_list": {
+          "type": "array",
+          "maxItems": 0
         }
       }
     },
@@ -1422,6 +1471,9 @@
             "$ref": "#/$defs/node"
           },
           "maxItems": 1048576
+        },
+        "ctx": {
+          "$ref": "#/$defs/expression-context"
         }
       }
     },
@@ -1536,6 +1588,9 @@
         },
         "id": {
           "type": "string"
+        },
+        "ctx": {
+          "$ref": "#/$defs/expression-context"
         }
       }
     },
@@ -1828,6 +1883,9 @@
         },
         "value": {
           "$ref": "#/$defs/node"
+        },
+        "ctx": {
+          "$ref": "#/$defs/expression-context"
         }
       }
     },
@@ -1888,6 +1946,9 @@
             "$ref": "#/$defs/node"
           },
           "maxItems": 1048576
+        },
+        "ctx": {
+          "$ref": "#/$defs/expression-context"
         }
       }
     },
@@ -1980,6 +2041,9 @@
             "$ref": "#/$defs/node"
           },
           "maxItems": 1048576
+        },
+        "type_comment": {
+          "type": "null"
         }
       }
     },
@@ -1996,6 +2060,12 @@
         },
         "arg": {
           "type": "string"
+        },
+        "type_comment": {
+          "type": "null"
+        },
+        "annotation": {
+          "type": "null"
         }
       }
     },
@@ -2456,6 +2526,402 @@
         "maximum": {
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "byte-sequence": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255
+      },
+      "minItems": 1,
+      "maxItems": 1048576
+    },
+    "signed-record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "offset",
+        "signature"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "signature": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "$ref": "#/$defs/byte-sequence"
+            }
+          ]
+        },
+        "field_shift": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "inactive-fields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "when",
+        "fields"
+      ],
+      "properties": {
+        "when": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "offset",
+              "length",
+              "value"
+            ],
+            "properties": {
+              "offset": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "length": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 1048576
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 1048576
+        }
+      }
+    },
+    "repair-marker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selector_offset",
+        "selector",
+        "offset",
+        "bytes"
+      ],
+      "properties": {
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "selector_offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "selector": {
+          "$ref": "#/$defs/byte-sequence"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "$ref": "#/$defs/byte-sequence"
+        },
+        "single_bit": {
+          "type": "boolean"
+        },
+        "checksum": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "schema-operation": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "byte-range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "schema-checksum": {
+      "type": "object",
+      "required": [
+        "name",
+        "algorithm",
+        "stored_offset",
+        "stored_width"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "algorithm": {
+          "$ref": "#/$defs/schema-operation"
+        },
+        "stored_offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stored_width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "covered_ranges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/byte-range"
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "condition": {
+          "$ref": "#/$defs/schema-operation"
+        }
+      }
+    },
+    "sized-rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "outer_guards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema-operation"
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "any_outer_guards": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/schema-operation"
+            },
+            "minItems": 0,
+            "maxItems": 1048576
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "inner_guards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema-operation"
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "transforms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema-operation"
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "checksums": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema-checksum"
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "slot_non_blank": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/byte-range"
+          }
+        },
+        "slot_guards": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/schema-operation"
+            },
+            "minItems": 0,
+            "maxItems": 1048576
+          }
+        },
+        "validator_hook": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "schema-rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "outer_guards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema-operation"
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "any_outer_guards": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/schema-operation"
+            },
+            "minItems": 0,
+            "maxItems": 1048576
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "inner_guards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema-operation"
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "transforms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema-operation"
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "checksums": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema-checksum"
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "slot_non_blank": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/byte-range"
+          }
+        },
+        "slot_guards": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/schema-operation"
+            },
+            "minItems": 0,
+            "maxItems": 1048576
+          }
+        },
+        "validator_hook": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repair_markers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/repair-marker"
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "cjk_encoding": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repair_supported": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "maxItems": 1048576
+        },
+        "by_size": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[0-9]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/sized-rules"
+          }
+        }
+      }
+    },
+    "expression-context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "t"
+      ],
+      "properties": {
+        "t": {
+          "enum": [
+            "Load",
+            "Store"
+          ]
         }
       }
     }

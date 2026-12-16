@@ -28,6 +28,20 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "inactive_fields": [
+      {
+        "when": [
+          {
+            "offset": 256,
+            "length": 486,
+            "value": 0
+          }
+        ],
+        "fields": [
+          "chapter"
+        ]
+      }
     ]
   },
   "checksums": {},

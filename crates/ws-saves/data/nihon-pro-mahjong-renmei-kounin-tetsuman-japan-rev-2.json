@@ -40,6 +40,20 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "inactive_fields": [
+      {
+        "when": [
+          {
+            "offset": 484,
+            "length": 468,
+            "value": 0
+          }
+        ],
+        "fields": [
+          "player_rating_copy_B"
+        ]
+      }
     ]
   },
   "checksums": {

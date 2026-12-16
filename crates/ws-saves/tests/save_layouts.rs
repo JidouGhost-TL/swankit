@@ -484,10 +484,8 @@ fn graduation_requires_a_signed_slot_independent_of_the_live_copy() {
     let f = format("Sotsugyou_for_WonderSwan_Japan_Rev_1");
     let mut b = [0u8; 32768];
     let signature = b"Graduation";
-    for base in [0, 0x573] {
-        for field in [0x318, 0x319, 0x31f] {
-            b[base + field] = 1;
-        }
+    for field in [0x318, 0x319, 0x31f] {
+        b[field] = 1;
     }
     let sum = 4 + signature.iter().map(|&v| u16::from(v)).sum::<u16>();
     b[2..12].copy_from_slice(signature);
@@ -509,6 +507,10 @@ fn graduation_requires_a_signed_slot_independent_of_the_live_copy() {
             v["issues"], v["checks"]
         );
         assert_eq!(v["checksum_ok"], false);
+        let mut invalid_day = image;
+        invalid_day[start + 0x318] = 0;
+        invalid_day[start..start + 2].copy_from_slice(&(sum - 1).to_le_bytes());
+        assert!(!valid(f, &invalid_day));
         image[start] ^= 1;
         assert!(!valid(f, &image));
         image[start + 2..start + 4].swap(0, 1);
@@ -576,4 +578,114 @@ fn story_marker_repair_requires_the_original_checksum() {
     let damaged = bytes;
     assert!(format.fix(&mut bytes, "fixture").is_err());
     assert_eq!(bytes, damaged);
+}
+
+#[test]
+fn keiba_requires_boot_header_and_a_matching_copy() {
+    let f = format("Kyousouba_Ikusei_Simulation_-_Keiba_Japan_Rev_1");
+    let mut image = vec![0; 32768];
+    image[..2].copy_from_slice(&0xace6u16.to_le_bytes());
+    for base in [702, 16384] {
+        image[base..base + 2].copy_from_slice(&0xb2e6u16.to_le_bytes());
+        image[base + 2..base + 4].copy_from_slice(&0xb2e6u16.to_le_bytes());
+    }
+    assert!(valid(f, &image));
+    image[702] ^= 1;
+    let decoded = f.decode(&image, "fixture").unwrap();
+    assert_eq!(decoded["valid"], true);
+    assert_eq!(decoded["checksum_ok"], false);
+    image[0] ^= 1;
+    assert!(!valid(f, &image));
+    image[0] ^= 1;
+    image[16384] ^= 1;
+    assert!(!valid(f, &image));
+    image[16384..16388].fill(0);
+    assert!(!valid(f, &image));
+    image[702] ^= 1;
+    assert!(valid(f, &image));
+}
+
+#[test]
+fn doraemon_can_resume_from_either_marked_copy() {
+    let f = format("Pocket_no_Naka_no_Doraemon_Japan");
+    let mut image = vec![0; 2048];
+    for base in [0, 1024] {
+        image[base..base + 4].copy_from_slice(&[1, 2, 3, 4]);
+        image[base + 4..base + 6].copy_from_slice(&0x0604u16.to_le_bytes());
+    }
+    assert!(valid(f, &image));
+    for base in [0, 1024] {
+        image[base + 4] ^= 1;
+        let decoded = f.decode(&image, "fixture").unwrap();
+        assert_eq!(decoded["valid"], true);
+        assert_eq!(decoded["checksum_ok"], false);
+        image[1024 - base] ^= 1;
+        assert!(!valid(f, &image));
+        image[1024 - base] ^= 1;
+        image[base + 4] ^= 1;
+    }
+    image[4] ^= 1;
+    image[1028] ^= 1;
+    assert!(!valid(f, &image));
+}
+
+#[test]
+fn formatted_media_can_have_no_story_or_no_occupied_slot() {
+    let f = format("Uzumaki_-_Denshi_Kaiki_Hen_Japan_Rev_4");
+    let mut image = [0; 128];
+    image[..2].copy_from_slice(&0xf32du16.to_le_bytes());
+    assert!(valid(f, &image));
+    image[4] = 1;
+    image[22] = 1;
+    assert!(!valid(f, &image));
+    let f = format("Romancing_Sa-Ga_Japan");
+    let mut image = vec![0; 32768];
+    image[16..32].copy_from_slice(b"ROMASAGA-R-1.0.0");
+    image[64..3820].fill(0xcc);
+    assert!(valid(f, &image));
+    image[36] = 1;
+    let sum = image[64..3820]
+        .iter()
+        .fold(0u16, |acc, byte| acc.wrapping_add(u16::from(*byte)));
+    image[34..36].copy_from_slice(&sum.to_le_bytes());
+    assert!(!valid(f, &image));
+}
+
+#[test]
+fn empty_diaries_preserve_options_but_do_not_hide_damaged_records() {
+    let f = format("Cardcaptor_Sakura_-_Sakura_to_Fushigi_na_Clow_Card_Japan");
+    let mut b = vec![0; 32768];
+    b[29008..29011].copy_from_slice(&[2, 20, 0]);
+    b[29031] = 3;
+    let crc = Crc16::KERMIT.compute(&b[29009..29032]);
+    b[29032..29034].copy_from_slice(&crc.to_le_bytes());
+    assert!(valid(f, &b));
+    b[29032] ^= 1;
+    assert!(!valid(f, &b));
+    b[29032] ^= 1;
+    b[28672] = 2;
+    assert!(!valid(f, &b));
+    b[28673] = 102;
+    b[28777] = 3;
+    for month in [0, 1, 13] {
+        b[28770] = month;
+        let crc = Crc16::KERMIT.compute(&b[28673..28778]);
+        b[28778..28780].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(valid(f, &b), month == 1);
+    }
+}
+
+#[test]
+fn pilot_ability_is_required_only_after_registration() {
+    let f = format("Mobile_Suit_Gundam_MSVS_Japan");
+    let mut b = vec![0; 32768];
+    b[28672..28675].copy_from_slice(&[2, 244, 2]);
+    b[29431] = 3;
+    for (registered, ability, expected) in [(0, 0, true), (1, 0, false), (1, 50, true)] {
+        b[29070] = registered;
+        b[29118] = ability;
+        let crc = Crc16::KERMIT.compute(&b[28673..29432]);
+        b[29432..29434].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(valid(f, &b), expected);
+    }
 }

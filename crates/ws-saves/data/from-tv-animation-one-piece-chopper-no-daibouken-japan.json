@@ -48,6 +48,21 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "inactive_fields": [
+      {
+        "when": [
+          {
+            "offset": 1735,
+            "length": 573,
+            "value": 0
+          }
+        ],
+        "fields": [
+          "rec+0x027 level_copy",
+          "rec+0x032 level"
+        ]
+      }
     ]
   },
   "checksums": {},

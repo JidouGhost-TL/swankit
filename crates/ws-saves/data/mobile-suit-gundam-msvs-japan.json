@@ -36,6 +36,20 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "inactive_fields": [
+      {
+        "when": [
+          {
+            "offset": 29070,
+            "length": 1,
+            "value": 0
+          }
+        ],
+        "fields": [
+          "pilot1_mission_ability"
+        ]
+      }
     ]
   },
   "checksums": {

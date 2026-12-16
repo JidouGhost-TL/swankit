@@ -17,9 +17,30 @@ The schema identifiers are `"schema": "swankit-save-def/1"` and `"schema": "swan
 | `blocks` | Groups identified by a fixed field index; `redundancy: "program"` delegates selection, majority, generation counters and replication to the semantic program. It does **not** imply that every copy is valid or interchangeable. |
 | `checksums` | Named bindings to `ws-save` algorithms, with explicit parameters. See below. Composite checks, signatures, linked records and conditional checksum extents are also described in `program`. |
 | `primitives` | Named bindings to parameterized engine transforms. |
+| `schema_rules` | Optional Formatkit guards, checksum operations, transforms, validators, per-size rules and repair markers. |
 | `validity` | `policy: "program"`; valid flags in the decoded tree follow the program's signature, range and checksum decisions. `exclude` names working regions that are excluded when deciding whether any stored game record is usable. Preserve their own flags in output. |
 | `entry` | Decode/repair calling convention. |
 | `program` | A `Module` node with ordered initialization statements and semantic functions. |
+
+For schema-backed saves, `valid` describes whether the game can use the
+image. A formatted image can preserve settings even when all story slots
+are empty. Check the slot markers before offering Continue. The strict
+verification report retains every issue, including checksums of damaged
+copies and bounds diagnostics for unused fields.
+
+The following optional `validity` rules refine the loader decision.
+
+- `required_header` matches an exact byte sequence at offset zero.
+- `any_record_checksum` lists checksum names or objects with `name`, `offset`
+  and `signature`. A signed record requires both a matching marker and a
+  successful checksum on that record. A signature is UTF-8 text or an array
+  of bytes. For repeated layouts, `field_shift` adds a byte displacement to
+  all constrained field offsets for that record. Use it only when all
+  constrained fields belong to the template record.
+- Each `inactive_fields` group names diagnostic field paths in `fields`.
+  Every range in `when` must contain only its declared byte `value` for
+  the entire `length` starting at `offset`. Only the named bounds issues
+  become nonfatal. Guards, validators and unrelated bounds still apply.
 
 Offsets and sizes are byte coordinates, even for word-addressed EEPROM.
 The EEPROM word at address `a` begins at byte `2*a`. Media geometry follows
@@ -52,6 +73,9 @@ digits across bytes. `skip_validation` bypasses semantic checks and the
 post-edit usability check while retaining storage extent and representation
 checks. It never bypasses the input check: every edit first requires the
 unmodified input to hold a usable record under the selected definition.
+A validated edit must also preserve every checksum that passed on input.
+The CLI and Python bindings enforce this even with repair disabled. A
+loadable backup alone cannot authorize damage to the other copy.
 
 Version 2 may also declare `copy_groups`, each with a unique name and at least
 two unique field names. Groups describe explicit physical copies; they do not

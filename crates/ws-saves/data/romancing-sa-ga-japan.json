@@ -36,6 +36,23 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "inactive_fields": [
+      {
+        "when": [
+          {
+            "offset": 36,
+            "length": 1,
+            "value": 0
+          }
+        ],
+        "fields": [
+          "gold",
+          "jewels",
+          "party_count",
+          "play_time"
+        ]
+      }
     ]
   },
   "checksums": {

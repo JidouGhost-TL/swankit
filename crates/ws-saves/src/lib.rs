@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod freya;
 mod transform;
+mod validity;
 
 use formatkit_core::{bytes_at, Endian, Error, Result};
 use formatkit_layout::{patch_bytes, U16Field, U32Field, U8Field};
@@ -699,60 +700,7 @@ impl Format {
         }
         let mut out = serde_json::Map::new();
         out.insert("id".into(), Json::String(self.id.clone()));
-        // Some loaders select a copy by its header before checking individual
-        // pages. Keep every failed page in the strict report and checksum_ok.
-        let mut usable = report.ok;
-        if let Some(names) = self.definition["validity"].get("any_record_checksum") {
-            #[derive(serde::Deserialize)]
-            #[serde(untagged, deny_unknown_fields)]
-            enum Record {
-                Checksum(String),
-                Signed {
-                    name: String,
-                    offset: usize,
-                    signature: String,
-                },
-            }
-            let records: Vec<Record> = serde_json::from_value(names.clone())
-                .map_err(|_| bad("invalid record checksum list"))?;
-            if records.is_empty() {
-                return Err(bad("invalid record checksum list"));
-            }
-            let mut header_ok = false;
-            for record in records {
-                let (name, present) = match record {
-                    Record::Checksum(name) => (name, true),
-                    Record::Signed {
-                        name,
-                        offset,
-                        signature,
-                    } => {
-                        if signature.is_empty() {
-                            return Err(bad("empty record signature"));
-                        }
-                        (
-                            name,
-                            bytes_at(bytes, offset, signature.len())? == signature.as_bytes(),
-                        )
-                    }
-                };
-                if name.is_empty() {
-                    return Err(bad("empty record checksum name"));
-                }
-                // Both facts must come from the same slot.
-                header_ok |= present && report.checksums.iter().any(|c| c.ok && c.name == name);
-            }
-            // Only measured checksum mismatches can be diagnostic. A
-            // failed guard, bounds error or missing checksum hook is fatal.
-            usable = header_ok
-                && report.issues.iter().all(|issue| {
-                    issue.category == "checksum"
-                        && report
-                            .checksums
-                            .iter()
-                            .any(|c| !c.ok && issue.path.as_deref() == Some(c.name.as_str()))
-                });
-        }
+        let usable = validity::usable(self, bytes, &report)?;
         out.insert("valid".into(), Json::Bool(usable));
         out.insert("outer_guards_ok".into(), Json::Bool(report.outer_guards_ok));
         out.insert("inner_guards_ok".into(), Json::Bool(report.inner_guards_ok));

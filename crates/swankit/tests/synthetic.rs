@@ -831,3 +831,43 @@ fn gfx_tiles_and_text_tables_declare_write_edit_round_trip_capabilities() {
             && !font_caps.round_trip
     );
 }
+
+#[cfg(feature = "saves")]
+#[test]
+fn usable_backup_does_not_authorize_damaging_another_copy() {
+    let mut def = save_definition_with_checksum();
+    def["schema_rules"]["checksums"][0]["covered_ranges"][0]["end"] = json!(64);
+    let mut backup = def["schema_rules"]["checksums"][0].clone();
+    backup["name"] = json!("backup");
+    backup["covered_ranges"] = json!([{"start":65,"end":128}]);
+    backup["stored_offset"] = json!(64);
+    def["schema_rules"]["checksums"]
+        .as_array_mut()
+        .unwrap()
+        .push(backup);
+    def["validity"]["any_record_checksum"] = json!(["hdr_xor8", "backup"]);
+    let format = swankit::saves::Format::from_json(&def.to_string()).unwrap();
+    let mut image = [0; 128];
+    image[0] = 165;
+    image[64] = 165;
+    let toolkit = Toolkit::new().unwrap();
+    let edit = |options| {
+        toolkit.set_save_with_options(
+            &format,
+            &image,
+            "save",
+            &Default::default(),
+            0,
+            &json!(7),
+            options,
+        )
+    };
+    assert!(edit(swankit::SaveEditOptions {
+        repair: false,
+        ..Default::default()
+    })
+    .is_err());
+    let repaired = edit(Default::default()).unwrap();
+    assert_eq!(repaired[0], 165 ^ 7);
+    assert_eq!(&repaired[64..], &image[64..]);
+}

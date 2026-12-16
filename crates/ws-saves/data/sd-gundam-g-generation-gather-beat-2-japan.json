@@ -60,6 +60,20 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "inactive_fields": [
+      {
+        "when": [
+          {
+            "offset": 12288,
+            "length": 3,
+            "value": 0
+          }
+        ],
+        "fields": [
+          "format version"
+        ]
+      }
     ]
   },
   "checksums": {

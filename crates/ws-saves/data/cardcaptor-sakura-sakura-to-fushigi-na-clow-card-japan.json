@@ -32,6 +32,23 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "inactive_fields": [
+      {
+        "when": [
+          {
+            "offset": 28672,
+            "length": 108,
+            "value": 0
+          }
+        ],
+        "fields": [
+          "diary 1 record tag",
+          "diary 1 payload length",
+          "month",
+          "diary 1 end tag"
+        ]
+      }
     ]
   },
   "checksums": {

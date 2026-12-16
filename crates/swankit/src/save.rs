@@ -217,15 +217,29 @@ impl Toolkit {
                 }
             }
         }
-        if check_usable
-            && !options.skip_validation
-            && definition
+        if check_usable && !options.skip_validation {
+            // A fallback can keep the image loadable even when the edit broke
+            // another record. Preserve every previously passing checksum.
+            let recognized = definition
                 .recognize_with_context(&candidate, name, context)?
-                .is_none()
-        {
-            return Err(Error::Malformed(
-                "save has no usable record after repair".into(),
-            ));
+                .is_some();
+            let preserved = if recognized && candidate != bytes {
+                let before = definition.verify_schema_with_context(bytes, context)?;
+                let after = definition.verify_schema_with_context(&candidate, context)?;
+                before.checksums.iter().filter(|c| c.ok).all(|old| {
+                    after
+                        .checksums
+                        .iter()
+                        .any(|new| new.name == old.name && new.ok)
+                })
+            } else {
+                recognized
+            };
+            if !preserved {
+                return Err(Error::Malformed(
+                    "save has no usable record after repair".into(),
+                ));
+            }
         }
         Ok(candidate)
     }

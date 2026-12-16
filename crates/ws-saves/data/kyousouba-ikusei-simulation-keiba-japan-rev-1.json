@@ -36,6 +36,28 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "any_record_checksum": [
+      {
+        "name": "csum_02be",
+        "offset": 704,
+        "signature": [
+          230,
+          178
+        ]
+      },
+      {
+        "name": "csum_4000",
+        "offset": 16386,
+        "signature": [
+          230,
+          178
+        ]
+      }
+    ],
+    "required_header": [
+      230,
+      172
     ]
   },
   "checksums": {},

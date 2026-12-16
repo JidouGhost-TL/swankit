@@ -23,6 +23,10 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "any_record_checksum": [
+      "copy_a_sum16",
+      "copy_b_sum16"
     ]
   },
   "checksums": {},

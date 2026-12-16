@@ -40,6 +40,36 @@
       "work_area",
       "current",
       "working_copy"
+    ],
+    "inactive_fields": [
+      {
+        "when": [
+          {
+            "offset": 100,
+            "length": 1,
+            "value": 255
+          },
+          {
+            "offset": 192,
+            "length": 1,
+            "value": 255
+          },
+          {
+            "offset": 284,
+            "length": 1,
+            "value": 255
+          },
+          {
+            "offset": 376,
+            "length": 1,
+            "value": 255
+          }
+        ],
+        "fields": [
+          "pos_x",
+          "pos_y"
+        ]
+      }
     ]
   },
   "checksums": {},
