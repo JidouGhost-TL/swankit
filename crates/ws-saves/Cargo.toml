@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = ["crates-io"]
-include = ["/src/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/NOTICE", "/build.rs", "/data/**", "!/data/hunter-x-hunter-*.json"]
+include = ["/src/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/NOTICE", "/build.rs", "/data/**"]
 description = "Generated game save layouts and checked semantic decoding"
 
 [dependencies]
